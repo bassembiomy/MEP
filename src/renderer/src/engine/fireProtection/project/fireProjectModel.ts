@@ -17,9 +17,12 @@ import type {
   ProjectFinishIssue,
   ProjectFinishedHook,
   ProtectionKind,
+  PumpRoomNode,
+  RectPlacement,
   ResolvedLevel,
   Room,
-  StairArea
+  StairArea,
+  TankNode
 } from './fireProjectTypes';
 import type { HazardClass } from '../fpTypes';
 import { calibrationMetresPerUnit, findLabelInside, insUnitsToMetres, polygonsOverlap } from './levelGeometry';
@@ -129,7 +132,8 @@ export function createFireProject(info?: Partial<P['info']>): P {
       fireDeptAccessElevationM: 0
     },
     settings: structuredClone(SIMPLE_FIRE_INPUT),
-    pumpRoom: { levelId: null, systems: [] },
+    pumpRoom: { levelId: null, rect: null, clearHeightM: null, tankWall: 'auto', mirror: false, systems: [] },
+    tank: null,
     levels: [],
     status: 'open',
     generated: { riser: null, stale: false }
@@ -180,7 +184,11 @@ export function removeLevel(p: P, levelId: Id): P {
   return {
     ...p,
     levels,
-    pumpRoom: p.pumpRoom.levelId === levelId ? { ...p.pumpRoom, levelId: null } : p.pumpRoom
+    pumpRoom:
+      p.pumpRoom.levelId === levelId
+        ? { ...p.pumpRoom, levelId: null, rect: null, systems: p.pumpRoom.systems.filter((s) => !(s.kind === 'sprinkler' && s.autoAdded)) }
+        : p.pumpRoom,
+    tank: p.tank && p.tank.levelId === levelId ? null : p.tank
   };
 }
 
@@ -455,6 +463,82 @@ export function removeSystem(p: P, target: Id | 'pumpRoom', systemId: Id): P {
     systems: x.systems.filter((s) => s.id !== systemId),
     rooms: x.rooms.map((r) => (r.systemId === systemId ? { ...r, systemId: null } : r))
   }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// pump room & tank drawn on a level (sub-project 2)
+// ---------------------------------------------------------------------------------------------
+
+function guardProjectOpen(p: P): void {
+  if (p.status === 'finished') throw new FireProjectError('The project is finished; untick Project finished to edit the pump room or tank.');
+}
+
+/** Placement guard: project finished → unknown level → covered (typical) → no drawing. The level's own finished status does not block. */
+function guardPlacement(p: P, levelId: Id): Level {
+  guardProjectOpen(p);
+  const l = findLevel(p, levelId);
+  if (l.typicalOf !== null) {
+    throw new FireProjectError(`Level "${l.name}" is covered by a typical floor (typical level); draw on its typical owner instead.`);
+  }
+  requireDrawing(l);
+  return l;
+}
+
+export function setPumpRoom(p: P, levelId: Id, rect: RectPlacement): P {
+  guardPlacement(p, levelId);
+  const hasSprinkler = p.pumpRoom.systems.some((s) => s.kind === 'sprinkler');
+  // NFPA 20-2019 §4.14.x / NFPA 13: pump room is protected by (wet) sprinklers; the room is heated >= 40 °F (NFPA 20 §4.14.2).
+  const systems: FireSystem[] = hasSprinkler
+    ? p.pumpRoom.systems
+    : [...p.pumpRoom.systems, { id: newId(), kind: 'sprinkler', name: 'Pump room sprinklers', systemType: 'wet', autoAdded: true }];
+  return { ...p, pumpRoom: { ...p.pumpRoom, levelId, rect: { ...rect, origin: { ...rect.origin } }, systems } };
+}
+
+export function updatePumpRoom(p: P, patch: Partial<Pick<PumpRoomNode, 'rect' | 'clearHeightM' | 'tankWall' | 'mirror'>>): P {
+  guardProjectOpen(p);
+  const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as typeof patch;
+  return { ...p, pumpRoom: { ...p.pumpRoom, ...clean } };
+}
+
+export function removePumpRoom(p: P): P {
+  guardProjectOpen(p);
+  return {
+    ...p,
+    pumpRoom: {
+      ...p.pumpRoom,
+      levelId: null,
+      rect: null,
+      systems: p.pumpRoom.systems.filter((s) => !(s.kind === 'sprinkler' && s.autoAdded))
+    }
+  };
+}
+
+export function setTank(p: P, levelId: Id, rect: RectPlacement, opts?: Partial<Omit<TankNode, 'levelId' | 'rect'>>): P {
+  guardPlacement(p, levelId);
+  const clean = Object.fromEntries(Object.entries(opts ?? {}).filter(([, v]) => v !== undefined)) as Partial<Omit<TankNode, 'levelId' | 'rect'>>;
+  const tank: TankNode = {
+    levelId,
+    rect: { ...rect, origin: { ...rect.origin } },
+    availableHeightM: null,
+    placement: 'auto',
+    floorOffsetM: 0,
+    compartments: 2,
+    materialOverride: null,
+    ...clean
+  };
+  return { ...p, tank };
+}
+
+export function updateTank(p: P, patch: Partial<Omit<TankNode, 'levelId'>>): P {
+  guardProjectOpen(p);
+  if (!p.tank) throw new FireProjectError('There is no tank in the project; draw the tank first.');
+  const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as typeof patch;
+  return { ...p, tank: { ...p.tank, ...clean } };
+}
+
+export function removeTank(p: P): P {
+  guardProjectOpen(p);
+  return { ...p, tank: null };
 }
 
 // ---------------------------------------------------------------------------------------------
