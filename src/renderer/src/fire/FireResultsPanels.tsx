@@ -459,7 +459,7 @@ export const PumpsPanel: React.FC<R> = ({ result }) => {
                   f(p.ratedNetPressurePsi, 0),
                   f(p.churnPressurePsi, 1),
                   f(p.pressureAt150Psi, 1),
-                  `${f(p.driverHp, 0)} HP / ${f(p.driverKw, 0)} kW`,
+                  `${p.driverHp} HP / ${f(p.driverKw, 1)} kW`,
                   `${formatPipeSize(p.sizes.suctionIn)} / ${formatPipeSize(p.sizes.dischargeIn)}`,
                   p.controller.tag,
                   f(i === 0 ? b.setpoints.dutyStartPsi : b.setpoints.standbyStartPsi, 0)
