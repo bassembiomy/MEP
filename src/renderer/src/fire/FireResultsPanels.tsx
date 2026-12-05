@@ -541,7 +541,7 @@ export const TankPanel: React.FC<R> = ({ result }) => {
       <Card title="Connections">
         <Table
           head={['Connection', 'Size', 'Note']}
-          rows={t.connections.map((c) => [c.name, formatPipeSize(c.sizeIn), c.note])}
+          rows={t.connections.map((c) => [c.name, c.sizeIn > 0 ? formatPipeSize(c.sizeIn) : '-', c.note])}
         />
       </Card>
       <div className="xl:col-span-2">

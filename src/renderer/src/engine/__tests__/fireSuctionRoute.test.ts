@@ -42,4 +42,17 @@ const base = designFireProtectionSystem(DEFAULT_FIRE_INPUT);
   console.log('✓ tank floor vs pump centre-line');
 }
 
+// 3. Remote tank: suction pipe upsized until the 150 % suction pressure is met (NFPA 20 §4.14.3.1)
+{
+  const r = design({ tankFloorAbovePumpRoomFloorM: 1.0, suctionExtra: { lengthFt: 52.4, elbows90: 2 } });
+  const sp = check(r, 'suction-pressure');
+  assert(sp.status === 'pass', `remote tank suction passes after upsizing: ${sp.detail}`);
+  assert(r.pumps.mainPumps[0].sizes.suctionIn > base.pumps.mainPumps[0].sizes.suctionIn, `suction upsized ${base.pumps.mainPumps[0].sizes.suctionIn} → ${r.pumps.mainPumps[0].sizes.suctionIn}`);
+  assert(/upsized/i.test(sp.detail) && /4\.14\.3/.test(sp.detail), `detail explains the upsizing: ${sp.detail}`);
+  assert(r.tank.connections[0].sizeIn === r.pumps.mainPumps[0].sizes.suctionIn, 'tank suction connection follows the upsized pipe');
+  const b = check(base, 'suction-pressure');
+  assert(!/upsized/i.test(b.detail), 'no upsizing note when velocity sizing already meets the pressure');
+  console.log(`✓ remote tank suction upsized to ${r.pumps.mainPumps[0].sizes.suctionIn}"`);
+}
+
 console.log('\nAll suction route tests passed.');

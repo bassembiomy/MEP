@@ -94,10 +94,6 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
   while (velocityFps(1.5 * rated, internalDiameterIn(suctionIn, 'sch40')) > MAX_SUCTION_VELOCITY_FPS) {
     suctionIn = nextLargerSize(suctionIn);
   }
-  const suctionId = internalDiameterIn(suctionIn, 'sch40');
-  const v150 = velocityFps(1.5 * rated, suctionId);
-  const row: PumpSizeTableRow = { ...baseRow, suctionIn };
-
   // 3. Static suction pressure (1 m water = 1.42197 psi)
   const minStatic = input.tankFloorToPumpCLm * PSI_PER_M;
   const maxStatic = (input.tankFloorToPumpCLm + input.tankEffectiveDepthM + 0.2) * PSI_PER_M;
@@ -105,14 +101,27 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
   // 4. Suction friction: 20 ft + gate valve + 90 deg elbow at suction size, Sch 40, C = 120
   // Remote tank: extra suction run and elbows (NFPA 20-2019 §4.14.3 suction pipe friction loss).
   const extra = input.suctionExtra;
-  const eqFt =
+  const eqFtAt = (d: number): number =>
     20 +
-    equivalentLengthFt('gate-valve', suctionIn, 120, 'sch40') +
-    equivalentLengthFt('elbow-90', suctionIn, 120, 'sch40') +
-    (extra ? extra.lengthFt + extra.elbows90 * equivalentLengthFt('elbow-90', suctionIn, 120, 'sch40') : 0);
-  const pf = (q: number): number => hazenWilliamsPsiPerFt(q, suctionId, 120) * eqFt;
-  const suctionAt100 = minStatic - pf(rated);
-  const suctionAt150 = minStatic - pf(1.5 * rated);
+    equivalentLengthFt('gate-valve', d, 120, 'sch40') +
+    equivalentLengthFt('elbow-90', d, 120, 'sch40') +
+    (extra ? extra.lengthFt + extra.elbows90 * equivalentLengthFt('elbow-90', d, 120, 'sch40') : 0);
+  const suctionAt = (d: number, q: number): number => minStatic - hazenWilliamsPsiPerFt(q, internalDiameterIn(d, 'sch40'), 120) * eqFtAt(d);
+  // NFPA 20-2019 §4.14.3.1: the suction pipe shall be sized so that the pressure at the suction flange
+  // at 150 % flow meets the minimum — upsize beyond the velocity size when friction governs (remote tank).
+  const velocitySuctionIn = suctionIn;
+  if (minStatic > MIN_SUCTION_PRESSURE_TANK_PSI) {
+    while (suctionAt(suctionIn, 1.5 * rated) < MIN_SUCTION_PRESSURE_TANK_PSI && suctionIn < 16) {
+      suctionIn = nextLargerSize(suctionIn);
+      if (suctionIn === 3.5) suctionIn = 4;
+    }
+  }
+  const suctionId = internalDiameterIn(suctionIn, 'sch40');
+  const v150 = velocityFps(1.5 * rated, suctionId);
+  const row: PumpSizeTableRow = { ...baseRow, suctionIn };
+  const eqFt = eqFtAt(suctionIn);
+  const suctionAt100 = suctionAt(suctionIn, rated);
+  const suctionAt150 = suctionAt(suctionIn, 1.5 * rated);
 
   // 5. Rated net pressure (rounded up to 5 psi)
   const ratedNet = Math.ceil((demand.pumpDemandPressurePsi - suctionAt100) / 5 - 1e-9) * 5;
@@ -278,7 +287,9 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
     title: 'Suction pressure at 150 % flow, tank at low water level',
     reference: 'NFPA 20-2019 §4.14.2 / §7.1',
     status: suctionAt150 >= MIN_SUCTION_PRESSURE_TANK_PSI ? 'pass' : 'fail',
-    detail: `Min static ${f2(minStatic)} psi − friction ${f2(minStatic - suctionAt150)} psi (${f1(eqFt)} ft equivalent) = ${f2(suctionAt150)} psi (min ${MIN_SUCTION_PRESSURE_TANK_PSI} psi)`
+    detail: `Min static ${f2(minStatic)} psi − friction ${f2(minStatic - suctionAt150)} psi (${f1(eqFt)} ft equivalent) = ${f2(suctionAt150)} psi (min ${MIN_SUCTION_PRESSURE_TANK_PSI} psi)${
+      suctionIn > velocitySuctionIn ? `; suction upsized ${velocitySuctionIn}" → ${suctionIn}" for friction (NFPA 20-2019 §4.14.3.1)` : ''
+    }`
   });
   checks.push({
     id: 'flooded-suction',
