@@ -19,6 +19,7 @@ import { btnGhost, inputCls } from './Dialogs'
 import { CommitInput, Field } from './propFields'
 import { PumpRoomRectProps, TankProps } from './PumpRoomTankProps'
 import { RoomHeadsProps } from './RoomHeadsProps'
+import { RoomAgentProps } from './RoomAgentProps'
 import { LevelRiserProps } from './LevelRiserProps'
 
 const HAZARD_OPTIONS: { value: HazardClass; label: string }[] = [
@@ -359,6 +360,9 @@ export const PropertiesPanel: React.FC = () => {
           </div>
           {room.protection === 'sprinkler' && (
             <RoomHeadsProps levelId={level.id} roomId={room.id} locked={locked} />
+          )}
+          {(room.protection === 'clean-agent-fm200' || room.protection === 'co2') && (
+            <RoomAgentProps levelId={level.id} roomId={room.id} locked={locked} />
           )}
         </div>
       )

@@ -14,7 +14,8 @@ import {
   GraduationCap,
   FolderTree,
   X,
-  Warehouse
+  Warehouse,
+  Gauge
 } from 'lucide-react'
 import { useFireProtectionStore, type FireView } from '../store/fireProtectionStore'
 import { useShallow } from 'zustand/react/shallow'
@@ -37,6 +38,8 @@ import {
 } from './FireResultsPanels'
 import { ExtinguisherPanel } from './ExtinguisherPanel'
 import { FloorChecksSection, FloorPipingPanel } from './FloorPipingPanel'
+import { SystemCheckPanel } from './SystemCheckPanel'
+import { AgentPanel } from './AgentPanel'
 import { gpmToLpm, psiToBar } from '../engine/fireProtection/hydraulics'
 
 const TABS: { id: FireView; label: string; icon: React.ReactNode }[] = [
@@ -45,6 +48,8 @@ const TABS: { id: FireView; label: string; icon: React.ReactNode }[] = [
   { id: 'drawings', label: 'Drawings', icon: <DraftingCompass size={14} /> },
   { id: 'calc', label: 'Hydraulic Calc', icon: <Droplets size={14} /> },
   { id: 'floorpiping', label: 'Floor Piping', icon: <Network size={14} /> },
+  { id: 'systemcheck', label: 'System Check', icon: <Gauge size={14} /> },
+  { id: 'agents', label: 'Agents', icon: <FlameKindling size={14} /> },
   { id: 'standpipe', label: 'Standpipe', icon: <Building2 size={14} /> },
   { id: 'extinguishers', label: 'Extinguishers', icon: <FlameKindling size={14} /> },
   { id: 'pumps', label: 'Pumps', icon: <Cylinder size={14} /> },
@@ -227,6 +232,8 @@ export const FireWorkspace: React.FC = () => {
               {result && activeView === 'drawings' && <DrawingPreview />}
               {result && activeView === 'calc' && <HydraulicCalcPanel result={result} />}
               {result && activeView === 'floorpiping' && <FloorPipingPanel />}
+              {result && activeView === 'systemcheck' && <SystemCheckPanel />}
+              {result && activeView === 'agents' && <AgentPanel />}
               {result && activeView === 'standpipe' && <StandpipePanel result={result} />}
               {result && activeView === 'extinguishers' && <ExtinguisherPanel result={result} />}
               {result && activeView === 'pumps' && <PumpsPanel result={result} />}

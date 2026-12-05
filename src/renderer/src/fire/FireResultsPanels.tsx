@@ -11,6 +11,9 @@ import { formatPipeSize } from '../engine/fireProtection/standards/pipeData'
 import { gpmToLpm, psiToBar } from '../engine/fireProtection/hydraulics'
 import { PumpCurveChart } from './PumpCurveChart'
 import { downloadText, safeFileName } from './download'
+import { useFireProjectStore } from '../store/fireProjectStore'
+import { projectAgentDesigns } from '../engine/fireProtection/agent/agentDesign'
+import { combinedChecks, freshRiser } from './combinedChecks'
 
 type R = { result: FireDesignResult }
 
@@ -679,12 +682,14 @@ export const StatusChip: React.FC<{ status: CheckStatus }> = ({ status }) => (
 
 export const ChecksPanel: React.FC<R> = ({ result }) => {
   const [filter, setFilter] = useState<CheckStatus | 'all'>('all')
+  const project = useFireProjectStore((s) => s.project)
+  const checks = useMemo(() => combinedChecks(result.checks, project), [result.checks, project])
   const counts = useMemo(() => {
-    const c = { all: result.checks.length, pass: 0, warn: 0, fail: 0 }
-    for (const k of result.checks) c[k.status]++
+    const c = { all: checks.length, pass: 0, warn: 0, fail: 0 }
+    for (const k of checks) c[k.status]++
     return c
-  }, [result.checks])
-  const shown: DesignCheck[] = result.checks.filter((c) => filter === 'all' || c.status === filter)
+  }, [checks])
+  const shown: DesignCheck[] = checks.filter((c) => filter === 'all' || c.status === filter)
   return (
     <Card title="Design checks">
       <div className="flex gap-2">
@@ -726,7 +731,16 @@ export const ChecksPanel: React.FC<R> = ({ result }) => {
 // ───────────────────────── Report ─────────────────────────
 
 export const ReportPanel: React.FC<R> = ({ result }) => {
-  const text = useMemo(() => buildFireCalcReport(result), [result])
+  const project = useFireProjectStore((s) => s.project)
+  const text = useMemo(() => {
+    let agents: ReturnType<typeof projectAgentDesigns> = []
+    try {
+      agents = projectAgentDesigns(project)
+    } catch {
+      agents = []
+    }
+    return buildFireCalcReport(result, { riser: freshRiser(project), agents })
+  }, [result, project])
   return (
     <Card title="Calculation report">
       <div>

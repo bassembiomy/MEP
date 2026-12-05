@@ -13,6 +13,8 @@ import { useFireProjectStore } from '../../store/fireProjectStore'
 import { useFireProtectionStore } from '../../store/fireProtectionStore'
 import { pumpRoomOverlay, rectCorners } from '../../engine/fireProtection/project/pumpRoomPlacement'
 import { floorPipingOverlay } from '../../engine/fireProtection/floor/floorPipingOverlay'
+import { riserPlanOverlay } from '../../engine/fireProtection/riser/riserPlanOverlay'
+import { agentOverlay } from '../../engine/fireProtection/agent/agentOverlay'
 import { autoRiserPoint } from '../../engine/fireProtection/floor/riserPlacement'
 import { FLOOR_OVERLAY_COLOR } from './floorLayers'
 import { findRoomType } from '../../engine/fireProtection/project/roomTypes'
@@ -274,11 +276,18 @@ export const FireLevelCanvas: React.FC<{
     }
   }, [showOverlay, fireResult, project, levelId])
   const floorOverlay = useMemo((): OverlayPrimitive[] => {
-    try {
-      return floorPipingOverlay(project, levelId)
-    } catch {
-      return []
+    const safe = (fn: () => OverlayPrimitive[]): OverlayPrimitive[] => {
+      try {
+        return fn()
+      } catch {
+        return []
+      }
     }
+    return [
+      ...safe(() => floorPipingOverlay(project, levelId)),
+      ...safe(() => riserPlanOverlay(project, levelId)),
+      ...safe(() => agentOverlay(project, levelId))
+    ]
   }, [project, levelId])
   const overlay = useMemo(
     (): OverlayPrimitive[] => [

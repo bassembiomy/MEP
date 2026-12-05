@@ -19,6 +19,9 @@ import * as M from '../engine/fireProtection/project/fireProjectModel'
 import { treeToFireInput } from '../engine/fireProtection/project/treeToFireInput'
 import { sprinklerPlanData } from '../engine/fireProtection/drawing/sheetSprinklerPlan'
 import { floorFinishedHook } from '../engine/fireProtection/floor/floorPiping'
+import { riserProjectFinishedHook } from '../engine/fireProtection/riser/systemRiser'
+import { agentFloorFinishedHook, projectAgentDesigns } from '../engine/fireProtection/agent/agentDesign'
+import { systemRiserSheetData } from '../engine/fireProtection/drawing/sheetSystemRiser'
 import type { HeadOverrides } from '../engine/fireProtection/floor/floorTypes'
 import {
   parseFireProjectFile,
@@ -167,7 +170,12 @@ function syncResolver(project: FireProject): void {
     )
     fire.setDrawingExtras(() => {
       try {
-        return { sprinklerPlans: sprinklerPlanData(useFireProjectStore.getState().project) }
+        const proj = useFireProjectStore.getState().project
+        return {
+          sprinklerPlans: sprinklerPlanData(proj),
+          systemRiser: systemRiserSheetData(proj),
+          agentSchedule: projectAgentDesigns(proj)
+        }
       } catch {
         return {}
       }
@@ -181,7 +189,14 @@ function syncResolver(project: FireProject): void {
 
 // Floor finished generates the sprinkler floor piping (registered once, at module load).
 const unregisterFloorHook = M.registerFloorFinishedHook(floorFinishedHook)
-import.meta.hot?.dispose(unregisterFloorHook)
+const unregisterAgentHook = M.registerFloorFinishedHook(agentFloorFinishedHook)
+// Project finished generates the system riser and pressure check.
+const unregisterRiserHook = M.registerProjectFinishedHook(riserProjectFinishedHook)
+import.meta.hot?.dispose(() => {
+  unregisterFloorHook()
+  unregisterAgentHook()
+  unregisterRiserHook()
+})
 
 export const useFireProjectStore = create<FireProjectState>((set, get) => {
   /** Run a model operation; on success commit the new project, on failure show the error. */

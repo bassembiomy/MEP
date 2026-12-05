@@ -53,10 +53,11 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
   // ── geometry (paper mm) ────────────────────────────────────────────────────────────────────
   const yBase = 104;
   const yTopMax = 540;
-  const pitch = Math.max(4.5, Math.min(14, (yTopMax - yBase) / Math.max(L, 1)));
+  // Spread the levels over the full drawing height (the top level sits at yTopMax − one pitch for the roof outlet text).
+  const pitch = Math.max(4.5, Math.min(70, (yTopMax - yBase) / Math.max(L, 1)));
   const yOf = (i: number): number => yBase + i * pitch;
   const liOf = new Map(levels.map((l, i) => [l.id, i]));
-  const th = pitch >= 7 ? 2.2 : 1.8;
+  const th = pitch >= 20 ? 3.0 : pitch >= 7 ? 2.2 : 1.8;
 
   // level lines with name and FFL
   levels.forEach((l, i) => {

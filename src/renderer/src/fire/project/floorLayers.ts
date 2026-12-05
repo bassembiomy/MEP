@@ -7,7 +7,9 @@ export const FLOOR_OVERLAY_LAYERS: { id: OverlayLayer; label: string; color: str
   { id: 'FP-PIPE-BRANCH', label: 'Branch lines and arms', color: '#f97316' },
   { id: 'FP-SIZE', label: 'Pipe size tags', color: '#fde68a' },
   { id: 'FP-REMOTE', label: 'Remote area', color: '#f43f5e' },
-  { id: 'FP-CHECK', label: 'Head violations', color: '#ff2d2d' }
+  { id: 'FP-CHECK', label: 'Head violations', color: '#ff2d2d' },
+  { id: 'FP-STANDPIPE', label: 'Standpipes', color: '#ef4444' },
+  { id: 'FP-AGENT', label: 'Gas agents', color: '#a3e635' }
 ]
 
 export const FLOOR_OVERLAY_COLOR: Partial<Record<OverlayLayer, string>> = Object.fromEntries(
