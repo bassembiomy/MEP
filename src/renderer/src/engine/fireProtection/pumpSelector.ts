@@ -36,14 +36,14 @@ import {
 import { internalDiameterIn, nextLargerSize } from './standards/pipeData';
 
 const PSI_PER_M = 1.42197;
-const PSI_TO_FT = 2.31;
-const KW_PER_HP = 0.7457;
+export const PSI_TO_FT = 2.31;
+export const KW_PER_HP = 0.7457;
 
 const f1 = (v: number): string => v.toFixed(1);
 const f2 = (v: number): string => v.toFixed(2);
 const pcText = (pc: FireDesignInput['pumpCounts']): string => (pc ? `${pc.electric} electric / ${pc.diesel} diesel / ${pc.jockey} jockey` : '-');
 
-function smallestAtLeast(list: number[], v: number, what: string): number {
+export function smallestAtLeast(list: number[], v: number, what: string): number {
   const r = list.find((x) => x >= v - 1e-9);
   if (r === undefined) throw new Error(`${what}: required ${f1(v)} exceeds the largest standard rating (${list[list.length - 1]})`);
   return r;
@@ -78,6 +78,51 @@ function clampPumpCounts(
   if (e + diesel === 0) e = 1;
   const jockey = clamp(pc.jockey, 1, 2);
   return { electric: e, diesel, jockey, clamped: e !== pc.electric || diesel !== pc.diesel || jockey !== pc.jockey };
+}
+
+/** Performance curve of a pump (NFPA 20 §4.26: churn 120 %, 150 % point 70 %) and its derived values. */
+export function pumpPerformance(rated: number, ratedNet: number): { curve: PumpCurvePoint[]; churn: number; p150: number; maxBhp: number } {
+  const etaR = ratedEfficiency(rated);
+  const pAt = (x: number): number => ratedNet * (1.2 + 0.066667 * x - 0.266667 * x * x);
+  const bhpAt = (x: number): number => (x > 0 ? (x * rated * (pAt(x) * PSI_TO_FT)) / (3960 * etaR * x * (2 - x)) : 0);
+  const bhp100 = bhpAt(1);
+  const curve: PumpCurvePoint[] = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5].map((x) => ({
+    percentFlow: Math.round(x * 100),
+    flowGpm: x * rated,
+    netPressurePsi: pAt(x),
+    bhp: x > 0 ? bhpAt(x) : 0.45 * bhp100,
+    efficiency: etaR * x * (2 - x)
+  }));
+  return { curve, churn: pAt(0), p150: pAt(1.5), maxBhp: Math.max(...curve.map((c) => c.bhp)) };
+}
+
+/** Electric fire pump controller spec (UL 218 / FM 1321 — NFPA 20 Ch. 10). */
+export function electricControllerSpec(tag: string, driverHp: number, input: FireDesignInput): ControlPanelSpec {
+  return {
+    tag,
+    kind: 'electric-fire-pump-controller',
+    description: `Electric fire pump controller, ${driverHp} HP, ${input.electricalSupply.voltage} V / 3 ph / ${input.electricalSupply.hz} Hz`,
+    startingMethod: driverHp <= 30 ? 'Full voltage (across-the-line)' : 'Reduced voltage — closed-transition wye-delta',
+    listing: 'UL 218 / FM 1321 — NFPA 20 Ch. 10',
+    widthMm: 900,
+    depthMm: 450,
+    heightMm: 2000,
+    mounting: 'floor'
+  };
+}
+
+/** Pressure-switch jockey pump controller (UL 508A). */
+export function jockeyControllerSpec(tag: string, motorHp: number): ControlPanelSpec {
+  return {
+    tag,
+    kind: 'jockey-pump-controller',
+    description: `Jockey pump controller, ${motorHp} HP, pressure-switch operated`,
+    listing: 'UL 508A',
+    widthMm: 500,
+    depthMm: 250,
+    heightMm: 700,
+    mounting: 'wall'
+  };
 }
 
 /**
@@ -130,20 +175,7 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
   const ratedHead = ratedNet * PSI_TO_FT;
 
   // 6. Performance curve (NFPA 20 §4.26: churn 120 %, 150 % point 70 %)
-  const etaR = ratedEfficiency(rated);
-  const pAt = (x: number): number => ratedNet * (1.2 + 0.066667 * x - 0.266667 * x * x);
-  const bhpAt = (x: number): number => (x > 0 ? (x * rated * (pAt(x) * PSI_TO_FT)) / (3960 * etaR * x * (2 - x)) : 0);
-  const bhp100 = bhpAt(1);
-  const curve: PumpCurvePoint[] = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5].map((x) => ({
-    percentFlow: Math.round(x * 100),
-    flowGpm: x * rated,
-    netPressurePsi: pAt(x),
-    bhp: x > 0 ? bhpAt(x) : 0.45 * bhp100,
-    efficiency: etaR * x * (2 - x)
-  }));
-  const churn = pAt(0);
-  const p150 = pAt(1.5);
-  const maxBhp = Math.max(...curve.map((c) => c.bhp));
+  const { curve, churn, p150, maxBhp } = pumpPerformance(rated, ratedNet);
 
   // 7. Pump type
   const pumpType: FirePumpType =
@@ -173,18 +205,7 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
     let circ: number | null = null;
     if (driver === 'electric') {
       driverHp = smallestAtLeast(NEMA_MOTOR_HP, maxBhp, `${tag} motor`);
-      const starting = driverHp <= 30 ? 'Full voltage (across-the-line)' : 'Reduced voltage — closed-transition wye-delta';
-      controller = {
-        tag: ctrlTag,
-        kind: 'electric-fire-pump-controller',
-        description: `Electric fire pump controller, ${driverHp} HP, ${input.electricalSupply.voltage} V / 3 ph / ${input.electricalSupply.hz} Hz`,
-        startingMethod: starting,
-        listing: 'UL 218 / FM 1321 — NFPA 20 Ch. 10',
-        widthMm: 900,
-        depthMm: 450,
-        heightMm: 2000,
-        mounting: 'floor'
-      };
+      controller = electricControllerSpec(ctrlTag, driverHp, input);
       circ = circulationReliefSizeIn(rated);
     } else {
       dieselDerate =
@@ -261,16 +282,7 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
     ratedNetPressurePsi: jockeyNet,
     motorHp: jockeyHp,
     pipeSizeIn: jockeyFlow <= 10 ? 1 : jockeyFlow <= 25 ? 1.5 : 2,
-    controller: {
-      tag: `JPC-${i + 1}`,
-      kind: 'jockey-pump-controller',
-      description: `Jockey pump controller, ${jockeyHp} HP, pressure-switch operated`,
-      listing: 'UL 508A',
-      widthMm: 500,
-      depthMm: 250,
-      heightMm: 700,
-      mounting: 'wall'
-    }
+    controller: jockeyControllerSpec(`JPC-${i + 1}`, jockeyHp)
   }));
   const jockey = jockeys[0];
 

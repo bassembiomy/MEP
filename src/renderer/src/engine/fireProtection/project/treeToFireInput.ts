@@ -212,5 +212,22 @@ export function treeToFireInput(p: FireProject): FireDesignInput {
   }
   if (cases.length > 0) input.floorDemand = { cases, partial };
 
+  // Series booster sets of the pressure zones above the first (fresh system riser of a finished project only)
+  const sr = p.generated.riser;
+  if (sr && !p.generated.stale && p.status === 'finished' && sr.zones.length > 1) {
+    input.boosterZones = sr.zones.slice(1).map((z, k) => {
+      const below = sr.zones.slice(0, k + 1);
+      return {
+        zoneIndex: z.index,
+        zoneName: z.name,
+        ratedFlowGpm: z.pump.ratedFlowGpm,
+        ratedNetPressurePsi: z.pump.ratedNetPressurePsi,
+        netBelowPsi: below.reduce((a, q) => a + q.pump.ratedNetPressurePsi, 0),
+        churnBelowPsi: below.reduce((a, q) => a + q.pump.churnPressurePsi, 0),
+        levelNames: z.levelIds.map((id) => p.levels.find((l) => l.id === id)?.name ?? id)
+      };
+    });
+  }
+
   return input;
 }

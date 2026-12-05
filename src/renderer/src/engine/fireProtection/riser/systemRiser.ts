@@ -509,8 +509,11 @@ function systemChecks(r: SystemRiser, input: FireDesignInput): DesignCheck[] {
       id: 'sys-booster-space',
       title: 'Booster pump space',
       reference: 'NFPA 14-2019 §7.9; NFPA 20-2019 (series pump units)',
-      status: 'warn',
-      detail: `Booster pumps ${r.zones.slice(1).map((z) => z.pump.tag).join(', ')} must be added to the pump room; the pump room layout shows the main pump set only`
+      status: 'pass',
+      detail: `Series booster sets ${r.zones
+        .slice(1)
+        .map((z) => `BP-${z.index}A (duty) / BP-${z.index}B (standby)`)
+        .join(', ')} with jockey pump, bypass, test loop and sensing lines in the pump room`
     });
   }
   return checks;

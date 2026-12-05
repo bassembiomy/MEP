@@ -10,6 +10,7 @@ import { analyzeStandpipeOutlets, derivedSprinklerRiser, designStandpipeHydrauli
 import { selectRatedCapacity } from './standards/nfpa20';
 import { STANDPIPE_DURATION_MIN, standpipeFlowGpm } from './standards/nfpa14';
 import { selectPumpSet } from './pumpSelector';
+import { selectBoosterSets } from './boosterSelector';
 import { STANDARDS_REFERENCES } from './standards/codeReferences';
 import { designTank, resolveGivenTank } from './tankDesigner';
 
@@ -62,7 +63,8 @@ export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesign
   }
   const pumps = selectPumpSet(input, demand);
   const tank = designTank(input, demand, pumps);
-  const room = designPumpRoom(input, pumps, tank);
+  const boosters = input.boosterZones?.length ? selectBoosterSets(input, pumps) : [];
+  const room = designPumpRoom(input, pumps, tank, boosters);
   const standpipe = spHyd ? analyzeStandpipeOutlets(spHyd, input, pumps) : null;
   const extinguishers = designExtinguishers(input);
   return {
@@ -73,8 +75,10 @@ export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesign
     room,
     standpipe,
     extinguishers,
+    boosters,
     checks: [
       ...pumps.checks,
+      ...boosters.flatMap((b) => b.checks),
       ...tank.checks,
       ...room.checks,
       ...room.drainageSump.checks,
