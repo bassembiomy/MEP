@@ -102,7 +102,7 @@ export function givenPumpRoomDims(p: FireProject): { lengthMm: number; widthMm: 
   return { lengthMm: Math.round(lengthM * 1000), widthMm: Math.round(widthM * 1000), clearHeightMm: Math.round(clearM * 1000) };
 }
 
-interface RoomFrame {
+export interface RoomFrame {
   levelId: Id;
   mpu: number;
   origin: V;
@@ -134,6 +134,11 @@ function roomFrame(p: FireProject): RoomFrame | null {
     y: origin.y + (xMm / 1000 / mpu) * ex.y + (yMm / 1000 / mpu) * ey.y
   });
   return { levelId: pr.levelId, mpu, origin, ex, ey, wallA: A, wallB: B, wallDir: d, to };
+}
+
+/** The pump-room frame (room millimetres → drawing units of the pump-room level); null until the room is drawn. */
+export function pumpRoomFrame(p: FireProject): RoomFrame | null {
+  return roomFrame(p);
 }
 
 /** Suction route tank → pump room, drawn on the pump-room level; null when the pump room or the tank is missing. */

@@ -34,7 +34,7 @@ function num(v: number): string {
 }
 
 /** Layer / table names: AutoCAD R12 allows A–Z 0–9 $ - _ only, max 31 chars, stored upper case. */
-function cleanName(n: string): string {
+export function cleanName(n: string): string {
   const c = n.toUpperCase().replace(/[^A-Z0-9$_-]/g, '_');
   return c.length > 0 ? c.slice(0, 31) : '_';
 }
@@ -66,7 +66,7 @@ function normDeg(a: number): number {
   return ((a % 360) + 360) % 360;
 }
 
-export function writeDxf(drawing: Drawing): string {
+export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string {
   const out: string[] = [];
   let handle = 0x20; // AutoCAD starts user handles above the reserved range
   const nextHandle = (): string => (handle++).toString(16).toUpperCase();
@@ -125,6 +125,13 @@ export function writeDxf(drawing: Drawing): string {
   const head = out.splice(0); // empty
   void head;
 
+  /** Entity-level linetype override (group 6, after the layer); omitted for BYLAYER / CONTINUOUS. */
+  const ltype = (e: DrawEntity): void => {
+    if ((e.kind === 'line' || e.kind === 'polyline' || e.kind === 'circle') && e.linetype && e.linetype !== 'CONTINUOUS') {
+      if (LTYPES.some((t) => t.name === e.linetype)) g(6, e.linetype);
+    }
+  };
+
   const writeEntity = (e: DrawEntity): void => {
     const layer = cleanName(e.layer);
     switch (e.kind) {
@@ -132,6 +139,7 @@ export function writeDxf(drawing: Drawing): string {
         g(0, 'LINE');
         h5();
         g(8, layer);
+        ltype(e);
         pt(10, e.x1, e.y1);
         pt(11, e.x2, e.y2);
         break;
@@ -140,6 +148,7 @@ export function writeDxf(drawing: Drawing): string {
         g(0, 'CIRCLE');
         h5();
         g(8, layer);
+        ltype(e);
         pt(10, e.cx, e.cy);
         gr(40, e.r);
         break;
@@ -174,6 +183,7 @@ export function writeDxf(drawing: Drawing): string {
         g(0, 'POLYLINE');
         h5();
         g(8, layer);
+        ltype(e);
         gi(66, 1);
         pt(10, 0, 0, 0);
         gi(70, e.closed ? 1 : 0);
@@ -410,7 +420,7 @@ export function writeDxf(drawing: Drawing): string {
     g(9, '$MIRRTEXT');
     gi(70, 0);
     g(9, '$LTSCALE');
-    gr(40, ltScale);
+    gr(40, opts?.ltScale !== undefined && opts.ltScale > 0 ? opts.ltScale : ltScale);
     g(9, '$ATTMODE');
     gi(70, 1);
     g(9, '$TEXTSIZE');

@@ -6,7 +6,7 @@
 import { sizeTag } from '../floor/floorPipingOverlay';
 import { roomFrame } from '../floor/sprinklerLayout';
 import { resolveLevel } from '../project/fireProjectModel';
-import type { FireProject, Id, OverlayPrimitive } from '../project/fireProjectTypes';
+import type { FireProject, Id, OverlayPrimitive, Room } from '../project/fireProjectTypes';
 import { freshOwnerAgents } from './agentDesign';
 import type { AgentRoomDesign } from './agentTypes';
 
@@ -21,6 +21,41 @@ export function agentLabel(d: AgentRoomDesign): string {
   return d.agent === 'fm200'
     ? `FM-200 ${d.agentMassKg.toFixed(1)} kg · ${d.cylinders.count} × ${d.cylinders.sizeL} L · ${d.designConcentrationPct.toFixed(2)} %`
     : `CO2 ${d.agentMassKg.toFixed(1)} kg · ${d.cylinders.count} × ${d.cylinders.fillKgEach} kg`;
+}
+
+/** Origin and unit axes (drawing units) of the cylinder row of a design: along the room frame's u axis, towards the room centre. */
+export function cylinderRow(
+  room: Room | undefined,
+  d: AgentRoomDesign,
+  mpu: number
+): { cx: number; cy: number; ux: number; uy: number; vx: number; vy: number } {
+  let ux = 1;
+  let uy = 0;
+  let vx = 0;
+  let vy = 1;
+  const cx = d.cylinderAt.x;
+  const cy = d.cylinderAt.y;
+  if (room && room.polygon.length >= 6) {
+    const f = roomFrame(room.polygon, mpu);
+    ux = Math.cos(f.angleRad);
+    uy = Math.sin(f.angleRad);
+    vx = -uy;
+    vy = ux;
+    const n = room.polygon.length / 2;
+    let mx = 0;
+    let my = 0;
+    for (let i = 0; i < n; i++) {
+      mx += room.polygon[2 * i];
+      my += room.polygon[2 * i + 1];
+    }
+    const dir = ((mx / n - cx) * ux + (my / n - cy) * uy) >= 0 ? 1 : -1;
+    ux *= dir;
+    uy *= dir;
+    const side = ((mx / n - cx) * vx + (my / n - cy) * vy) >= 0 ? 1 : -1;
+    vx *= side;
+    vy *= side;
+  }
+  return { cx, cy, ux, uy, vx, vy };
 }
 
 export function agentOverlay(p: FireProject, levelId: Id): OverlayPrimitive[] {
@@ -47,32 +82,7 @@ export function agentOverlay(p: FireProject, levelId: Id): OverlayPrimitive[] {
       out.push({ kind: 'text', levelId, layer, center: { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, text: sizeTag(s.sizeIn), height: u(TAG_H_M) });
     }
     // cylinder bank: a row of 0.4 m × 0.4 m cylinders along the room frame's u axis, towards the room centre
-    let ux = 1;
-    let uy = 0;
-    let vx = 0;
-    let vy = 1;
-    let cx = d.cylinderAt.x;
-    let cy = d.cylinderAt.y;
-    if (room && room.polygon.length >= 6) {
-      const f = roomFrame(room.polygon, mpu);
-      ux = Math.cos(f.angleRad);
-      uy = Math.sin(f.angleRad);
-      vx = -uy;
-      vy = ux;
-      const n = room.polygon.length / 2;
-      let mx = 0;
-      let my = 0;
-      for (let i = 0; i < n; i++) {
-        mx += room.polygon[2 * i];
-        my += room.polygon[2 * i + 1];
-      }
-      const dir = ((mx / n - cx) * ux + (my / n - cy) * uy) >= 0 ? 1 : -1;
-      ux *= dir;
-      uy *= dir;
-      const side = ((mx / n - cx) * vx + (my / n - cy) * vy) >= 0 ? 1 : -1;
-      vx *= side;
-      vy *= side;
-    }
+    const { cx, cy, ux, uy, vx, vy } = cylinderRow(room, d, mpu);
     const len = u(CYL_M * d.cylinders.count);
     const wid = u(CYL_M);
     out.push({

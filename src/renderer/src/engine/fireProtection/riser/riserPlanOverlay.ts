@@ -6,7 +6,7 @@
  */
 import { sizeTag } from '../floor/floorPipingOverlay';
 import { resolveLevel } from '../project/fireProjectModel';
-import type { FireProject, Id, OverlayPrimitive, StairArea } from '../project/fireProjectTypes';
+import type { FireProject, Id, Level, OverlayPrimitive, StairArea } from '../project/fireProjectTypes';
 import { floorSystemFor, fractionTag } from './systemRiser';
 
 const RISER_R_M = 0.15;
@@ -26,6 +26,17 @@ function centroid(poly: number[]): { x: number; y: number } {
   return { x: sx / n, y: sy / n };
 }
 
+/**
+ * Standpipe riser position in a stair of an owner level, in drawing units: the floor riser point + 0.5 m along x when
+ * the stair holds the fresh floor piping's riser point, else the stair centroid. Shared by the plan overlay and the IFC.
+ */
+export function standpipeAnchor(owner: Level, st: StairArea): { x: number; y: number } {
+  const fp = owner.generated.floorPiping && !owner.generated.stale ? owner.generated.floorPiping : null;
+  const mpu = owner.drawing?.metresPerUnit ?? 0.001;
+  if (fp && fp.riser.stairId === st.id) return { x: fp.riser.x + POINT_OFFSET_M / mpu, y: fp.riser.y };
+  return centroid(st.polygon);
+}
+
 export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[] {
   const sr = p.generated.riser;
   if (!sr || p.generated.stale) return [];
@@ -38,11 +49,7 @@ export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[
   const fp = owner.generated.floorPiping && !owner.generated.stale ? owner.generated.floorPiping : null;
   const out: OverlayPrimitive[] = [];
 
-  /** Riser position in a stair: the centroid, or the floor riser point + 0.5 m along x when the stair holds it. */
-  const anchor = (st: StairArea): { x: number; y: number } => {
-    if (fp && fp.riser.stairId === st.id) return { x: fp.riser.x + u(POINT_OFFSET_M), y: fp.riser.y };
-    return centroid(st.polygon);
-  };
+  const anchor = (st: StairArea): { x: number; y: number } => standpipeAnchor(owner, st);
 
   const outlets = zone.elements.filter((e) => e.kind !== 'floor-valve' && e.levelId === levelId);
   const higher = sr.zones.filter((z) => z.index > zone.index);

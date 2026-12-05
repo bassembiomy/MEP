@@ -23,9 +23,9 @@ export type TextAlign = 'left' | 'center' | 'right';
 export type TextVAlign = 'baseline' | 'bottom' | 'middle' | 'top';
 
 export type DrawEntity =
-  | { kind: 'line'; layer: string; x1: number; y1: number; x2: number; y2: number }
-  | { kind: 'polyline'; layer: string; points: [number, number][]; closed: boolean }
-  | { kind: 'circle'; layer: string; cx: number; cy: number; r: number }
+  | { kind: 'line'; layer: string; x1: number; y1: number; x2: number; y2: number; linetype?: Linetype }
+  | { kind: 'polyline'; layer: string; points: [number, number][]; closed: boolean; linetype?: Linetype }
+  | { kind: 'circle'; layer: string; cx: number; cy: number; r: number; linetype?: Linetype }
   /** Arc drawn counter-clockwise from startDeg to endDeg (DXF convention). */
   | { kind: 'arc'; layer: string; cx: number; cy: number; r: number; startDeg: number; endDeg: number }
   | {
