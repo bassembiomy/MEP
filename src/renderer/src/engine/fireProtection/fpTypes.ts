@@ -564,6 +564,8 @@ export interface PumpSetSelection {
   setpoints: PressureSetpoints;
   mainReliefValve: ReliefValveSpec;
   suctionPressureMinPsi: number; // at 150 % flow, at low water level
+  /** Suction pressure at 100 % rated flow, low water level — the value the rated net pressure was sized with. */
+  suctionPressureAtRatedPsi: number;
   maxStaticSuctionPsi: number;
   suctionVelocityAt150Fps: number;
   maxSystemPressurePsi: number; // churn + max static suction

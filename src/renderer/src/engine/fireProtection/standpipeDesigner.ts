@@ -247,7 +247,11 @@ export function analyzeStandpipeOutlets(design: StandpipeSystemDesign, input: Fi
   const main = pumps.mainPumps[0];
   const x = design.demandFlowGpm / main.ratedFlowGpm;
   const pNet = main.ratedNetPressurePsi * (1.2 + 0.066667 * x - 0.266667 * x * x);
-  const discharge = pNet + pumps.suctionPressureMinPsi;
+  // Suction at the standpipe demand flow, low water level: the 100 % value (used to size the pump) up to rated
+  // flow — conservative below it — then interpolated toward the 150 % value.
+  const s100 = pumps.suctionPressureAtRatedPsi;
+  const suction = x <= 1 ? s100 : s100 + ((pumps.suctionPressureMinPsi - s100) * Math.min(x - 1, 0.5)) / 0.5;
+  const discharge = pNet + suction;
   const govRows = design.rows;
   const govMainPf = govRows.length > 0 ? govRows[govRows.length - 1].pfPsi : 0;
 

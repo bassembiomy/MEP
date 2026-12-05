@@ -356,6 +356,7 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
     },
     mainReliefValve,
     suctionPressureMinPsi: suctionAt150,
+    suctionPressureAtRatedPsi: suctionAt100,
     maxStaticSuctionPsi: maxStatic,
     suctionVelocityAt150Fps: v150,
     maxSystemPressurePsi: maxSystem,
