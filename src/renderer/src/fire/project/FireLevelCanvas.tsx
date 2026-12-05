@@ -12,6 +12,9 @@ import { useShallow } from 'zustand/react/shallow'
 import { useFireProjectStore } from '../../store/fireProjectStore'
 import { useFireProtectionStore } from '../../store/fireProtectionStore'
 import { pumpRoomOverlay, rectCorners } from '../../engine/fireProtection/project/pumpRoomPlacement'
+import { floorPipingOverlay } from '../../engine/fireProtection/floor/floorPipingOverlay'
+import { autoRiserPoint } from '../../engine/fireProtection/floor/riserPlacement'
+import { FLOOR_OVERLAY_COLOR } from './floorLayers'
 import { findRoomType } from '../../engine/fireProtection/project/roomTypes'
 import {
   pointInPolygon,
@@ -44,8 +47,27 @@ const OVERLAY_COLOR: Record<OverlayLayer, string> = {
   'FP-VALVE': '#e879f9',
   'FP-TANK': '#38bdf8',
   'FP-DIM': '#9ca3af',
-  'FP-MIN': '#ef4444'
+  'FP-MIN': '#ef4444',
+  'FP-SPKR': '#fb923c',
+  'FP-PIPE-MAIN': '#ef4444',
+  'FP-PIPE-BRANCH': '#f97316',
+  'FP-REMOTE': '#f43f5e',
+  'FP-SIZE': '#fde68a',
+  'FP-CHECK': '#ff2d2d',
+  ...FLOOR_OVERLAY_COLOR
 }
+const OVERLAY_FILL: Partial<Record<OverlayLayer, string>> = {
+  'FP-SPKR': '#fb923c66',
+  // 25 % fill for the remote area
+  'FP-REMOTE': '#f43f5e40'
+}
+const OVERLAY_WIDTH: Partial<Record<OverlayLayer, number>> = {
+  'FP-MIN': 1.8,
+  'FP-PIPE-MAIN': 2.4,
+  'FP-PIPE-BRANCH': 1.6,
+  'FP-CHECK': 2.2
+}
+const RISER_COLOR = '#e879f9'
 /** Smallest overlay text height: 150 mm in drawing units (× 1 / metresPerUnit). */
 const MIN_TEXT_M = 0.15
 
@@ -164,6 +186,8 @@ function tracePath(
 }
 
 type Drag = { target: 'room' | 'stair'; id: Id; index: number; poly: number[]; moved: boolean }
+type HeadDrag = { roomId: Id; headId: Id; pt: Vec; moved: boolean }
+type RiserDrag = { pt: Vec; moved: boolean }
 
 export const FireLevelCanvas: React.FC<{
   levelId: Id
@@ -187,6 +211,10 @@ export const FireLevelCanvas: React.FC<{
     setTank,
     removePumpRoom,
     removeTank,
+    addHead,
+    moveHead,
+    removeHead,
+    setRiserPoint,
     project
   } = useFireProjectStore(
     useShallow((s) => ({
@@ -205,6 +233,10 @@ export const FireLevelCanvas: React.FC<{
       setTank: s.setTank,
       removePumpRoom: s.removePumpRoom,
       removeTank: s.removeTank,
+      addHead: s.addHead,
+      moveHead: s.moveHead,
+      removeHead: s.removeHead,
+      setRiserPoint: s.setRiserPoint,
       project: s.project
     }))
   )
@@ -230,7 +262,7 @@ export const FireLevelCanvas: React.FC<{
       project.tank && project.tank.levelId === levelId ? rectCorners(project.tank.rect, mpu) : null,
     [project.tank, levelId, mpu]
   )
-  const overlay = useMemo((): OverlayPrimitive[] => {
+  const pumpOverlay = useMemo((): OverlayPrimitive[] => {
     if (!showOverlay || !fireResult || (!project.pumpRoom.rect && !project.tank)) return []
     try {
       return pumpRoomOverlay(project, fireResult).filter((p) => p.levelId === levelId)
@@ -238,6 +270,29 @@ export const FireLevelCanvas: React.FC<{
       return []
     }
   }, [showOverlay, fireResult, project, levelId])
+  const floorOverlay = useMemo((): OverlayPrimitive[] => {
+    try {
+      return floorPipingOverlay(project, levelId)
+    } catch {
+      return []
+    }
+  }, [project, levelId])
+  const overlay = useMemo(
+    (): OverlayPrimitive[] => [
+      ...pumpOverlay,
+      ...floorOverlay.filter((p) => !hiddenLayers.has(p.layer))
+    ],
+    [pumpOverlay, floorOverlay, hiddenLayers]
+  )
+  /** Riser / floor valve handle: the manual point or the automatic one; only on levels with a stair. */
+  const riserPt = useMemo(() => {
+    if (stairs.length === 0) return null
+    try {
+      return autoRiserPoint(project, levelId)
+    } catch {
+      return null
+    }
+  }, [project, levelId, stairs.length])
   const overlayShapes = useMemo(() => {
     const m = new Map<string, { layer: OverlayLayer; dashed: boolean; prims: OverlayPrimitive[] }>()
     for (const p of overlay) {
@@ -265,6 +320,11 @@ export const FireLevelCanvas: React.FC<{
     kind: 'pumproom' | 'tank'
     rect: RectPlacement
   } | null>(null)
+  const [selectedHead, setSelectedHead] = useState<{ roomId: Id; headId: Id } | null>(null)
+  const [headDrag, setHeadDrag] = useState<HeadDrag | null>(null)
+  const headDragRef = useRef<HeadDrag | null>(null)
+  const [riserDrag, setRiserDrag] = useState<RiserDrag | null>(null)
+  const riserDragRef = useRef<RiserDrag | null>(null)
   const [spaceDown, setSpaceDown] = useState(false)
   const panRef = useRef<{ sx: number; sy: number; view: View } | null>(null)
   const [panning, setPanning] = useState(false)
@@ -305,6 +365,8 @@ export const FireLevelCanvas: React.FC<{
   useLayoutEffect(() => {
     viewRef.current = view
     dragRef.current = drag
+    headDragRef.current = headDrag
+    riserDragRef.current = riserDrag
     boundsRef.current = bounds
   })
 
@@ -340,6 +402,9 @@ export const FireLevelCanvas: React.FC<{
     setCalPts([])
     setRectPts([])
     setDrag(null)
+    setHeadDrag(null)
+    setRiserDrag(null)
+    setSelectedHead(null)
     setCursor(null)
   }
 
@@ -457,6 +522,29 @@ export const FireLevelCanvas: React.FC<{
     return null
   }, [selection, levelId, rooms, stairs])
 
+  /** Nearest sprinkler head within the pick radius (screen px) of a screen point. */
+  const findHead = (p: Vec): { roomId: Id; headId: Id; x: number; y: number } | null => {
+    let best: { roomId: Id; headId: Id; x: number; y: number } | null = null
+    let bestD = SNAP_PX + 2
+    for (const r of rooms) {
+      if (r.protection !== 'sprinkler') continue
+      for (const h of r.sprinklers) {
+        const s = toScreen(h.x, h.y)
+        const d = Math.hypot(s.x - p.x, s.y - p.y)
+        if (d <= bestD) {
+          bestD = d
+          best = { roomId: r.id, headId: h.id, x: h.x, y: h.y }
+        }
+      }
+    }
+    return best
+  }
+  const nearRiser = (p: Vec): boolean => {
+    if (!riserPt) return false
+    const s = toScreen(riserPt.x, riserPt.y)
+    return Math.hypot(s.x - p.x, s.y - p.y) <= SNAP_PX + 3
+  }
+
   // ------------------------------------------------------------------ finishing shapes
   const closeDraft = useCallback(
     (pts: number[]): void => {
@@ -552,6 +640,40 @@ export const FireLevelCanvas: React.FC<{
       return
     }
 
+    if (tool === 'sprinkler') {
+      if (!canEdit) return
+      if (nearRiser(p) && riserPt) {
+        setRiserDrag({ pt: { x: riserPt.x, y: riserPt.y }, moved: false })
+        return
+      }
+      const hh = findHead(p)
+      if (hh) {
+        select({ kind: 'room', levelId, id: hh.roomId })
+        setSelectedHead({ roomId: hh.roomId, headId: hh.headId })
+        setHeadDrag({ roomId: hh.roomId, headId: hh.headId, pt: { x: hh.x, y: hh.y }, moved: false })
+        return
+      }
+      const selRoom =
+        selection.kind === 'room' && selection.levelId === levelId
+          ? rooms.find((r) => r.id === selection.id)
+          : undefined
+      if (
+        selRoom &&
+        selRoom.protection === 'sprinkler' &&
+        selRoom.polygon.length >= 6 &&
+        pointInPolygon(w.x, w.y, selRoom.polygon)
+      ) {
+        const id = addHead(levelId, selRoom.id, w)
+        if (id) setSelectedHead({ roomId: selRoom.id, headId: id })
+        return
+      }
+      setSelectedHead(null)
+      const hit = hitTest(w)
+      if (hit && hit.kind === 'room') select({ kind: 'room', levelId, id: hit.id })
+      else select({ kind: 'level', levelId })
+      return
+    }
+
     if (tool === 'calibrate') {
       if (!canEdit || pendingCal) return
       const { pt } = snap(w, [])
@@ -569,6 +691,10 @@ export const FireLevelCanvas: React.FC<{
     }
 
     // select tool
+    if (canEdit && nearRiser(p) && riserPt) {
+      setRiserDrag({ pt: { x: riserPt.x, y: riserPt.y }, moved: false })
+      return
+    }
     if (canEdit && selectedPoly) {
       const verts = selectedPoly.poly
       for (let i = 0; i + 1 < verts.length; i += 2) {
@@ -598,6 +724,16 @@ export const FireLevelCanvas: React.FC<{
       return
     }
     const w = toWorld(p.x, p.y)
+    const hd = headDragRef.current
+    if (hd) {
+      setHeadDrag({ ...hd, pt: w, moved: true })
+      return
+    }
+    const rd = riserDragRef.current
+    if (rd) {
+      setRiserDrag({ pt: w, moved: true })
+      return
+    }
     const dg = dragRef.current
     if (dg) {
       const others = otherPolys().filter((q) => q !== selectedPoly?.poly)
@@ -621,6 +757,16 @@ export const FireLevelCanvas: React.FC<{
     if (panRef.current) {
       panRef.current = null
       setPanning(false)
+    }
+    const hd = headDragRef.current
+    if (hd) {
+      setHeadDrag(null)
+      if (hd.moved) moveHead(levelId, hd.roomId, hd.headId, hd.pt)
+    }
+    const rd = riserDragRef.current
+    if (rd) {
+      setRiserDrag(null)
+      if (rd.moved) setRiserPoint(levelId, rd.pt)
     }
     const dg = dragRef.current
     if (dg) {
@@ -654,7 +800,20 @@ export const FireLevelCanvas: React.FC<{
       setCalPts([])
       setRectPts([])
       setDrag(null)
+      setHeadDrag(null)
+      setRiserDrag(null)
       if (tool !== 'select') setTool('select')
+      return
+    }
+    if (
+      (e.key === 'Delete' || e.key === 'Backspace') &&
+      tool === 'sprinkler' &&
+      canEdit &&
+      selectedHead
+    ) {
+      e.preventDefault()
+      removeHead(levelId, selectedHead.roomId, selectedHead.headId)
+      setSelectedHead(null)
       return
     }
     if (
@@ -827,7 +986,9 @@ export const FireLevelCanvas: React.FC<{
             : rectPts.length === 1
               ? 'Click along one wall (sets the angle and the length).'
               : 'Click on the opposite side (sets the width) - Esc cancels.'
-          : tool === 'select'
+          : tool === 'sprinkler'
+            ? 'Select a sprinkler room, then click inside it to add a head; drag a head to move it; Delete removes the selected head. Drag the magenta riser handle inside a stair to place the floor valve.'
+            : tool === 'select'
             ? 'Click a room, stair, the pump room or the tank to select it; drag its vertices; Delete removes it. Wheel zooms, middle-mouse / Space drags.'
             : 'Drag to pan, wheel to zoom.'
 
@@ -837,6 +998,8 @@ export const FireLevelCanvas: React.FC<{
         ref={containerRef}
         data-testid="level-canvas"
         data-zoom={view.zoom}
+        data-heads={rooms.reduce((n, r) => n + (r.protection === 'sprinkler' ? r.sprinklers.length : 0), 0)}
+        data-riser={riserPt ? (() => { const q = toScreen(riserPt.x, riserPt.y); return `${q.x.toFixed(1)},${q.y.toFixed(1)}` })() : undefined}
         tabIndex={0}
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
@@ -959,7 +1122,8 @@ export const FireLevelCanvas: React.FC<{
                   key={`ov-${key}`}
                   listening={false}
                   stroke={OVERLAY_COLOR[g.layer]}
-                  strokeWidth={(g.layer === 'FP-MIN' ? 1.8 : 1.2) / view.zoom}
+                  fill={OVERLAY_FILL[g.layer]}
+                  strokeWidth={(OVERLAY_WIDTH[g.layer] ?? 1.2) / view.zoom}
                   dash={g.dashed ? [6 / view.zoom, 4 / view.zoom] : undefined}
                   sceneFunc={(ctx, shape) => {
                     ctx.beginPath()
@@ -1031,6 +1195,57 @@ export const FireLevelCanvas: React.FC<{
                   />
                 )
               })}
+              {(() => {
+                const sh = selectedHead
+                  ? rooms
+                      .find((r) => r.id === selectedHead.roomId)
+                      ?.sprinklers.find((h) => h.id === selectedHead.headId)
+                  : undefined
+                const pos = headDrag ? headDrag.pt : sh
+                if (!pos) return null
+                const s = toScreen(pos.x, pos.y)
+                return (
+                  <Circle
+                    key="sel-head"
+                    x={s.x}
+                    y={s.y}
+                    radius={8}
+                    stroke="#22d3ee"
+                    strokeWidth={2}
+                    fill={headDrag ? '#fb923caa' : undefined}
+                    listening={false}
+                  />
+                )
+              })()}
+              {riserPt &&
+                (() => {
+                  const pt = riserDrag ? riserDrag.pt : riserPt
+                  const s = toScreen(pt.x, pt.y)
+                  return (
+                    <React.Fragment key="riser">
+                      <Circle
+                        x={s.x}
+                        y={s.y}
+                        radius={7}
+                        fill={RISER_COLOR}
+                        stroke="#fff"
+                        strokeWidth={1.5}
+                        listening={false}
+                      />
+                      <Text
+                        listening={false}
+                        x={s.x + 10}
+                        y={s.y - 6}
+                        text={riserPt.manual || riserDrag ? 'RISER (manual)' : 'RISER'}
+                        fontSize={10}
+                        fill={RISER_COLOR}
+                        shadowColor="#000"
+                        shadowBlur={3}
+                        shadowOpacity={0.9}
+                      />
+                    </React.Fragment>
+                  )
+                })()}
               {(tool === 'pumproom' || tool === 'tank') &&
                 rectPts.length > 0 &&
                 cursor &&

@@ -14,14 +14,14 @@ import { downloadText, safeFileName } from './download'
 
 type R = { result: FireDesignResult }
 
-const Card: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+export const Card: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <div className="bg-neutral-900 border border-neutral-850 p-5 rounded-2xl flex flex-col gap-3 shadow-xl">
     <div className="text-xs font-bold text-neutral-300 uppercase tracking-wider">{title}</div>
     {children}
   </div>
 )
 
-const KV: React.FC<{ rows: [string, React.ReactNode][] }> = ({ rows }) => (
+export const KV: React.FC<{ rows: [string, React.ReactNode][] }> = ({ rows }) => (
   <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1.5 text-xs">
     {rows.map(([k, v]) => (
       <React.Fragment key={k}>
@@ -32,7 +32,7 @@ const KV: React.FC<{ rows: [string, React.ReactNode][] }> = ({ rows }) => (
   </dl>
 )
 
-const Table: React.FC<{
+export const Table: React.FC<{
   head: string[]
   rows: React.ReactNode[][]
   dense?: boolean
@@ -72,7 +72,7 @@ const f = (v: number | undefined, d = 1): string =>
 
 // ───────────────────────── Hydraulic calc ─────────────────────────
 
-const nodeHead = [
+export const nodeHead = [
   'From',
   'To',
   'Description',
@@ -93,7 +93,7 @@ const nodeHead = [
   'Pt end',
   'v fps'
 ]
-const nodeRow = (r: HydraulicNodeRow): React.ReactNode[] => [
+export const nodeRow = (r: HydraulicNodeRow): React.ReactNode[] => [
   r.fromNode,
   r.toNode,
   r.description,

@@ -16,6 +16,7 @@ export type FireView =
   | 'extinguishers'
   | 'pumps'
   | 'tank'
+  | 'floorpiping'
   | 'room'
   | 'checks'
   | 'report'

@@ -10,6 +10,7 @@ import {
   Ruler,
   Square,
   Stamp,
+  Droplet,
   Warehouse,
   Upload
 } from 'lucide-react'
@@ -17,6 +18,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useFireProjectStore, type FireTool } from '../../store/fireProjectStore'
 import type { Id } from '../../engine/fireProtection/project/fireProjectTypes'
 import { useLevelEditState } from './levelEditState'
+import { FLOOR_OVERLAY_LAYERS } from './floorLayers'
 
 const TOOLS: {
   id: FireTool
@@ -30,6 +32,7 @@ const TOOLS: {
   { id: 'pan', label: 'Pan', icon: <Hand size={13} />, needsEdit: false },
   { id: 'room', label: 'Room', icon: <Square size={13} />, needsEdit: true },
   { id: 'stair', label: 'Stair', icon: <Stamp size={13} />, needsEdit: true },
+  { id: 'sprinkler', label: 'Sprinklers', icon: <Droplet size={13} />, needsEdit: true },
   { id: 'calibrate', label: 'Calibrate', icon: <Ruler size={13} />, needsEdit: true },
   {
     id: 'pumproom',
@@ -161,15 +164,42 @@ export const LevelToolbar: React.FC<{
           <button
             type="button"
             data-testid="layers-btn"
-            disabled={layers.length === 0}
+            disabled={!edit.hasDrawing}
             title="Show / hide drawing layers"
             onClick={() => setLayersOpen(!layersOpen)}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
           >
             <Layers size={13} /> Layers
           </button>
-          {layersOpen && layers.length > 0 && (
+          {layersOpen && edit.hasDrawing && (
             <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-56 max-h-64 overflow-auto bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl p-2 flex flex-col gap-1">
+              <div className="text-[9px] font-bold text-neutral-500 uppercase">
+                Sprinkler layout and piping
+              </div>
+              {FLOOR_OVERLAY_LAYERS.map((l) => (
+                <label
+                  key={l.id}
+                  className="flex items-center gap-2 text-[11px] text-neutral-300"
+                  data-testid={`overlay-layer-${l.id}`}
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-red-600"
+                    checked={!hiddenLayers.has(l.id)}
+                    onChange={() => onToggleLayer(l.id)}
+                  />
+                  <span
+                    className="w-2.5 h-2.5 rounded-sm shrink-0"
+                    style={{ background: l.color }}
+                  />
+                  <span className="truncate">{l.label}</span>
+                </label>
+              ))}
+              {layers.length > 0 && (
+                <div className="text-[9px] font-bold text-neutral-500 uppercase pt-1">
+                  Drawing layers
+                </div>
+              )}
               {layers.map((l) => (
                 <label
                   key={l.name}

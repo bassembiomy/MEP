@@ -10,6 +10,7 @@ import {
   Building2,
   Flame,
   Droplets,
+  Network,
   GraduationCap,
   FolderTree,
   X,
@@ -35,6 +36,7 @@ import {
   TankPanel
 } from './FireResultsPanels'
 import { ExtinguisherPanel } from './ExtinguisherPanel'
+import { FloorChecksSection, FloorPipingPanel } from './FloorPipingPanel'
 import { gpmToLpm, psiToBar } from '../engine/fireProtection/hydraulics'
 
 const TABS: { id: FireView; label: string; icon: React.ReactNode }[] = [
@@ -42,6 +44,7 @@ const TABS: { id: FireView; label: string; icon: React.ReactNode }[] = [
   { id: 'learning', label: 'Learning', icon: <GraduationCap size={14} /> },
   { id: 'drawings', label: 'Drawings', icon: <DraftingCompass size={14} /> },
   { id: 'calc', label: 'Hydraulic Calc', icon: <Droplets size={14} /> },
+  { id: 'floorpiping', label: 'Floor Piping', icon: <Network size={14} /> },
   { id: 'standpipe', label: 'Standpipe', icon: <Building2 size={14} /> },
   { id: 'extinguishers', label: 'Extinguishers', icon: <FlameKindling size={14} /> },
   { id: 'pumps', label: 'Pumps', icon: <Cylinder size={14} /> },
@@ -223,12 +226,18 @@ export const FireWorkspace: React.FC = () => {
               {result && activeView === 'learning' && <LearningPanel />}
               {result && activeView === 'drawings' && <DrawingPreview />}
               {result && activeView === 'calc' && <HydraulicCalcPanel result={result} />}
+              {result && activeView === 'floorpiping' && <FloorPipingPanel />}
               {result && activeView === 'standpipe' && <StandpipePanel result={result} />}
               {result && activeView === 'extinguishers' && <ExtinguisherPanel result={result} />}
               {result && activeView === 'pumps' && <PumpsPanel result={result} />}
               {result && activeView === 'tank' && <TankPanel result={result} />}
               {result && activeView === 'room' && <PumpRoomPanel result={result} />}
-              {result && activeView === 'checks' && <ChecksPanel result={result} />}
+              {result && activeView === 'checks' && (
+                <>
+                  <ChecksPanel result={result} />
+                  <FloorChecksSection />
+                </>
+              )}
               {result && activeView === 'report' && <ReportPanel result={result} />}
             </ErrorBoundary>
           </>

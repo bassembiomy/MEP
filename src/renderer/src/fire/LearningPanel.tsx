@@ -62,6 +62,7 @@ const VIEW_LABEL: Record<FireView, string> = {
   learning: 'Learning',
   drawings: 'Drawings',
   calc: 'Hydraulic Calc',
+  floorpiping: 'Floor Piping',
   standpipe: 'Standpipe',
   extinguishers: 'Extinguishers',
   pumps: 'Pumps',

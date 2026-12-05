@@ -266,7 +266,13 @@ export type OverlayLayer =
   | 'FP-VALVE'
   | 'FP-TANK'
   | 'FP-DIM'
-  | 'FP-MIN';
+  | 'FP-MIN'
+  | 'FP-SPKR'
+  | 'FP-PIPE-MAIN'
+  | 'FP-PIPE-BRANCH'
+  | 'FP-REMOTE'
+  | 'FP-SIZE'
+  | 'FP-CHECK';
 
 /** Pump room / tank overlay drawn on a level, in that level's drawing units. */
 export interface OverlayPrimitive {

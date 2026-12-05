@@ -18,6 +18,8 @@ import type {
 import { btnGhost, inputCls } from './Dialogs'
 import { CommitInput, Field } from './propFields'
 import { PumpRoomRectProps, TankProps } from './PumpRoomTankProps'
+import { RoomHeadsProps } from './RoomHeadsProps'
+import { LevelRiserProps } from './LevelRiserProps'
 
 const HAZARD_OPTIONS: { value: HazardClass; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -219,6 +221,7 @@ export const PropertiesPanel: React.FC = () => {
             <div className="text-neutral-500">No drawing imported yet.</div>
           )}
         </div>
+        <LevelRiserProps levelId={level.id} locked={locked} />
       </div>
     )
   } else if (level && resolved && selection.kind === 'room') {
@@ -354,6 +357,9 @@ export const PropertiesPanel: React.FC = () => {
               {polygonAreaM2(room.polygon, mpu).toFixed(1)} m²
             </strong>
           </div>
+          {room.protection === 'sprinkler' && (
+            <RoomHeadsProps levelId={level.id} roomId={room.id} locked={locked} />
+          )}
         </div>
       )
     }

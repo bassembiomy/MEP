@@ -17,6 +17,8 @@ import type {
 } from '../engine/fireProtection/project/fireProjectTypes'
 import * as M from '../engine/fireProtection/project/fireProjectModel'
 import { treeToFireInput } from '../engine/fireProtection/project/treeToFireInput'
+import { floorFinishedHook } from '../engine/fireProtection/floor/floorPiping'
+import type { HeadOverrides } from '../engine/fireProtection/floor/floorTypes'
 import {
   parseFireProjectFile,
   serializeFireProject
@@ -32,7 +34,15 @@ export interface Selection {
   levelId?: Id
   id?: Id
 }
-export type FireTool = 'select' | 'pan' | 'room' | 'stair' | 'calibrate' | 'pumproom' | 'tank'
+export type FireTool =
+  | 'select'
+  | 'pan'
+  | 'room'
+  | 'stair'
+  | 'sprinkler'
+  | 'calibrate'
+  | 'pumproom'
+  | 'tank'
 
 interface FireProjectState {
   project: FireProject
@@ -100,6 +110,16 @@ interface FireProjectState {
   updateTank: (patch: Parameters<typeof M.updateTank>[1]) => void
   removeTank: () => void
 
+  /** Sprinkler heads (sub-project 3). */
+  addHead: (levelId: Id, roomId: Id, pt: { x: number; y: number }) => Id | null
+  moveHead: (levelId: Id, roomId: Id, headId: Id, pt: { x: number; y: number }) => void
+  removeHead: (levelId: Id, roomId: Id, headId: Id) => void
+  regenerateRoomHeads: (levelId: Id, roomId: Id) => void
+  /** Head rule overrides of a room; heads are re-laid when none is manual, otherwise flagged stale. */
+  setHeadOverrides: (levelId: Id, roomId: Id, overrides: HeadOverrides | undefined) => void
+  /** Floor valve riser point inside a stair area; null returns to the automatic point. */
+  setRiserPoint: (levelId: Id, pt: { x: number; y: number } | null) => void
+
   setFloorFinished: (levelId: Id, finished: boolean) => void
   setProjectFinished: (finished: boolean) => void
 
@@ -156,6 +176,10 @@ function syncResolver(project: FireProject): void {
   }
   fire.setInput({})
 }
+
+// Floor finished generates the sprinkler floor piping (registered once, at module load).
+const unregisterFloorHook = M.registerFloorFinishedHook(floorFinishedHook)
+import.meta.hot?.dispose(unregisterFloorHook)
 
 export const useFireProjectStore = create<FireProjectState>((set, get) => {
   /** Run a model operation; on success commit the new project, on failure show the error. */
@@ -367,6 +391,64 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       const levelId = get().project.tank?.levelId
       if (apply((p) => M.removeTank(p)))
         set({ selection: levelId ? { kind: 'level', levelId } : { kind: 'project' } })
+    },
+
+    addHead: (levelId, roomId, pt) =>
+      applyWithId((p) => M.addHead(p, levelId, roomId, pt)),
+    moveHead: (levelId, roomId, headId, pt) => {
+      apply((p) => M.moveHead(p, levelId, roomId, headId, pt))
+    },
+    removeHead: (levelId, roomId, headId) => {
+      apply((p) => M.removeHead(p, levelId, roomId, headId))
+    },
+    regenerateRoomHeads: (levelId, roomId) => {
+      apply((p) => M.regenerateRoomHeads(p, levelId, roomId))
+    },
+    setHeadOverrides: (levelId, roomId, overrides) => {
+      apply((p) => {
+        const l = p.levels.find((x) => x.id === levelId)
+        if (!l) throw new M.FireProjectError(`Unknown level "${levelId}".`)
+        if (l.typicalOf !== null) {
+          throw new M.FireProjectError(
+            `Level "${l.name}" is covered by a typical floor and is read-only.`
+          )
+        }
+        if (l.status === 'finished') {
+          throw new M.FireProjectError(
+            `Level "${l.name}" is finished; untick Floor finished to edit it.`
+          )
+        }
+        const room = l.rooms.find((r) => r.id === roomId)
+        if (!room) throw new M.FireProjectError(`Unknown room "${roomId}" on level "${l.name}".`)
+        const clean = overrides && Object.keys(overrides).length > 0 ? overrides : undefined
+        const { headOverrides: _old, ...rest } = room
+        const next = clean ? { ...rest, headOverrides: clean } : rest
+        const withRoom: FireProject = {
+          ...p,
+          levels: p.levels.map((x) =>
+            x.id === levelId
+              ? { ...x, rooms: x.rooms.map((r) => (r.id === roomId ? next : r)) }
+              : x
+          )
+        }
+        if (next.sprinklers.some((h) => h.manual)) {
+          return {
+            ...withRoom,
+            levels: withRoom.levels.map((x) =>
+              x.id === levelId
+                ? {
+                    ...x,
+                    rooms: x.rooms.map((r) => (r.id === roomId ? { ...r, headsStale: true } : r))
+                  }
+                : x
+            )
+          }
+        }
+        return M.regenerateRoomHeads(withRoom, levelId, roomId)
+      })
+    },
+    setRiserPoint: (levelId, pt) => {
+      apply((p) => M.setRiserPoint(p, levelId, pt))
     },
 
     setFloorFinished: (levelId, finished) => {
