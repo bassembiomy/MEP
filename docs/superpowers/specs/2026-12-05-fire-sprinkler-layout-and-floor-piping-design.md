@@ -43,7 +43,7 @@ Standards: NFPA 13-2019 (Ch. 9–10 sprinkler location, §16.9 floor control val
 **Auto grid** (`layoutRoomHeads`):
 1. **Axis.** Work in metres in a local frame aligned to the room's longest polygon edge.
 2. **Bounding box.** Take the bounding box Lx × Ly in that frame.
-3. **Grid count.** Choose nx, ny as the smallest counts that meet:
+3. **Grid count.** Choose the pair nx, ny with the smallest total nx·ny that meets:
    - Sx = Lx/nx ≤ Smax and Sy = Ly/ny ≤ Smax;
    - Sx · Sy ≤ the maximum coverage.
    - When several (nx, ny) pairs have the same total, pick the one whose Sx and Sy are closer together.
@@ -265,7 +265,7 @@ interface FloorSystemPiping {
 **Testing.** Opus writes the contract and red tests, and Sonnet implements. All tests are assert-script tests run with `npx tsx`:
 - **`fireSprinklerLayout.test.ts`.**
   - A 10 × 8 m light-hazard rectangle gives 3 × 2 = 6 heads: Sx = 3.33 and Sy = 4.0, coverage 13.3 m² ≤ 20.9 m², wall distance S/2.
-  - The same room at ordinary hazard gives 3 × 3 = 9 heads.
+  - The same room at ordinary hazard gives 4 × 2 = 8 heads (Sx 2.5, Sy 4.0, coverage 10 m² ≤ 12.1 m²; 3 × 2 fails on coverage).
   - An L-shaped room gets gap fill with no uncovered sample point.
   - Each violation code is triggered by a crafted edit.
   - A rotated room's heads follow its axis.
