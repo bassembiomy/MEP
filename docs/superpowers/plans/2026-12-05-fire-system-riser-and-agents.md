@@ -30,7 +30,7 @@
    - `PRV 175`
 4. **`drawing/sheetSystemRiser.ts`:**
    - `systemRiserSheetData(p)` returns null unless the riser is fresh.
-   - `drawSystemRiserSheet(ctx, data)` draws FP-108.
+   - `drawSystemRiserSheet(ctx, data)` draws FP-201.
    - `DrawingExtras.systemRiser` is added, and `generateFireDrawings` draws the sheet.
 
 ## Task 2: SP5 engine (Sonnet, in parallel with Task 1)
@@ -44,7 +44,7 @@
    - `projectFile` fills `generated.agents ?? null`;
    - `createLevel` defaults (already done).
 4. **`sprinklerPlanData`:** also covers owner levels that have fresh agents but no piping, and merges `agentOverlay`.
-5. **`drawing/sheetAgentSchedule.ts`:** FP-109. `DrawingExtras.agentSchedule: AgentRoomDesign[]`.
+5. **`drawing/sheetAgentSchedule.ts`:** FP-301. `DrawingExtras.agentSchedule: AgentRoomDesign[]`.
 
 ## Task 3: UI (Sonnet, after 1 and 2)
 
@@ -62,5 +62,5 @@
 ## Task 4: review and e2e (Opus)
 
 - typecheck, all fire tests, `electron-vite build`;
-- Playwright: fixture → Project finished → System Check tab, FP-108; L1 → Agents tab, FP-109; no console errors;
+- Playwright: fixture → Project finished → System Check tab, FP-201; L1 → Agents tab, FP-301; no console errors;
 - push, and update the PR body.

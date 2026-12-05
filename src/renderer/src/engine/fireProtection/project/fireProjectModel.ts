@@ -25,6 +25,7 @@ import type {
   TankNode
 } from './fireProjectTypes';
 import type { HazardClass } from '../fpTypes';
+import type { AgentOverrides } from '../agent/agentTypes';
 import { calibrationMetresPerUnit, findLabelInside, insUnitsToMetres, polygonsOverlap } from './levelGeometry';
 import { checkRoomHeads, headRulesFor, layoutRoomHeads } from '../floor/sprinklerLayout';
 import { riserInStair } from '../floor/riserPlacement';
@@ -327,6 +328,8 @@ export type RoomPatch = {
   ceilingHeightM?: number;
   systemId?: Id | null;
   resetOverrides?: ('hazard' | 'protection' | 'ceiling')[];
+  /** FM-200 / CO2 overrides (sub-project 5): replaces the object; does not mark heads stale. */
+  agentOverrides?: AgentOverrides;
 };
 
 export function updateRoom(p: P, levelId: Id, roomId: Id, patch: RoomPatch): P {
@@ -336,6 +339,7 @@ export function updateRoom(p: P, levelId: Id, roomId: Id, patch: RoomPatch): P {
   let r: Room = { ...old };
   if (patch.name !== undefined) r.name = patch.name;
   if (patch.polygon !== undefined) r.polygon = [...patch.polygon];
+  if (patch.agentOverrides !== undefined) r.agentOverrides = { ...patch.agentOverrides };
   if (patch.roomTypeId !== undefined) {
     const t = findRoomType(patch.roomTypeId);
     if (!t) throw new FireProjectError(`Unknown room type "${patch.roomTypeId}".`);

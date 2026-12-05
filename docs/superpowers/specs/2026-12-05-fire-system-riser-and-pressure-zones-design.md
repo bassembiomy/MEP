@@ -8,7 +8,7 @@ When the user ticks **Project finished**, the app generates:
 
 1. **A whole-system pressure check** of every hose outlet and floor control valve. The check follows the user's PRV rule: use PRVs only when there is no other solution.
 2. **The standpipe on every floor plan**: risers, hose valves, roof outlet, express risers, drain riser, and the floor control valve test-and-drain.
-3. **A riser diagram sheet (FP-108)**: pump room, pressure zones, main riser and standpipes, floor control valve assemblies, drain riser, main drain, FDC, and pressures per level.
+3. **A riser diagram sheet (FP-201)**: pump room, pressure zones, main riser and standpipes, floor control valve assemblies, drain riser, main drain, FDC, and pressures per level.
 4. **A System Check tab** that lists the steps the check took, the zones, every element with its pressure, and the checks.
 
 The result is stored in `project.generated.riser` (`SystemRiser`). Unticking Project finished marks it stale, which already happens today.
@@ -133,7 +133,7 @@ The engine's own `sp-prv`, `sp-drain-riser` and `sp-zone-height` checks describe
   - **drain riser:** a `FP-PIPE-DRAIN` circle in its stair, plus a `FP-PIPE-DRAIN` line from each FV to it, tagged `T&D 2"`.
   - **roof outlet** on the roof level.
 - **Sprinkler plan sheets FP-111…** include the same overlay primitives.
-- **FP-108 "FIRE PROTECTION SYSTEM RISER DIAGRAM"** (NTS), `drawSystemRiserSheet`:
+- **FP-201 "FIRE PROTECTION SYSTEM RISER DIAGRAM"** (NTS), `drawSystemRiserSheet`:
   - level lines with name and FFL;
   - the pump room at the bottom, with FP-1 and booster boxes;
   - a zone band with name, pump and maximum static;

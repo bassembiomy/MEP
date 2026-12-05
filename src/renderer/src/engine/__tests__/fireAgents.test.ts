@@ -174,13 +174,13 @@ function level(rooms: { poly: number[]; type: string; patch?: RoomPatch }[], sys
   assert(parseFireProjectFile(JSON.stringify(old)).levels.every((l) => l.generated.agents === null), 'older files open with agents: null');
 
   const dwg = generateFireDrawings(designFireProtectionSystem(treeToFireInput(p)), { sprinklerPlans: sprinklerPlanData(p), agentSchedule: all });
-  assert(dwg.sheets.some((s) => s.number === 'FP-109' && /GASEOUS/i.test(s.title)), 'FP-109 gaseous suppression schedule');
+  assert(dwg.sheets.some((s) => s.number === 'FP-301' && /GASEOUS/i.test(s.title)), 'FP-301 gaseous suppression schedule');
 
   p = setFloorFinished(p, lv.l1, false);
   assert(projectAgentDesigns(p).length === 0 && agentOverlay(p, lv.l1).every((o) => o.layer !== 'FP-AGENT'), 'reopened: stale, not drawn');
   unA();
   unF();
-  console.log('✓ hook, overlay, file, FP-109');
+  console.log('✓ hook, overlay, file, FP-301');
 }
 
 console.log('\nAll gaseous agent tests passed.');

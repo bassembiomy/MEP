@@ -40,7 +40,8 @@ export const FP_LAYERS: LayerDef[] = [
   L('FP-SPKR', 1, 'CONTINUOUS', 0.35, 'Sprinkler heads'),
   L('FP-PIPE-MAIN', 1, 'CONTINUOUS', 0.7, 'Floor feed and cross main'),
   L('FP-PIPE-BRANCH', 30, 'CONTINUOUS', 0.35, 'Floor branch lines and arms'),
-  L('FP-REMOTE', 6, 'DASHED', 0.25, 'Hydraulically remote area')
+  L('FP-REMOTE', 6, 'DASHED', 0.25, 'Hydraulically remote area'),
+  L('FP-AGENT', 3, 'CONTINUOUS', 0.35, 'FM-200 / CO2 nozzles, cylinders, estimated pipes')
 ];
 
 /** Bounding box of a set of entities (text approximated as height × 0.6 × chars, rotation honoured). */

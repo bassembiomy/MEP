@@ -2,7 +2,7 @@
  * Fire protection engine orchestrator: demand -> pump set -> tank & sump -> pump room -> checks.
  */
 import { DEFAULT_FIRE_INPUT, SIMPLE_FIRE_INPUT } from './defaults';
-import { FireDesignInput, FireDesignResult, StandpipeSystemDesign } from './fpTypes';
+import { FireDesignInput, FireDesignResult, StandpipeSystemDesign, SystemDemand } from './fpTypes';
 import { calculateSprinklerDemand, calculateSystemDemand, galToM3 } from './hydraulics';
 import { designExtinguishers } from './extinguisherDesigner';
 import { designPumpRoom, pumpCenterlineHeightM } from './pumpRoomDesigner';
@@ -15,11 +15,14 @@ import { designTank, resolveGivenTank } from './tankDesigner';
 
 export { DEFAULT_FIRE_INPUT, SIMPLE_FIRE_INPUT };
 
-/** Run the complete fire-protection design (NFPA 13/14/20/22) for an input. */
-export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesignResult {
+/**
+ * The demand half of the design: standpipe hydraulics (when applicable), the derived sprinkler riser and
+ * calculateSystemDemand. `standpipe` is the hydraulics before outlet analysis.
+ */
+export function systemDemandFor(inputIn: FireDesignInput): { input: FireDesignInput; demand: SystemDemand; standpipe: StandpipeSystemDesign | null } {
   let input = inputIn;
   let spHyd: StandpipeSystemDesign | null = null;
-  let demand;
+  let demand: SystemDemand;
   if (standpipeApplicable(inputIn)) {
     const locations = inputIn.standpipeDesign!.locations;
     const q = standpipeFlowGpm(inputIn.standpipeClass, locations.length, inputIn.buildingSprinklered);
@@ -40,6 +43,13 @@ export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesign
   } else {
     demand = calculateSystemDemand(input);
   }
+  return { input, demand, standpipe: spHyd };
+}
+
+/** Run the complete fire-protection design (NFPA 13/14/20/22) for an input. */
+export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesignResult {
+  const { input: input0, demand, standpipe: spHyd } = systemDemandFor(inputIn);
+  let input = input0;
   // Drawn tank space: resolve material and effective depth (NFPA 22-2018 §4.1) before the pump suction is evaluated.
   const tankPlan = resolveGivenTank(input, galToM3(Math.ceil(demand.requiredStorageGal)));
   if (tankPlan) {

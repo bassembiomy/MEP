@@ -216,14 +216,14 @@ function assertInvariants(p: FireProject, sr: SystemRiser, label: string): void 
   const data = systemRiserSheetData(p);
   assert(data !== null, 'sheet data for a fresh riser');
   const dwg = generateFireDrawings(designFireProtectionSystem(treeToFireInput(p)), { systemRiser: data });
-  const sh = dwg.sheets.find((s) => s.number === 'FP-108');
-  assert(!!sh && /RISER/i.test(sh.title), 'FP-108 system riser diagram');
+  const sh = dwg.sheets.find((s) => s.number === 'FP-201');
+  assert(!!sh && /RISER/i.test(sh.title), 'FP-201 system riser diagram');
 
   const q = setProjectFinished(p, false);
   assert(q.generated.stale && systemRiserSheetData(q) === null, 'reopened: stale, no sheet');
   assert(riserPlanOverlay(q, q.levels[1].id).every((o) => o.layer !== 'FP-STANDPIPE'), 'stale riser not drawn');
   unProj();
-  console.log('✓ project finished hook, file, FP-108');
+  console.log('✓ project finished hook, file, FP-201');
 }
 
 unFloor();

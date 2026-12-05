@@ -30,6 +30,14 @@ export function parseFireProjectFile(text: string): FireProject {
   return withDefaults(o);
 }
 
+/** Level `generated` block with the sub-project 5 `agents` default (key order floorPiping, agents, stale). */
+function withGenerated(g: unknown): Record<string, unknown> {
+  const o = (typeof g === 'object' && g !== null ? g : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = { floorPiping: null, agents: null, ...o };
+  out.agents = o.agents ?? null;
+  return out;
+}
+
 /** Files from sub-project 1 have no tank / pump room rect: fill the defaults in createFireProject's key order. */
 function withDefaults(o: Record<string, unknown>): FireProject {
   const pr = (typeof o.pumpRoom === 'object' && o.pumpRoom !== null ? o.pumpRoom : {}) as Record<string, unknown>;
@@ -47,6 +55,7 @@ function withDefaults(o: Record<string, unknown>): FireProject {
   const lv = (levels as Record<string, unknown>[]).map((l) => ({
     ...l,
     riser: l.riser ?? null,
+    generated: withGenerated(l.generated),
     rooms: ((l.rooms as Record<string, unknown>[] | undefined) ?? []).map((r) => ({ ...r, sprinklers: r.sprinklers ?? [] }))
   }));
   return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels: lv, status, generated, ...rest } as unknown as FireProject;

@@ -4,6 +4,8 @@
  * the hatched hydraulically remote area, a legend, the demand notes and the penetration note.
  * NFPA 13-2019 §10.2 (heads), §28.2 (hydraulic calculation); IBC §714 (penetrations).
  */
+import { agentLabel, agentOverlay } from '../agent/agentOverlay';
+import { freshOwnerAgents } from '../agent/agentDesign';
 import { floorPipingOverlay } from '../floor/floorPipingOverlay';
 import type { FireProject, Id, OverlayPrimitive } from '../project/fireProjectTypes';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, drawNotes, sheetTitle, textBox } from './sheetKit';
@@ -20,21 +22,22 @@ export interface SprinklerPlanData {
   walls: number[][];
   /** Room and stair outlines (flat x,y lists, closed). */
   outlines: number[][];
-  /** floorPipingOverlay primitives (FP-SPKR, FP-PIPE-MAIN, FP-PIPE-BRANCH, FP-VALVE, FP-REMOTE, FP-SIZE). */
+  /** floorPipingOverlay primitives (FP-SPKR, FP-PIPE-MAIN, FP-PIPE-BRANCH, FP-VALVE, FP-REMOTE, FP-SIZE) and agentOverlay primitives (FP-AGENT). */
   overlay: OverlayPrimitive[];
-  /** One demand line per sprinkler system. */
+  /** One demand line per sprinkler system, one line per FM-200 / CO2 room. */
   demandNotes: string[];
 }
 
 const MAX_WALL_POINTS = 60000;
 const WALL_LAYER_RE = /wall|mur|a-wall|muro/i;
 
-/** Sprinkler plan data for every owner level with fresh piping (empty when none). */
+/** Sprinkler plan data for every owner level with fresh piping or fresh FM-200 / CO2 designs (empty when none). */
 export function sprinklerPlanData(p: FireProject): SprinklerPlanData[] {
   const out: SprinklerPlanData[] = [];
   for (const level of p.levels) {
-    const fp = level.generated.floorPiping;
-    if (level.typicalOf !== null || !fp || level.generated.stale || !level.drawing) continue;
+    const fp = level.generated.stale ? null : level.generated.floorPiping;
+    const agents = level.typicalOf === null ? (freshOwnerAgents(p, level.id) ?? []) : [];
+    if (level.typicalOf !== null || (!fp && agents.length === 0) || !level.drawing) continue;
     const d = level.drawing;
     const wallLayers = new Set(d.layers.filter((l) => WALL_LAYER_RE.test(l.name)).map((l) => l.name));
     const useAll = wallLayers.size === 0;
@@ -52,18 +55,22 @@ export function sprinklerPlanData(p: FireProject): SprinklerPlanData[] {
       if (n > MAX_WALL_POINTS) break;
     }
     const outlines = [...level.rooms.map((r) => r.polygon), ...level.stairAreas.map((s) => s.polygon)].filter((q) => q.length >= 6);
-    const demandNotes = fp.systems.map((s) => {
+    const demandNotes = (fp?.systems ?? []).map((s) => {
       const name = level.systems.find((x) => x.id === s.systemId)?.name ?? 'Sprinkler system';
       const c = s.calc;
       return `${name}: ${c.flowAtFvGpm.toFixed(0)} gpm @ ${c.pressureAtFvPsi.toFixed(1)} psi at the floor valve (target ${c.targetPsi.toFixed(0)} psi, ${c.passes ? 'passes' : 'FAILS'}); remote area ${c.flowingHeads} heads.`;
     });
+    for (const a of agents) {
+      const std = a.agent === 'fm200' ? 'NFPA 2001-2018' : 'NFPA 12-2018';
+      demandNotes.push(`${a.roomName}: ${agentLabel(a)}, ${a.nozzles.length} nozzles, discharge ${a.dischargeTimeS} s (${std}); estimated pipe sizes, verify with the manufacturer's listed flow calculation.`);
+    }
     out.push({
       levelId: level.id,
       levelName: level.name,
       mpu: d.metresPerUnit,
       walls,
       outlines,
-      overlay: floorPipingOverlay(p, level.id).filter((o) => o.layer !== 'FP-CHECK'),
+      overlay: [...floorPipingOverlay(p, level.id).filter((o) => o.layer !== 'FP-CHECK'), ...agentOverlay(p, level.id)],
       demandNotes
     });
   }
@@ -197,6 +204,40 @@ export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData): void {
     placer.addHard({ x0: x - headR, y0: y - headR, x1: x + headR, y1: y + headR });
   }
 
+  // FM-200 / CO2: estimated pipes, nozzles, cylinder banks, labels
+  for (const o of d.overlay) {
+    if (o.layer !== 'FP-AGENT') continue;
+    if (o.kind === 'line' && o.points && o.points.length >= 4) {
+      const a = P(o.points[0], o.points[1]);
+      const z = P(o.points[2], o.points[3]);
+      if (Math.hypot(a[0] - z[0], a[1] - z[1]) > 1e-6) b.line('FP-AGENT', a[0], a[1], z[0], z[1]);
+    } else if (o.kind === 'polygon' && o.points && o.points.length >= 6) {
+      b.polyline('FP-AGENT', flatPts(o.points), true);
+    } else if (o.kind === 'circle' && o.center && o.radius !== undefined) {
+      const [x, y] = P(o.center.x, o.center.y);
+      const r = Math.max(o.radius * k * s, 0.8 * s);
+      b.circle('FP-AGENT', x, y, r);
+      placer.addHard({ x0: x - r, y0: y - r, x1: x + r, y1: y + r });
+    }
+  }
+  for (const o of d.overlay) {
+    if (o.layer !== 'FP-AGENT' || o.kind !== 'text' || !o.center || !o.text) continue;
+    const [mx, my] = P(o.center.x, o.center.y);
+    const isTag = o.text === 'N';
+    if (isTag) continue;
+    const label = /^(FM-200|CO2) /.test(o.text);
+    const th = label ? 2.2 : 1.8;
+    const spots: [number, number][] = label ? [[0, 0], [0, 3], [0, -3], [0, 6], [0, -6]] : [[0, 2], [0, -2], [3, 0], [-3, 0], [2, 2], [-2, 2], [2, -2], [-2, -2], [0, 0]];
+    for (const [dx, dy] of spots) {
+      const x = mx + dx * s;
+      const y = my + dy * s;
+      const box: Box = textBox(x, y, th * s, o.text, 'center', 'middle');
+      if (!placer.free(box, 0.3 * s)) continue;
+      placer.text('FP-AGENT', x, y, th, o.text, { align: 'center', vAlign: 'middle' });
+      break;
+    }
+  }
+
   // floor valve(s)
   for (const o of d.overlay) {
     if (o.layer !== 'FP-VALVE' || o.kind !== 'circle' || !o.center) continue;
@@ -258,6 +299,9 @@ function drawLegendAndNotes(c: Ctx, d: SprinklerPlanData): void {
         hatch(c, poly, 3 * s, 'FP-REMOTE');
       }
     },
+    ...(d.overlay.some((o) => o.layer === 'FP-AGENT')
+      ? [{ label: 'FM-200 / CO2 NOZZLE, CYLINDERS, ESTIMATED PIPE', draw: (x: number, y: number) => { b.circle('FP-AGENT', x - 5 * s, y, 1.4 * s); b.line('FP-AGENT', x - 3 * s, y, x + 8 * s, y); } }]
+      : []),
     { label: 'PIPE SIZE, NOMINAL (INCHES)', draw: (x, y) => b.text('FP-ANNO', x, y, 1.8, '1-1/2"', { align: 'center', vAlign: 'middle' }) },
     { label: 'WALLS AND ROOMS (UNDERLAY)', draw: (x, y) => b.line('FP-WALL-HTCH', x - 8 * s, y, x + 8 * s, y) }
   ];

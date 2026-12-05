@@ -170,7 +170,7 @@ The design is drawn on the level and on the plan sheet. It is listed in an **Age
   - a label `FM-200 330.3 kg · 2 × 180 L · 7.02 %` (or `CO2 … kg · n × 45 kg`).
   - Drawn while the owner level has fresh agents.
 - **Plan sheets FP-111…** also include levels that have agents but no piping, and draw the agent overlay.
-- **FP-109 "GASEOUS SUPPRESSION SCHEDULE"** (NTS): one row per room with level, room, agent, volume, concentration, quantity, cylinders, nozzles, discharge time and status. Below the table: notes and the listed-flow-calculation note.
+- **FP-301 "GASEOUS SUPPRESSION SCHEDULE"** (NTS): one row per room with level, room, agent, volume, concentration, quantity, cylinders, nozzles, discharge time and status. Below the table: notes and the listed-flow-calculation note.
 - **Agents tab** (`AgentPanel`, test ids `agent-room-*`): the room table and each room's checks.
 - **Room properties:** a small section of agent overrides with `normallyOccupied`, temperatures and concentration, shown when protection is fm200 or co2.
 
