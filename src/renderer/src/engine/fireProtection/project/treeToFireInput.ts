@@ -7,6 +7,7 @@ import type {
   StandpipeLocation
 } from '../fpTypes';
 import { DEFAULT_FIRE_INPUT } from '../defaults';
+import type { FloorDemandCase } from '../fpTypes';
 import type { FireProject, FireSystem } from './fireProjectTypes';
 import { resolveLevel } from './fireProjectModel';
 import { polygonAreaM2, polygonBounds } from './levelGeometry';
@@ -178,6 +179,38 @@ export function treeToFireInput(p: FireProject): FireDesignInput {
       if (route && !route.adjacent) input.suctionExtra = { lengthFt: route.lengthM * 3.28084, elbows90: route.elbows90 };
     }
   }
+
+  // Real floor demands from generated floor piping (sub-project 3)
+  const cases: FloorDemandCase[] = [];
+  let partial = false;
+  for (const { L, R } of resolved) {
+    const owner = p.levels.find((o) => o.id === R.ownerId) ?? L;
+    const fp = owner.generated.floorPiping;
+    const fresh = !!fp && !owner.generated.stale && owner.status === 'finished';
+    if (!fresh) {
+      if (R.rooms.some((r) => r.protection === 'sprinkler')) partial = true;
+      continue;
+    }
+    for (const s of fp!.systems) {
+      const fv = s.nodes.find((n) => n.kind === 'fcva');
+      const sys = owner.systems.find((x) => x.id === s.systemId);
+      cases.push({
+        levelName: L.name,
+        systemName: sys?.name ?? s.systemId,
+        fvElevationM: L.elevationM + (fv?.elevM ?? 0),
+        flowGpm: s.calc.flowAtFvGpm,
+        pressureAtFvPsi: s.calc.pressureAtFvPsi,
+        densityGpmFt2: s.calc.densityGpmFt2,
+        designAreaFt2: s.calc.designAreaFt2,
+        coverageFt2: s.remoteArea.coverageFt2,
+        flowingHeads: s.calc.flowingHeads,
+        minHeadFlowGpm: s.calc.minHeadFlowGpm,
+        remoteHeadPressurePsi: s.calc.remoteHeadPressurePsi,
+        rows: s.calc.rows
+      });
+    }
+  }
+  if (cases.length > 0) input.floorDemand = { cases, partial };
 
   return input;
 }

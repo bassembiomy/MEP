@@ -256,6 +256,7 @@ export function buildFireCalcReport(result: FireDesignResult): string {
   const hz = demand.sprinkler;
   L.push(
     `Hazard class            : ${input.hazard}`,
+    ...(hz.source === 'floor-piping' ? [`Governing floor         : ${hz.governingCase} (generated floor piping)`] : []),
     `Density / design area   : ${num(hz.densityGpmFt2, 3)} gpm/ft2 over ${num(hz.designAreaFt2, 0)} ft2`,
     `Sprinkler K / coverage  : K ${input.sprinklerK} / ${num(hz.coverageFt2, 0)} ft2 per head, spacing ${num(hz.spacingFt, 1)} ft`,
     `Sprinklers in area      : ${hz.sprinklersInArea} (${hz.branchLines} branch lines x ${hz.headsPerBranch} heads)`,
