@@ -95,7 +95,7 @@ const grid = layoutRoomHeads(R10, MPU, LH);
   const h = layoutRoomHeads(rr, MPU, LH);
   assert(h.length === 6, 'still 6 heads');
   const local = h.map((p) => [p.x * Math.cos(-a) - p.y * Math.sin(-a), p.x * Math.sin(-a) + p.y * Math.cos(-a)]);
-  local.sort((p, q) => p[1] - q[1] || p[0] - q[0]);
+  local.sort((p, q) => Math.round(p[1]) - Math.round(q[1]) || p[0] - q[0]);
   assert(near(local[0][0], 1666.67, 1) && near(local[0][1], 2000, 1) && near(local[5][0], 8333.33, 1) && near(local[5][1], 6000, 1), 'grid in the room frame');
   assert(checkRoomHeads(rr, h, MPU, LH).length === 0, 'no violations');
   console.log('✓ rotated room');
