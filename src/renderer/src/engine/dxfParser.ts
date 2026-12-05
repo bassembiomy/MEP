@@ -3,6 +3,8 @@ import { DxfEntity, BoundingBox } from '../store/projectStore';
 export interface ParsedDxf {
   entities: DxfEntity[];
   bbox: BoundingBox;
+  /** $INSUNITS from the HEADER section (1 in, 2 ft, 4 mm, 5 cm, 6 m …), null when absent. */
+  insUnits: number | null;
 }
 
 // Standard AutoCAD Color Index (ACI 1-9 & common palette) to HEX colors
@@ -46,6 +48,9 @@ export function parseDxfText(dxfText: string): ParsedDxf {
   }
 
   let inEntitiesSection = false;
+  let inHeaderSection = false;
+  let insUnits: number | null = null;
+  let awaitingInsUnits = false;
   let currentEntity: Partial<DxfEntity> | null = null;
 
   let i = 0;
@@ -57,8 +62,28 @@ export function parseDxfText(dxfText: string): ParsedDxf {
     const code = parseInt(codeStr);
     if (isNaN(code)) continue;
 
+    // HEADER section: $INSUNITS is a group 9 followed by a group 70 value
+    if (inHeaderSection) {
+      if (code === 9) {
+        awaitingInsUnits = valStr === '$INSUNITS';
+        continue;
+      }
+      if (awaitingInsUnits && code === 70) {
+        const v = parseInt(valStr);
+        if (!isNaN(v)) insUnits = v;
+        awaitingInsUnits = false;
+        continue;
+      }
+    }
+
     // Check for section starts/ends
     if (code === 0 && valStr === 'SECTION') {
+      inHeaderSection = false;
+      awaitingInsUnits = false;
+      continue;
+    }
+    if (code === 2 && valStr === 'HEADER') {
+      inHeaderSection = true;
       continue;
     }
     if (code === 2 && valStr === 'ENTITIES') {
@@ -66,6 +91,8 @@ export function parseDxfText(dxfText: string): ParsedDxf {
       continue;
     }
     if (code === 0 && valStr === 'ENDSEC') {
+      inHeaderSection = false;
+      awaitingInsUnits = false;
       if (inEntitiesSection) {
         // Close last entity if any
         if (currentEntity && currentEntity.type) {
@@ -217,6 +244,7 @@ export function parseDxfText(dxfText: string): ParsedDxf {
 
   return {
     entities: validEntities,
-    bbox: finalBbox
+    bbox: finalBbox,
+    insUnits
   };
 }

@@ -315,9 +315,12 @@ export async function parseDwgBuffer(uint8Array: Uint8Array): Promise<ParsedDxf>
       maxY: isFinite(maxY) ? maxY : 500
     };
 
+    const rawUnits = db.header && typeof db.header.INSUNITS === 'number' ? db.header.INSUNITS : null;
+
     return {
       entities,
-      bbox: finalBbox
+      bbox: finalBbox,
+      insUnits: rawUnits
     };
   } finally {
     libredwg.dwg_free(dwgData);
