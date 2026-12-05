@@ -27,5 +27,22 @@ export function parseFireProjectFile(text: string): FireProject {
   if (!Array.isArray(o.levels)) {
     throw new FireProjectError('Project file is damaged: levels are missing');
   }
-  return data as FireProject;
+  return withDefaults(o);
+}
+
+/** Files from sub-project 1 have no tank / pump room rect: fill the defaults in createFireProject's key order. */
+function withDefaults(o: Record<string, unknown>): FireProject {
+  const pr = (typeof o.pumpRoom === 'object' && o.pumpRoom !== null ? o.pumpRoom : {}) as Record<string, unknown>;
+  const { levelId, rect, clearHeightM, tankWall, mirror, systems, ...prRest } = pr;
+  const pumpRoom = {
+    levelId: levelId ?? null,
+    rect: rect ?? null,
+    clearHeightM: clearHeightM ?? null,
+    tankWall: tankWall ?? 'auto',
+    mirror: mirror ?? false,
+    systems: systems ?? [],
+    ...prRest
+  };
+  const { schemaVersion, info, building, settings, pumpRoom: _pr, tank, levels, status, generated, ...rest } = o;
+  return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels, status, generated, ...rest } as unknown as FireProject;
 }

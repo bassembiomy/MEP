@@ -10,6 +10,7 @@ import { DEFAULT_FIRE_INPUT } from '../defaults';
 import type { FireProject, FireSystem } from './fireProjectTypes';
 import { resolveLevel } from './fireProjectModel';
 import { polygonAreaM2, polygonBounds } from './levelGeometry';
+import { givenPumpRoomDims, resolveTankPlacement, suctionRoute } from './pumpRoomPlacement';
 import { findRoomType, mostDemandingHazard } from './roomTypes';
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
@@ -73,9 +74,12 @@ export function treeToFireInput(p: FireProject): FireDesignInput {
     };
   });
 
+  const prLevel = p.pumpRoom.levelId ? p.levels.find((l) => l.id === p.pumpRoom.levelId) : undefined;
+  const givenRoom = givenPumpRoomDims(p);
   input.building = {
     floors,
-    pumpRoomFloorElevationM: p.building.pumpRoomFloorElevationM ?? Math.min(...p.levels.map((l) => l.elevationM)),
+    pumpRoomFloorElevationM:
+      p.building.pumpRoomFloorElevationM ?? (givenRoom && prLevel ? prLevel.elevationM : Math.min(...p.levels.map((l) => l.elevationM))),
     roofSlopeLessThan4in12: p.building.roofSlopeLessThan4in12,
     fireDeptAccessElevationM: p.building.fireDeptAccessElevationM
   };
@@ -153,6 +157,26 @@ export function treeToFireInput(p: FireProject): FireDesignInput {
     delete input.extinguishers;
   } else {
     input.extinguishers = { ...(input.extinguishers ?? {}), zones };
+  }
+
+  // Pump room and tank drawn on the levels (NFPA 20 / NFPA 22 fit into the drawn areas)
+  if (givenRoom) input.givenPumpRoom = givenRoom;
+  const tank = p.tank;
+  const tankLevel = tank ? p.levels.find((l) => l.id === tank.levelId) : undefined;
+  if (tank && tankLevel) {
+    input.givenTank = {
+      footprintLengthM: tank.rect.lengthM,
+      footprintWidthM: tank.rect.widthM,
+      availableHeightM: Math.round((tank.availableHeightM ?? tankLevel.floorToFloorM - 0.3) * 1000) / 1000,
+      material: tank.materialOverride ?? 'auto'
+    };
+    input.tankPlacement = resolveTankPlacement(p);
+    input.twoCompartments = tank.compartments === 2;
+    if (prLevel && givenRoom) {
+      input.tankFloorAbovePumpRoomFloorM = Math.round((tankLevel.elevationM + tank.floorOffsetM - prLevel.elevationM) * 1000) / 1000;
+      const route = suctionRoute(p);
+      if (route && !route.adjacent) input.suctionExtra = { lengthFt: route.lengthM * 3.28084, elbows90: route.elbows90 };
+    }
   }
 
   return input;
