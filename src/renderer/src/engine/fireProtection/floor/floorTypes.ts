@@ -133,6 +133,8 @@ export interface FloorNetwork {
   nodes: PipeNode[];
   segments: PipeSegment[];
   branchLines: BranchLine[];
+  /** Drawing units → metres for node x / y (the level's metresPerUnit). Undefined = 1 (hand-built networks). */
+  metresPerUnit?: number;
 }
 
 export interface RemoteArea {

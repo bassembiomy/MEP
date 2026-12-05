@@ -27,7 +27,7 @@ interface HeadRec { node: PipeNode; junction: PipeNode; drop: PipeSegment; room:
 
 export function buildFloorNetwork(p: FireProject, levelId: Id, systemId: Id, riser: RiserPoint): FloorNetwork {
   const rl = resolveLevel(p, levelId);
-  const mpu = rl.drawing?.metresPerUnit ?? 1;
+  const mpu = rl.drawing?.metresPerUnit ?? 0.001;
   const sys = rl.systems.find((s) => s.id === systemId);
   if (!sys || sys.kind !== 'sprinkler') throw new Error(`buildFloorNetwork: ${systemId} is not a sprinkler system on this level`);
   const c = sys.systemType === 'wet' ? 120 : 100;
@@ -309,7 +309,8 @@ export function buildFloorNetwork(p: FireProject, levelId: Id, systemId: Id, ris
       spine: { x1: toU(ends.a.x), y1: toU(ends.a.y), x2: toU(ends.b.x), y2: toU(ends.b.y) },
       nodes: nodes.map((n) => ({ ...n, x: toU(n.x), y: toU(n.y) })),
       segments,
-      branchLines
+      branchLines,
+      metresPerUnit: mpu
     };
   }
 }

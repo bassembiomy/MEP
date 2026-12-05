@@ -57,6 +57,7 @@ export function remoteAreaCandidates(net: FloorNetwork, design: HazardDesignMap)
   const result: RemoteArea[] = [];
 
   const hazards = [...new Set(net.branchLines.map((l) => l.hazard))] as HazardClass[];
+  const mpu = net.metresPerUnit ?? 1;
   for (const hz of hazards) {
     const d = design[hz];
     if (!d) continue;
@@ -72,7 +73,7 @@ export function remoteAreaCandidates(net: FloorNetwork, design: HazardDesignMap)
       for (let i = 0; i + 1 < l.headNodeIds.length; i++) {
         const a = nodes.get(l.headNodeIds[i])!;
         const b = nodes.get(l.headNodeIds[i + 1])!;
-        gaps.push(Math.hypot(a.x - b.x, a.y - b.y) * FT);
+        gaps.push(Math.hypot(a.x - b.x, a.y - b.y) * mpu * FT);
       }
     }
     const S = gaps.length > 0 ? median(gaps) : Math.sqrt(As);
@@ -119,7 +120,7 @@ export function remoteAreaCandidates(net: FloorNetwork, design: HazardDesignMap)
       if (seen.has(key)) continue;
       seen.add(key);
 
-      const half = S / FT / 2;
+      const half = S / FT / 2 / mpu; // drawing units
       const corners = picked.flatMap((id) => {
         const h = nodes.get(id)!;
         return [
