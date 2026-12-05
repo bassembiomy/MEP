@@ -7,6 +7,7 @@
 import { agentLabel, agentOverlay } from '../agent/agentOverlay';
 import { freshOwnerAgents } from '../agent/agentDesign';
 import { floorPipingOverlay } from '../floor/floorPipingOverlay';
+import { feedMainOverlay } from '../routing/feedMainOverlay';
 import type { FireProject, Id, OverlayPrimitive } from '../project/fireProjectTypes';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, drawNotes, sheetTitle, textBox } from './sheetKit';
 
@@ -22,7 +23,7 @@ export interface SprinklerPlanData {
   walls: number[][];
   /** Room and stair outlines (flat x,y lists, closed). */
   outlines: number[][];
-  /** floorPipingOverlay primitives (FP-SPKR, FP-PIPE-MAIN, FP-PIPE-BRANCH, FP-VALVE, FP-REMOTE, FP-SIZE) and agentOverlay primitives (FP-AGENT). */
+  /** floorPipingOverlay primitives (FP-SPKR, FP-PIPE-MAIN, FP-PIPE-BRANCH, FP-VALVE, FP-REMOTE, FP-SIZE), feedMainOverlay primitives (FP-FEED, FP-VALVE, FP-SIZE) and agentOverlay primitives (FP-AGENT). */
   overlay: OverlayPrimitive[];
   /** One demand line per sprinkler system, one line per FM-200 / CO2 room. */
   demandNotes: string[];
@@ -37,7 +38,8 @@ export function sprinklerPlanData(p: FireProject): SprinklerPlanData[] {
   for (const level of p.levels) {
     const fp = level.generated.stale ? null : level.generated.floorPiping;
     const agents = level.typicalOf === null ? (freshOwnerAgents(p, level.id) ?? []) : [];
-    if (level.typicalOf !== null || (!fp && agents.length === 0) || !level.drawing) continue;
+    const feed = level.typicalOf === null ? feedMainOverlay(p, level.id) : [];
+    if (level.typicalOf !== null || (!fp && agents.length === 0 && feed.length === 0) || !level.drawing) continue;
     const d = level.drawing;
     const wallLayers = new Set(d.layers.filter((l) => WALL_LAYER_RE.test(l.name)).map((l) => l.name));
     const useAll = wallLayers.size === 0;
@@ -70,7 +72,7 @@ export function sprinklerPlanData(p: FireProject): SprinklerPlanData[] {
       mpu: d.metresPerUnit,
       walls,
       outlines,
-      overlay: [...floorPipingOverlay(p, level.id).filter((o) => o.layer !== 'FP-CHECK'), ...agentOverlay(p, level.id)],
+      overlay: [...floorPipingOverlay(p, level.id).filter((o) => o.layer !== 'FP-CHECK'), ...agentOverlay(p, level.id), ...feed],
       demandNotes
     });
   }
@@ -195,6 +197,12 @@ export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData): void {
     b.line(o.layer, a[0], a[1], z[0], z[1]);
   }
 
+  // feed main: polylines of the pump-room feed and the FDC line
+  for (const o of d.overlay) {
+    if (o.layer !== 'FP-FEED' || !o.points || o.points.length < 4) continue;
+    b.polyline('FP-FEED', flatPts(o.points), false);
+  }
+
   // heads
   const headR = 1.2 * s;
   for (const o of d.overlay) {
@@ -238,14 +246,39 @@ export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData): void {
     }
   }
 
-  // floor valve(s)
+  // floor valve(s) (large circle), trim / feed valve symbols (small circle) and the FDC symbol
   for (const o of d.overlay) {
-    if (o.layer !== 'FP-VALVE' || o.kind !== 'circle' || !o.center) continue;
-    const [x, y] = P(o.center.x, o.center.y);
-    const r = 2.6 * s;
-    b.circle('FP-VALV', x, y, r);
-    placer.addHard({ x0: x - r, y0: y - r, x1: x + r, y1: y + r });
-    placer.text('FP-ANNO', x + r + 1 * s, y, 2.4, 'FV', { vAlign: 'middle' });
+    if (o.layer !== 'FP-VALVE') continue;
+    if (o.kind === 'circle' && o.center && o.radius !== undefined && o.radius * d.mpu >= 0.15) {
+      const [x, y] = P(o.center.x, o.center.y);
+      const r = 2.6 * s;
+      b.circle('FP-VALV', x, y, r);
+      placer.addHard({ x0: x - r, y0: y - r, x1: x + r, y1: y + r });
+      placer.text('FP-ANNO', x + r + 1 * s, y, 2.4, 'FV', { vAlign: 'middle' });
+    } else if (o.kind === 'circle' && o.center) {
+      const [x, y] = P(o.center.x, o.center.y);
+      const r = 1.0 * s;
+      b.circle('FP-VALV', x, y, r);
+      placer.addHard({ x0: x - r, y0: y - r, x1: x + r, y1: y + r });
+    } else if ((o.kind === 'polygon' || o.kind === 'line') && o.points && o.points.length >= 4) {
+      const q = flatPts(o.points);
+      b.polyline('FP-VALV', q, o.kind === 'polygon');
+      for (const [x, y] of q) placer.addHard({ x0: x - 0.3 * s, y0: y - 0.3 * s, x1: x + 0.3 * s, y1: y + 0.3 * s });
+    }
+  }
+  // valve and trim tags, FDC label (first free spot around the symbol)
+  for (const o of d.overlay) {
+    if (o.layer !== 'FP-VALVE' || o.kind !== 'text' || !o.center || !o.text) continue;
+    const [mx, my] = P(o.center.x, o.center.y);
+    const spots: [number, number][] = [[0, 0], [0, 2.4], [0, -2.4], [0, 4.8], [0, -4.8], [5, 0], [-5, 0], [5, 3], [-5, 3], [0, 7.2], [0, -7.2]];
+    for (const [dx, dy] of spots) {
+      const x = mx + dx * s;
+      const y = my + dy * s;
+      const box: Box = textBox(x, y, 1.8 * s, o.text, 'center', 'middle');
+      if (!placer.free(box, 0.3 * s)) continue;
+      placer.text('FP-ANNO', x, y, 1.8, o.text, { align: 'center', vAlign: 'middle' });
+      break;
+    }
   }
 
   // pipe size tags at segment midpoints (skipped where no free spot exists)
@@ -283,6 +316,9 @@ function drawLegendAndNotes(c: Ctx, d: SprinklerPlanData): void {
   const rows: { label: string; draw: (x: number, y: number) => void }[] = [
     { label: 'SPRINKLER HEAD', draw: (x, y) => headSymbol(c, x, y, 1.6 * s) },
     { label: 'FEED / CROSS MAIN', draw: (x, y) => b.line('FP-PIPE-MAIN', x - 8 * s, y, x + 8 * s, y) },
+    ...(d.overlay.some((o) => o.layer === 'FP-FEED')
+      ? [{ label: 'FEED MAIN FROM PUMP ROOM / FDC LINE', draw: (x: number, y: number) => b.line('FP-FEED', x - 8 * s, y, x + 8 * s, y) }]
+      : []),
     { label: 'BRANCH LINE / ARM', draw: (x, y) => b.line('FP-PIPE-BRANCH', x - 8 * s, y, x + 8 * s, y) },
     {
       label: 'FV  FLOOR CONTROL VALVE (RISER)',

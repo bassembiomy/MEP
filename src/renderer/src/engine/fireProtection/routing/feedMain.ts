@@ -8,7 +8,7 @@
  * NFPA 13-2019 §16.12.5 (no shutoff between the FDC and the system), §28.2.2.1 (Hazen-Williams).
  */
 import { designFireProtectionSystem } from '../fireProtectionEngine';
-import type { DesignCheck } from '../fpTypes';
+import type { DesignCheck, FireDesignResult } from '../fpTypes';
 import { hazenWilliamsPsiPerFt } from '../hydraulics';
 import { resolveLevel } from '../project/fireProjectModel';
 import { pumpRoomFrame, rectCorners } from '../project/pumpRoomPlacement';
@@ -18,7 +18,7 @@ import { treeToFireInput } from '../project/treeToFireInput';
 import { standpipeAnchor } from '../riser/riserPlanOverlay';
 import type { FeedMain, StandpipeStack, SystemRiser } from '../riser/riserTypes';
 import { internalDiameterIn } from '../standards/pipeData';
-import { createRouter, type Router, type TargetSet } from './orthoRouter';
+import { createRouter, type RouteResult, type Router, type TargetSet } from './orthoRouter';
 
 type V = { x: number; y: number };
 
@@ -202,16 +202,18 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
   const owner = ownerOf(p, levelId);
 
   // The pump-room design with the booster outlets of the new zones (the riser is not stored in the project yet).
-  let room;
-  let fdcDesign;
-  try {
-    const draft: FireProject = { ...p, status: 'finished', generated: { riser, stale: false } };
-    const res = designFireProtectionSystem(treeToFireInput(draft));
-    room = res.room;
-    fdcDesign = res.standpipe?.fdc ?? riser.fdc;
-  } catch {
-    return WARN_NO_ROUTE('The pump room design is not available; the feed main cannot be routed');
-  }
+  const designed = ((): { room: FireDesignResult['room']; fdc: SystemRiser['fdc'] } | null => {
+    try {
+      const draft: FireProject = { ...p, status: 'finished', generated: { riser, stale: false } };
+      const res = designFireProtectionSystem(treeToFireInput(draft));
+      return { room: res.room, fdc: res.standpipe?.fdc ?? riser.fdc };
+    } catch {
+      return null;
+    }
+  })();
+  if (!designed) return WARN_NO_ROUTE('The pump room design is not available; the feed main cannot be routed');
+  const room = designed.room;
+  const fdcDesign = designed.fdc;
 
   const stacks = riser.standpipes
     .filter((s) => s.levelIds.includes(levelId))
@@ -230,14 +232,8 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
   });
   const stairPass = (st: StairArea): string[] => router.obstacles.filter((o) => o.id === `stair-${st.id}`).map((o) => o.id);
 
-  const roomCentre = frame.to(room.lengthMm / 2, room.widthMm / 2);
-  /** Outlet on the wall and the root point 0.6 m inside the room (the tree starts there). */
-  const leg = (x: number, y: number): { out: V; root: V } => {
-    const out = frame.to(x, y);
-    const dx = roomCentre.x - out.x, dy = roomCentre.y - out.y;
-    const l = Math.hypot(dx, dy) || 1;
-    return { out, root: { x: out.x + (dx / l) * u(ROOT_INSET_M), y: out.y + (dy / l) * u(ROOT_INSET_M) } };
-  };
+  /** Outlet on the discharge wall and the root point 0.6 m inside the room, along the room axis (the tree starts there). */
+  const leg = (x: number, y: number): { out: V; root: V } => ({ out: frame.to(x, y), root: frame.to(x, y - ROOT_INSET_M * 1000) });
 
   const zoneOfFeed = riser.zones.find((z) => z.levelIds.includes(levelId)) ?? riser.zones[0];
   const sizeIn = Math.max(4, ...stacks.map((s) => s.stack.sizeIn));
@@ -255,18 +251,23 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
     tg.addPolyline(rootLeg);
     const remaining = [...terminals];
     while (remaining.length > 0) {
-      let best: { i: number; res: NonNullable<ReturnType<Router['route']>> } | null = null;
-      remaining.forEach((t, i) => {
+      let bestI = -1;
+      let res: RouteResult | null = null;
+      for (let i = 0; i < remaining.length; i++) {
+        const t = remaining[i];
         const pass = stairPass(t.stair);
         const clear = [...avoid, ...tree.polys.slice(1)];
-        const res = router.route(t.at, tg, { pass, keepClear: avoid.length > 0 ? clear : undefined }) ?? (avoid.length > 0 ? router.route(t.at, tg, { pass }) : null);
-        if (res && (!best || res.cost < best.res.cost)) best = { i, res };
-      });
-      if (!best) {
+        const r = router.route(t.at, tg, { pass, keepClear: avoid.length > 0 ? clear : undefined }) ?? (avoid.length > 0 ? router.route(t.at, tg, { pass }) : null);
+        if (r && (!res || r.cost < res.cost)) {
+          res = r;
+          bestI = i;
+        }
+      }
+      if (!res) {
         tree.failed.push(...remaining.map((t) => t.tag));
         break;
       }
-      const { i, res } = best as { i: number; res: NonNullable<ReturnType<Router['route']>> };
+      const i = bestI;
       const t = remaining.splice(i, 1)[0];
       // join: the tie point becomes a vertex of the polyline it lies on
       for (let k = 0; k < tree.polys.length; k++) {
@@ -313,8 +314,6 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
   const higher = riser.zones.filter((z) => z.index > zoneOfFeed.index);
   const placed: number[][] = [...tree1.polys];
   const zoneUnreachable: string[] = [];
-  const cosA = router.frame.angleRad;
-  const ux = Math.cos(cosA), uy = Math.sin(cosA);
   higher.forEach((z, k) => {
     const zo = room.zoneOutlets.find((q) => q.zoneIndex === z.index);
     if (!zo) return;
@@ -322,7 +321,7 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
     const rootLeg = [zl.out.x, zl.out.y, zl.root.x, zl.root.y];
     const terms = stacks.map((s) => {
       const a = standpipeAnchor(owner, s.stair);
-      return { tag: `${s.stack.tag}/XR${z.index}`, at: { x: a.x + u(XR_STEP_M * (k + 1)) * ux, y: a.y + u(XR_STEP_M * (k + 1)) * uy }, stair: s.stair };
+      return { tag: `${s.stack.tag}/XR${z.index}`, at: { x: a.x + u(XR_STEP_M * (k + 1)), y: a.y }, stair: s.stair };
     });
     const t = growTree(rootLeg, terms, placed);
     for (const pl of t.polys) addSeg('zone-main', zo.sizeIn, pl);
@@ -338,7 +337,7 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
     const tg = router.targets();
     for (const pl of tree1.polys) tg.addPolyline(pl);
     const tryAt = (at: V, manual: boolean): { at: V; manual: boolean; points: number[] } | null => {
-      const res = router.route(at, tg, { pass: stairPass(stacks[0].stair).filter(() => false) });
+      const res = router.route(at, tg);
       if (!res) return null;
       const pts = res.points.length >= 4 ? res.points : [at.x, at.y, res.tie.x, res.tie.y];
       return { at, manual, points: pts };

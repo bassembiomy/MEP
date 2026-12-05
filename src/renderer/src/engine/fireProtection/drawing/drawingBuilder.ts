@@ -39,6 +39,7 @@ export const FP_LAYERS: LayerDef[] = [
   L('FP-ARCH', 8, 'CONTINUOUS', 0.25, 'Doors, louvers, openings'),
   L('FP-SPKR', 1, 'CONTINUOUS', 0.35, 'Sprinkler heads'),
   L('FP-PIPE-MAIN', 1, 'CONTINUOUS', 0.7, 'Floor feed and cross main'),
+  L('FP-FEED', 1, 'CONTINUOUS', 0.7, 'Feed main from the pump room and FDC line'),
   L('FP-PIPE-BRANCH', 30, 'CONTINUOUS', 0.35, 'Floor branch lines and arms'),
   L('FP-REMOTE', 6, 'DASHED', 0.25, 'Hydraulically remote area'),
   L('FP-AGENT', 3, 'CONTINUOUS', 0.35, 'FM-200 / CO2 nozzles, cylinders, estimated pipes')

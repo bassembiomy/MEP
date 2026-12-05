@@ -17,6 +17,8 @@ import { pumpRoomOverlay } from '../project/pumpRoomPlacement';
 import type { FireProject, Id, OverlayPrimitive } from '../project/fireProjectTypes';
 import { findRoomType } from '../project/roomTypes';
 import { riserPlanOverlay } from '../riser/riserPlanOverlay';
+import { feedMainOverlay } from '../routing/feedMainOverlay';
+import { obstacleOverlay } from '../routing/obstacleOverlay';
 
 const DEFAULT_TEXT_M = 0.25;
 
@@ -188,6 +190,8 @@ export function levelModelDrawing(
   safe(() => floorPipingOverlay(p, levelId));
   safe(() => riserPlanOverlay(p, levelId));
   safe(() => agentOverlay(p, levelId));
+  safe(() => feedMainOverlay(p, levelId));
+  safe(() => obstacleOverlay(p, levelId));
   if (opts.fireResult && (p.pumpRoom.rect || p.tank)) {
     const result = opts.fireResult;
     safe(() => pumpRoomOverlay(p, result).filter((o) => o.levelId === levelId));

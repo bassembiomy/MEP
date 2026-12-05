@@ -15,6 +15,8 @@ import { pumpRoomOverlay, rectCorners } from '../../engine/fireProtection/projec
 import { floorPipingOverlay } from '../../engine/fireProtection/floor/floorPipingOverlay'
 import { riserPlanOverlay } from '../../engine/fireProtection/riser/riserPlanOverlay'
 import { agentOverlay } from '../../engine/fireProtection/agent/agentOverlay'
+import { feedMainOverlay } from '../../engine/fireProtection/routing/feedMainOverlay'
+import { obstacleOverlay } from '../../engine/fireProtection/routing/obstacleOverlay'
 import { autoRiserPoint } from '../../engine/fireProtection/floor/riserPlacement'
 import { FLOOR_OVERLAY_COLOR } from './floorLayers'
 import { findRoomType } from '../../engine/fireProtection/project/roomTypes'
@@ -72,7 +74,8 @@ const OVERLAY_WIDTH: Partial<Record<OverlayLayer, number>> = {
   'FP-PIPE-MAIN': 2.4,
   'FP-PIPE-BRANCH': 1.6,
   'FP-CHECK': 2.2,
-  'FP-STANDPIPE': 2.0
+  'FP-STANDPIPE': 2.0,
+  'FP-FEED': 3.0
 }
 const RISER_COLOR = '#e879f9'
 /** Smallest overlay text height: 150 mm in drawing units (× 1 / metresPerUnit). */
@@ -288,7 +291,9 @@ export const FireLevelCanvas: React.FC<{
     return [
       ...safe(() => floorPipingOverlay(project, levelId)),
       ...safe(() => riserPlanOverlay(project, levelId)),
-      ...safe(() => agentOverlay(project, levelId))
+      ...safe(() => agentOverlay(project, levelId)),
+      ...safe(() => feedMainOverlay(project, levelId)),
+      ...safe(() => obstacleOverlay(project, levelId))
     ]
   }, [project, levelId])
   const overlay = useMemo(

@@ -246,7 +246,7 @@ export const LevelView: React.FC<{ levelId: Id }> = ({ levelId }) => {
     useShallow((s) => ({ setFloorFinished: s.setFloorFinished, project: s.project }))
   )
   const edit = useLevelEditState(levelId)
-  const [hidden, setHidden] = useState<Set<string>>(new Set())
+  const [hidden, setHidden] = useState<Set<string>>(new Set(['FP-OBST']))
   const [fitSignal, setFitSignal] = useState(0)
   const [showOverlay, setShowOverlay] = useState(true)
   const [confirmReopen, setConfirmReopen] = useState(false)

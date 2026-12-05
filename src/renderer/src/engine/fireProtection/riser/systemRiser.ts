@@ -12,6 +12,7 @@ import { sizeTag } from '../floor/floorPipingOverlay';
 import type { FloorSystemPiping, PipeNode } from '../floor/floorTypes';
 import type { FireProject, Id, Level, ProjectFinishedHook } from '../project/fireProjectTypes';
 import { treeToFireInput } from '../project/treeToFireInput';
+import { routeFeedMain, standpipeOffsets } from '../routing/feedMain';
 import {
   CHURN_RATIO,
   ELEMENT_STATIC_LIMIT_PSI,
@@ -345,7 +346,8 @@ export function generateSystemRiser(p: FireProject): SystemRiser {
     location: r.location,
     sizeIn: r.sizeIn,
     servesRoof: r.hasRoofOutlet,
-    levelIds: [...new Set(r.outlets.map((o) => o.floorId))].sort((a, b) => (liById.get(a) ?? 0) - (liById.get(b) ?? 0))
+    levelIds: [...new Set(r.outlets.map((o) => o.floorId))].sort((a, b) => (liById.get(a) ?? 0) - (liById.get(b) ?? 0)),
+    offsets: []
   }));
 
   // ── floor control valve assemblies ────────────────────────────────────────────────────────────
@@ -401,7 +403,11 @@ export function generateSystemRiser(p: FireProject): SystemRiser {
     feedMain: null,
     checks: []
   };
-  riser.checks = systemChecks(riser, input);
+  // sub-project 7: standpipe offsets and the routed feed main (null until the pump room is placed)
+  riser.standpipes = standpipeOffsets(p, riser.standpipes);
+  const feed = routeFeedMain(p, riser);
+  riser.feedMain = feed.feedMain;
+  riser.checks = [...systemChecks(riser, input), ...feed.checks];
   return riser;
 }
 

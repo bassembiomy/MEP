@@ -7,6 +7,7 @@
  */
 import type { FireProject, Id } from '../project/fireProjectTypes';
 import type { SystemRiser } from '../riser/riserTypes';
+import { levelTag } from '../floor/valveTrim';
 import { fractionTag } from '../riser/systemRiser';
 import { hoseValve } from './symbols';
 import { type Ctx, FRAME, PX, PY, drawNotes, drawTable, notesHeight, sheetTitle } from './sheetKit';
@@ -17,16 +18,38 @@ export interface SystemRiserSheetData {
   riser: SystemRiser;
   projectName: string;
   levels: { id: Id; name: string; elevationM: number; isRoof: boolean }[];
+  /** Zone control valve trim per level and sprinkler system, bottom-up (FP-202 schedule); covered levels use their own level tag. */
+  trimRows: { levelId: Id; levelName: string; systemName: string; trim: { kind: string; tag: string; sizeIn: number }[]; prv: number | null }[];
 }
 
 /** Sheet data; null unless a fresh riser exists. */
 export function systemRiserSheetData(p: FireProject): SystemRiserSheetData | null {
   const riser = p.generated.riser;
   if (!riser || p.generated.stale) return null;
+  const trimRows: SystemRiserSheetData['trimRows'] = [];
+  for (const l of p.levels) {
+    const owner = (l.typicalOf !== null ? p.levels.find((o) => o.id === l.typicalOf) : null) ?? l;
+    const fp = owner.generated.floorPiping;
+    if (!fp || owner.generated.stale) continue;
+    const lt = levelTag(l.name);
+    const ot = levelTag(owner.name);
+    for (const sys of fp.systems) {
+      if (!sys.trim || sys.trim.length === 0) continue;
+      const systemName = owner.systems.find((x) => x.id === sys.systemId)?.name ?? sys.systemId;
+      trimRows.push({
+        levelId: l.id,
+        levelName: l.name,
+        systemName,
+        trim: sys.trim.map((t) => ({ kind: t.kind, tag: t.tag.endsWith(`-${ot}`) ? `${t.tag.slice(0, t.tag.length - ot.length)}${lt}` : t.tag, sizeIn: t.sizeIn })),
+        prv: riser.floorValves.find((f) => f.levelId === l.id && f.systemName === systemName)?.prv?.setPsi ?? null
+      });
+    }
+  }
   return {
     riser,
     projectName: p.info.name,
-    levels: p.levels.map((l) => ({ id: l.id, name: l.name, elevationM: l.elevationM, isRoof: l.isRoof }))
+    levels: p.levels.map((l) => ({ id: l.id, name: l.name, elevationM: l.elevationM, isRoof: l.isRoof })),
+    trimRows
   };
 }
 

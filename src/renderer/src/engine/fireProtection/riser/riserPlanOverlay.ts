@@ -97,6 +97,22 @@ export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[
     });
   }
 
+  // riser offsets routed on this level's ceiling inside the stair (NFPA 14-2019 §7.3)
+  for (const stack of sr.standpipes) {
+    for (const off of stack.offsets ?? []) {
+      if (off.levelId !== levelId || off.points.length < 4) continue;
+      out.push({ kind: 'polyline', levelId, layer: 'FP-STANDPIPE', points: off.points });
+      out.push({
+        kind: 'text',
+        levelId,
+        layer: 'FP-STANDPIPE',
+        center: { x: (off.points[0] + off.points[off.points.length - 2]) / 2, y: (off.points[1] + off.points[off.points.length - 1]) / 2 + u(RISER_R_M + TAG_H_M * 1.2) },
+        text: `${stack.tag} OFFSET`,
+        height: u(TAG_H_M)
+      });
+    }
+  }
+
   // drain riser in its stair, and the floor control valve test-and-drain lines to it
   const fvs = sr.floorValves.filter((f) => f.levelId === levelId);
   const drainStair = rl.stairAreas.find((s) => s.tag === sr.drainRiser.stairTag);

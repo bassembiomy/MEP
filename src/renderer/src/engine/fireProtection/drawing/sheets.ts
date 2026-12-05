@@ -18,6 +18,7 @@ import { drawAgentScheduleSheet } from './sheetAgentSchedule';
 import type { AgentRoomDesign } from '../agent/agentTypes';
 import { drawSprinklerPlanSheet, pickSprinklerPlanScale, type SprinklerPlanData } from './sheetSprinklerPlan';
 import { drawSystemRiserSheet, type SystemRiserSheetData } from './sheetSystemRiser';
+import { drawValveDetailsSheet } from './sheetValveDetails';
 import { drawExtinguisherDetailSheet, drawExtinguisherLayoutSheet, extinguisherSheetNumber, planExtinguisherLayout } from './sheetExtinguishers';
 
 const GAP = 5000;
@@ -27,7 +28,7 @@ const DATE = '2026-10-31';
 /** Optional project-derived sheets (sub-project 3): one sprinkler plan per owner level with fresh floor piping, FP-111 …. */
 export interface DrawingExtras {
   sprinklerPlans?: SprinklerPlanData[];
-  /** Sub-project 4: the fresh system riser (FP-201). */
+  /** Sub-project 4: the fresh system riser (FP-201; sub-project 7: the zone control valve details FP-202). */
   systemRiser?: SystemRiserSheetData | null;
   /** FM-200 / CO2 room designs (sub-project 5): FP-301 gaseous suppression schedule. */
   agentSchedule?: AgentRoomDesign[];
@@ -92,6 +93,8 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
   if (extras?.systemRiser) {
     const sr = add('FP-201', 'FIRE PROTECTION SYSTEM RISER DIAGRAM', 10);
     drawSystemRiserSheet(frame(sr, 'NTS', 'NFPA 14-2019 / NFPA 13-2019 / NFPA 20-2019 / IBC 913'), extras.systemRiser);
+    const vd = add('FP-202', 'ZONE CONTROL VALVE ASSEMBLY & FDC - TYPICAL DETAILS', 10);
+    drawValveDetailsSheet(frame(vd, 'NTS', 'NFPA 13-2019 / NFPA 14-2019 / NFPA 72 / IFC 912'), extras.systemRiser);
   }
   const s10 = add('FP-110', 'PUMP ROOM DETAILS', 20);
   drawPumpRoomDetailsSheet(frame(s10, '1:10 / 1:20 (DETAILS)'));

@@ -9,7 +9,9 @@ export const FLOOR_OVERLAY_LAYERS: { id: OverlayLayer; label: string; color: str
   { id: 'FP-REMOTE', label: 'Remote area', color: '#f43f5e' },
   { id: 'FP-CHECK', label: 'Head violations', color: '#ff2d2d' },
   { id: 'FP-STANDPIPE', label: 'Standpipes', color: '#ef4444' },
-  { id: 'FP-AGENT', label: 'Gas agents', color: '#a3e635' }
+  { id: 'FP-AGENT', label: 'Gas agents', color: '#a3e635' },
+  { id: 'FP-FEED', label: 'Feed main and FDC', color: '#ef4444' },
+  { id: 'FP-OBST', label: 'Routing obstacles', color: '#6b7280' }
 ]
 
 export const FLOOR_OVERLAY_COLOR: Partial<Record<OverlayLayer, string>> = Object.fromEntries(
