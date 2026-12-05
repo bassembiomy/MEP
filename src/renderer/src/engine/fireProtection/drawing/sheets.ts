@@ -9,7 +9,7 @@ import type { Ctx } from './sheetKit';
 import { drawPlanSheet, pickPlanScale } from './sheetPlan';
 import { drawSectionSheet, pickSectionScale } from './sheetSection';
 import { drawTankSheet, pickTankScale } from './sheetTank';
-import { drawSchematicSheet } from './sheetSchematic';
+import { drawSchematicSheet, schematicExtraWidth } from './sheetSchematic';
 import { drawScheduleSheet } from './sheetSchedules';
 import { drawPumpRoomDetailsSheet } from './sheetPumpRoomDetails';
 import { drawStandpipeDetailSheet } from './sheetStandpipeDetail';
@@ -37,9 +37,9 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
   const b = new DrawingBuilder(`Fire Pump Room & Tank - ${result.input.projectName}`);
   const sheets: SheetInfo[] = [];
   let ox = 0;
-  const add = (number: string, title: string, scale: number): SheetInfo => {
-    const sh: SheetInfo = { number, title, scale, paper: 'A1', paperWidthMm: 841, paperHeightMm: 594, originX: ox, originY: 0 };
-    ox += 841 * scale + GAP;
+  const add = (number: string, title: string, scale: number, extraWidth = 0): SheetInfo => {
+    const sh: SheetInfo = { number, title, scale, paper: 'A1', paperWidthMm: 841 + extraWidth, paperHeightMm: 594, originX: ox, originY: 0 };
+    ox += (841 + extraWidth) * scale + GAP;
     sheets.push(sh);
     return sh;
   };
@@ -68,7 +68,7 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
   const tankScale = pickTankScale({ r: result });
   const s3 = add('FP-103', 'FIRE WATER TANK - PLAN, SECTION B-B & SUMP DETAIL', tankScale);
   drawTankSheet(frame(s3, `1:${tankScale}`));
-  const s4 = add('FP-104', 'FIRE PUMP SCHEMATIC', 10);
+  const s4 = add('FP-104', 'FIRE PUMP SCHEMATIC', 10, schematicExtraWidth(result.boosters.length));
   drawSchematicSheet(frame(s4, 'NTS'));
   const s5 = add('FP-105', 'SCHEDULES & HYDRAULIC CALCULATIONS', 10);
   drawScheduleSheet(frame(s5, 'NTS'));
