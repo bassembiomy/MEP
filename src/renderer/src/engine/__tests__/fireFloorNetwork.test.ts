@@ -136,7 +136,7 @@ function level(build: (p: FireProject, levelId: Id, sysId: Id) => FireProject): 
 // 4. A rotated room: its rows are not perpendicular to the spine → arms with an elbow
 {
   const a = Math.PI / 6;
-  const rot = rect(0, 0, 6000, 4000).reduce<number[]>((acc, v, i, arr) => {
+  const rot = rect(0, 0, 6000, 4000).reduce<number[]>((acc, _v, i, arr) => {
     if (i % 2) return acc;
     const x = arr[i];
     const y = arr[i + 1];
