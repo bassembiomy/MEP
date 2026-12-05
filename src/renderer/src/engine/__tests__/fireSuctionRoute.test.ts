@@ -55,4 +55,16 @@ const base = designFireProtectionSystem(DEFAULT_FIRE_INPUT);
   console.log(`✓ remote tank suction upsized to ${r.pumps.mainPumps[0].sizes.suctionIn}"`);
 }
 
+// 4. 250 gpm pump: NFPA 20 table suction 3½" is rounded up to 4" (3½" valves/fittings not stocked; size is a minimum)
+{
+  for (const flowGpm of [120, 150, 180, 230]) {
+    const r = design({
+      standpipeClass: 'none',
+      floorDemand: { partial: false, cases: [{ levelName: 'X', systemName: 'S', fvElevationM: 3, flowGpm, pressureAtFvPsi: 30, densityGpmFt2: 0.1, designAreaFt2: 1500, coverageFt2: 130, flowingHeads: 10, minHeadFlowGpm: 13, remoteHeadPressurePsi: 7, rows: [] }] }
+    });
+    assert(r.pumps.mainPumps.every((p) => p.sizes.suctionIn !== 3.5), `no 3½" suction at ${flowGpm} gpm`);
+  }
+  console.log('✓ no 3½" suction');
+}
+
 console.log('\nAll suction route tests passed.');

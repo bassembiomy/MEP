@@ -90,9 +90,11 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
   const baseRow = pumpDataFor(rated);
 
   // 2. Suction size so that v @150 % <= 15 fps (NFPA 20 §4.14.3.1)
-  let suctionIn = baseRow.suctionIn;
+  // 3½" is not stocked in valves / fittings (and has no valve-length data); NFPA 20 sizes are minimums → use 4".
+  let suctionIn = baseRow.suctionIn === 3.5 ? 4 : baseRow.suctionIn;
   while (velocityFps(1.5 * rated, internalDiameterIn(suctionIn, 'sch40')) > MAX_SUCTION_VELOCITY_FPS) {
     suctionIn = nextLargerSize(suctionIn);
+    if (suctionIn === 3.5) suctionIn = 4;
   }
   // 3. Static suction pressure (1 m water = 1.42197 psi)
   const minStatic = input.tankFloorToPumpCLm * PSI_PER_M;
