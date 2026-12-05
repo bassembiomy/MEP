@@ -331,6 +331,7 @@ export function buildFireCalcReport(result: FireDesignResult): string {
     'Connections:'
   );
   for (const c of tank.connections) L.push(`   ${pad(c.name, 28)} ${c.sizeIn > 0 ? lpad(`${c.sizeIn}"`, 6) : lpad('-', 6)}  ${c.note}`);
+  if (tank.fit.given) L.push(`Drawn tank space (NFPA 22 4.1): ${tank.fit.fits ? 'fits' : 'DOES NOT FIT'} - ${tank.fit.detail}; ${tank.materialReason}`);
   L.push('Material specification:');
   for (const m of tank.materialSpec) L.push(`   - ${m}`);
 
@@ -355,6 +356,12 @@ export function buildFireCalcReport(result: FireDesignResult): string {
     `Trench ${room.trench.widthMm} mm @ ${room.trench.slopePercent} %, ${num(room.trench.lengthMm / 1000, 1)} m, depth ${num(room.trench.depthStartMm, 0)}-${num(room.trench.depthEndMm, 0)} mm, capacity ${num(room.trench.capacityGpm, 0)} gpm vs inflow ${num(room.trench.designInflowGpm, 0)} gpm`,
     'Equipment:'
   );
+  if (room.fit.given) {
+    L.push(
+      `Drawn room (NFPA 20 4.14.1 / NFPA 70 110.26): ${room.fit.fits ? 'fits' : 'DOES NOT FIT'}; minimum ${room.fit.minLengthMm} x ${room.fit.minWidthMm} x ${room.fit.minClearHeightMm} mm`,
+      ...room.fit.governing.map((g) => `   ${g}`)
+    );
+  }
   for (const q of room.equipment) L.push(`   ${pad(q.tag, 8)} ${q.label}  [x ${num(q.rect.x, 0)}, y ${num(q.rect.y, 0)}, ${num(q.rect.w, 0)} x ${num(q.rect.h, 0)}]`);
 
   L.push(...section('Wall penetrations - puddle flanges and sleeves'));
