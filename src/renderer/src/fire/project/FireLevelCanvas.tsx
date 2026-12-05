@@ -34,7 +34,8 @@ import type {
   OverlayPrimitive,
   RectPlacement,
   Room,
-  StairArea
+  StairArea,
+  NoGoArea
 } from '../../engine/fireProtection/project/fireProjectTypes'
 import { useLevelEditState } from './levelEditState'
 import { ConfirmDialog, ValueDialog } from './Dialogs'
@@ -212,6 +213,9 @@ export const FireLevelCanvas: React.FC<{
     select,
     addRoom,
     addStairArea,
+    addNoGoArea,
+    removeNoGoArea,
+    setFdc,
     updateRoom,
     updateStairArea,
     removeRoom,
@@ -234,6 +238,9 @@ export const FireLevelCanvas: React.FC<{
       select: s.select,
       addRoom: s.addRoom,
       addStairArea: s.addStairArea,
+      addNoGoArea: s.addNoGoArea,
+      removeNoGoArea: s.removeNoGoArea,
+      setFdc: s.setFdc,
       updateRoom: s.updateRoom,
       updateStairArea: s.updateStairArea,
       removeRoom: s.removeRoom,
@@ -256,6 +263,10 @@ export const FireLevelCanvas: React.FC<{
   const drawing = resolved?.drawing ?? null
   const rooms = useMemo(() => resolved?.rooms ?? [], [resolved])
   const stairs = useMemo(() => resolved?.stairAreas ?? [], [resolved])
+  const noGos = useMemo(() => resolved?.noGoAreas ?? [], [resolved])
+  const isPolyTool = tool === 'room' || tool === 'stair' || tool === 'nogo'
+  const manualFdc =
+    project.fdc && project.fdc.manual && project.fdc.levelId === levelId ? project.fdc : null
   const mpu = drawing?.metresPerUnit ?? 0.001
   const canEdit = !edit.locked && !!drawing
   /** Pump room / tank placement: owner level with a drawing, project not finished (a finished floor is fine). */
@@ -488,17 +499,18 @@ export const FireLevelCanvas: React.FC<{
     (): number[][] => [
       ...rooms.map((r) => r.polygon),
       ...stairs.map((s) => s.polygon),
+      ...noGos.map((n) => n.polygon),
       ...(roomRect ? [roomRect] : []),
       ...(tankRect ? [tankRect] : [])
     ],
-    [rooms, stairs, roomRect, tankRect]
+    [rooms, stairs, noGos, roomRect, tankRect]
   )
 
   // ------------------------------------------------------------------ hit testing
   const hitTest = useCallback(
-    (w: Vec): { kind: 'room' | 'stair' | 'pumpRoomRect' | 'tank'; id: Id } | null => {
+    (w: Vec): { kind: 'room' | 'stair' | 'nogo' | 'pumpRoomRect' | 'tank'; id: Id } | null => {
       let best: {
-        kind: 'room' | 'stair' | 'pumpRoomRect' | 'tank'
+        kind: 'room' | 'stair' | 'nogo' | 'pumpRoomRect' | 'tank'
         id: Id
         area: number
       } | null = null
@@ -523,9 +535,15 @@ export const FireLevelCanvas: React.FC<{
           if (!best || a < best.area) best = { kind: 'stair', id: s.id, area: a }
         }
       }
+      for (const n of noGos) {
+        if (n.polygon.length >= 6 && pointInPolygon(w.x, w.y, n.polygon)) {
+          const a = polygonArea(n.polygon)
+          if (!best || a < best.area) best = { kind: 'nogo', id: n.id, area: a }
+        }
+      }
       return best
     },
-    [rooms, stairs, roomRect, tankRect]
+    [rooms, stairs, noGos, roomRect, tankRect]
   )
 
   const selectedPoly = useMemo((): { target: 'room' | 'stair'; id: Id; poly: number[] } | null => {
@@ -540,6 +558,14 @@ export const FireLevelCanvas: React.FC<{
     }
     return null
   }, [selection, levelId, rooms, stairs])
+
+  const selectedNoGo = useMemo(
+    () =>
+      selection.kind === 'nogo' && selection.levelId === levelId
+        ? (noGos.find((x) => x.id === selection.id) ?? null)
+        : null,
+    [selection, levelId, noGos]
+  )
 
   /** Nearest sprinkler head within the pick radius (screen px) of a screen point. */
   const findHead = (p: Vec): { roomId: Id; headId: Id; x: number; y: number } | null => {
@@ -570,9 +596,10 @@ export const FireLevelCanvas: React.FC<{
       if (pts.length < 6) return
       if (tool === 'room') addRoom(levelId, { polygon: pts })
       else if (tool === 'stair') addStairArea(levelId, { polygon: pts })
+      else if (tool === 'nogo') addNoGoArea(levelId, pts)
       setDraft([])
     },
-    [tool, levelId, addRoom, addStairArea]
+    [tool, levelId, addRoom, addStairArea, addNoGoArea]
   )
 
   // ------------------------------------------------------------------ pointer events
@@ -619,7 +646,7 @@ export const FireLevelCanvas: React.FC<{
     if (e.button !== 0) return
     const w = toWorld(p.x, p.y)
 
-    if (tool === 'room' || tool === 'stair') {
+    if (isPolyTool) {
       if (!canEdit) return
       const { pt } = snap(w, otherPolys().concat([draft]))
       if (draft.length >= 6) {
@@ -634,6 +661,15 @@ export const FireLevelCanvas: React.FC<{
       if (draft.length >= 2 && Math.hypot((lx - pt.x) * view.zoom, (ly - pt.y) * view.zoom) < 1)
         return
       setDraft([...draft, pt.x, pt.y])
+      return
+    }
+
+    if (tool === 'fdc') {
+      if (!canPlace) return
+      if (project.pumpRoom.rect && project.pumpRoom.levelId !== levelId) return
+      const { pt } = snap(w, otherPolys())
+      setFdc(levelId, pt)
+      setTool('select')
       return
     }
 
@@ -768,9 +804,9 @@ export const FireLevelCanvas: React.FC<{
       setDrag({ ...dg, poly, moved: true })
       return
     }
-    if (tool === 'pumproom' || tool === 'tank') {
+    if (tool === 'pumproom' || tool === 'tank' || tool === 'fdc') {
       setCursor(snap(w, otherPolys()))
-    } else if (tool === 'room' || tool === 'stair' || tool === 'calibrate') {
+    } else if (isPolyTool || tool === 'calibrate') {
       setCursor(snap(w, tool === 'calibrate' ? [] : otherPolys().concat([draft])))
     } else if (cursor) {
       setCursor(null)
@@ -803,7 +839,7 @@ export const FireLevelCanvas: React.FC<{
   }
 
   const onDoubleClick = (): void => {
-    if ((tool === 'room' || tool === 'stair') && canEdit) closeDraft(draft)
+    if (isPolyTool && canEdit) closeDraft(draft)
   }
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -813,7 +849,7 @@ export const FireLevelCanvas: React.FC<{
       return
     }
     if (e.key === 'Enter') {
-      if ((tool === 'room' || tool === 'stair') && canEdit) {
+      if (isPolyTool && canEdit) {
         e.preventDefault()
         closeDraft(draft)
       }
@@ -850,6 +886,16 @@ export const FireLevelCanvas: React.FC<{
       e.preventDefault()
       if (selection.kind === 'pumpRoomRect') removePumpRoom()
       else removeTank()
+      return
+    }
+    if (
+      (e.key === 'Delete' || e.key === 'Backspace') &&
+      tool === 'select' &&
+      canEdit &&
+      selectedNoGo
+    ) {
+      e.preventDefault()
+      removeNoGoArea(levelId, selectedNoGo.id)
       return
     }
     if (
@@ -951,6 +997,38 @@ export const FireLevelCanvas: React.FC<{
     />
   )
 
+  const noGoShape = (n: NoGoArea, selected: boolean): React.ReactNode => (
+    <Shape
+      key={n.id}
+      listening={false}
+      fill="#6b728033"
+      stroke={selected ? '#ef4444' : '#9ca3af'}
+      strokeWidth={(selected ? 2.5 : 1.4) / view.zoom}
+      dash={[6 / view.zoom, 4 / view.zoom]}
+      sceneFunc={(ctx, shape) => {
+        const poly = n.polygon
+        const b = polygonBounds(poly)
+        const step = 5 / view.zoom
+        ctx.save()
+        ctx.beginPath()
+        tracePath(ctx, poly)
+        ctx.clip()
+        ctx.beginPath()
+        for (let k = b.minX - (b.maxY - b.minY); k < b.maxX; k += step) {
+          ctx.moveTo(k, b.maxY)
+          ctx.lineTo(k + (b.maxY - b.minY), b.minY)
+        }
+        ctx.setAttr('strokeStyle', '#9ca3afaa')
+        ctx.setAttr('lineWidth', lw)
+        ctx.stroke()
+        ctx.restore()
+        ctx.beginPath()
+        tracePath(ctx, poly)
+        ctx.fillStrokeShape(shape)
+      }}
+    />
+  )
+
   const labelFor = (r: Room): string => {
     const t = findRoomType(r.roomTypeId)
     return `${r.name} · ${t?.label ?? r.roomTypeId} · ${polygonAreaM2(r.polygon, mpu).toFixed(1)} m²`
@@ -982,7 +1060,7 @@ export const FireLevelCanvas: React.FC<{
   }
 
   const draftScreen = draft.length > 0 ? chunkToScreen(draft, toScreen) : []
-  if (draft.length > 0 && cursor && (tool === 'room' || tool === 'stair')) {
+  if (draft.length > 0 && cursor && isPolyTool) {
     const c = toScreen(cursor.pt.x, cursor.pt.y)
     draftScreen.push(c.x, c.y)
   }
@@ -995,15 +1073,16 @@ export const FireLevelCanvas: React.FC<{
         ? 'default'
         : 'crosshair'
 
-  const hint =
-    tool === 'room' || tool === 'stair'
-      ? draft.length === 0
-        ? `Click to place the first ${tool} vertex. Snaps to drawing endpoints.`
-        : 'Click more vertices - double-click, Enter or click the first point to close - Esc cancels.'
-      : tool === 'calibrate'
-        ? calPts.length === 0
-          ? 'Click the first point of a known distance.'
-          : 'Click the second point.'
+  const hint = isPolyTool
+    ? draft.length === 0
+      ? `Click to place the first ${tool === 'nogo' ? 'no-go area' : tool} vertex. Snaps to drawing endpoints.`
+      : 'Click more vertices - double-click, Enter or click the first point to close - Esc cancels.'
+    : tool === 'calibrate'
+      ? calPts.length === 0
+        ? 'Click the first point of a known distance.'
+        : 'Click the second point.'
+      : tool === 'fdc'
+        ? 'Click where the fire department connection is (snaps to drawing endpoints) - Esc cancels.'
         : tool === 'pumproom' || tool === 'tank'
           ? rectPts.length === 0
             ? `Click the first corner of the ${tool === 'tank' ? 'tank' : 'pump room'}. Snaps to drawing endpoints.`
@@ -1026,6 +1105,8 @@ export const FireLevelCanvas: React.FC<{
           (n, r) => n + (r.protection === 'sprinkler' ? r.sprinklers.length : 0),
           0
         )}
+        data-nogos={noGos.length}
+        data-fdc={manualFdc ? 'manual' : undefined}
         data-riser={
           riserPt
             ? (() => {
@@ -1120,6 +1201,7 @@ export const FireLevelCanvas: React.FC<{
                   !!selectedPoly && selectedPoly.id === s.id
                 )
               )}
+              {noGos.map((n) => noGoShape(n, !!selectedNoGo && selectedNoGo.id === n.id))}
               {rooms.map((r) =>
                 roomShape(
                   r,
@@ -1187,6 +1269,7 @@ export const FireLevelCanvas: React.FC<{
                 )
               )}
               {stairs.map((s) => labelNode(`l-${s.id}`, s.polygon, s.tag))}
+              {noGos.map((n) => labelNode(`l-${n.id}`, n.polygon, n.label))}
               {handlePoly &&
                 !edit.locked &&
                 handlePoly.length >= 6 &&
@@ -1251,6 +1334,34 @@ export const FireLevelCanvas: React.FC<{
                   />
                 )
               })()}
+              {manualFdc &&
+                (() => {
+                  const s = toScreen(manualFdc.x, manualFdc.y)
+                  return (
+                    <React.Fragment key="fdc">
+                      <Circle
+                        x={s.x}
+                        y={s.y}
+                        radius={7}
+                        fill="#ef4444"
+                        stroke="#fff"
+                        strokeWidth={1.5}
+                        listening={false}
+                      />
+                      <Text
+                        listening={false}
+                        x={s.x + 10}
+                        y={s.y - 6}
+                        text="FDC (manual)"
+                        fontSize={10}
+                        fill="#ef4444"
+                        shadowColor="#000"
+                        shadowBlur={3}
+                        shadowOpacity={0.9}
+                      />
+                    </React.Fragment>
+                  )
+                })()}
               {riserPt &&
                 (() => {
                   const pt = riserDrag ? riserDrag.pt : riserPt

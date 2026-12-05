@@ -9,6 +9,7 @@ import { createRouter } from '../routing/orthoRouter';
 import { buildFloorNetwork } from './floorNetwork';
 import { autoSize } from './floorHydraulics';
 import type { FloorCalcResult, FloorNetwork, FloorPiping, FloorSystemPiping, HazardDesignMap, RemoteArea } from './floorTypes';
+import { FLOOR_PIPING_VERSION } from './floorTypes';
 import { autoRiserPoint } from './riserPlacement';
 import { headRulesFor } from './sprinklerLayout';
 import { buildTrim } from './valveTrim';
@@ -186,7 +187,7 @@ export function generateFloorPiping(p: FireProject, levelId: Id): FloorPiping {
     }
     systems.push({ ...sized.network, remoteArea: sized.area, calc, checks, trim: buildTrim(sized.network, owner.name, stair?.polygon ?? null) });
   }
-  return { version: 1, riser, systems };
+  return { version: FLOOR_PIPING_VERSION, riser, systems };
 }
 
 export const floorFinishedHook: FloorFinishedHook = (p, levelId) => ({

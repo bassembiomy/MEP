@@ -14,6 +14,7 @@ import { downloadText } from '../download'
 import { FireInputPanel } from '../FireInputPanel'
 import { FireLevelCanvas } from './FireLevelCanvas'
 import { LevelToolbar } from './LevelToolbar'
+import { defaultRoutingSettings } from '../../engine/fireProtection/project/fireProjectModel'
 import { useLevelEditState } from './levelEditState'
 import { ConfirmDialog, inputCls } from './Dialogs'
 import { StatusGlyph } from './ProjectTree'
@@ -65,6 +66,84 @@ const BField: React.FC<{ label: string; children: React.ReactNode }> = ({ label,
   </label>
 )
 
+const MIN_CLEARANCE = 0.05
+const MAX_CLEARANCE = 1.0
+
+/** Routing obstacles: DXF layers treated as obstacles and the clearance around every obstacle. */
+const RoutingCard: React.FC = () => {
+  const { project, setRoutingSettings } = useFireProjectStore(
+    useShallow((s) => ({ project: s.project, setRoutingSettings: s.setRoutingSettings }))
+  )
+  const routing = project.routing ?? defaultRoutingSettings()
+  const names = new Set<string>()
+  for (const l of project.levels) for (const ly of l.drawing?.layers ?? []) names.add(ly.name)
+  for (const n of routing.obstacleLayers) names.add(n)
+  const sorted = [...names].sort((a, b) => a.localeCompare(b))
+  const [draft, setDraft] = useState<{ base: number; text: string } | null>(null)
+  const text = draft && draft.base === routing.clearanceM ? draft.text : String(routing.clearanceM)
+  const commit = (): void => {
+    if (!draft) return
+    const v = Number(draft.text)
+    setDraft(null)
+    if (draft.text.trim() === '' || !Number.isFinite(v)) return
+    setRoutingSettings({ clearanceM: Math.min(MAX_CLEARANCE, Math.max(MIN_CLEARANCE, v)) })
+  }
+  return (
+    <Card title="Routing">
+      <div className="text-[10px] text-neutral-500" data-testid="routing-hint">
+        Stairs, shafts, lifts, electrical rooms and similar spaces are avoided automatically. Piping
+        also avoids the layers ticked below and any no-go areas drawn on a level. Changing these
+        reopens finished levels.
+      </div>
+      <div className="flex flex-col gap-1">
+        <span className="text-[10px] font-bold text-neutral-500 uppercase">Obstacle layers</span>
+        {sorted.length === 0 ? (
+          <span className="text-[11px] text-neutral-600">
+            Import a drawing on a level to list its layers.
+          </span>
+        ) : (
+          <div className="max-h-48 overflow-auto flex flex-col gap-1" data-testid="routing-layers">
+            {sorted.map((name) => (
+              <label key={name} className="flex items-center gap-2 text-xs text-neutral-300">
+                <input
+                  type="checkbox"
+                  data-testid={`routing-layer-${name}`}
+                  className="accent-red-600"
+                  checked={routing.obstacleLayers.includes(name)}
+                  onChange={(e) =>
+                    setRoutingSettings({
+                      obstacleLayers: e.target.checked
+                        ? [...routing.obstacleLayers, name]
+                        : routing.obstacleLayers.filter((n) => n !== name)
+                    })
+                  }
+                />
+                <span className="truncate">{name}</span>
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+      <BField label="Clearance around obstacles (m)">
+        <input
+          type="number"
+          data-testid="routing-clearance"
+          className={inputCls}
+          min={MIN_CLEARANCE}
+          max={MAX_CLEARANCE}
+          step={0.05}
+          value={text}
+          onChange={(e) => setDraft({ base: routing.clearanceM, text: e.target.value })}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit()
+          }}
+        />
+      </BField>
+    </Card>
+  )
+}
+
 export const ProjectNodeView: React.FC = () => {
   const { project, updateInfo, updateBuilding, setProjectFinished } = useFireProjectStore(
     useShallow((s) => ({
@@ -100,6 +179,8 @@ export const ProjectNodeView: React.FC = () => {
         {!finished && <IssueList testId="project-issues" messages={issues.map((i) => i.message)} />}
       </Card>
 
+      <RoutingCard />
+
       <Card title="Export">
         <button
           type="button"
@@ -115,7 +196,9 @@ export const ProjectNodeView: React.FC = () => {
         >
           <Box size={13} /> Export IFC
         </button>
-        <span className="text-[10px] text-neutral-500">IFC4 for Revit (Link IFC), ArchiCAD, Navisworks</span>
+        <span className="text-[10px] text-neutral-500">
+          IFC4 for Revit (Link IFC), ArchiCAD, Navisworks
+        </span>
       </Card>
 
       <Card title="Project & building">

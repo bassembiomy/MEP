@@ -122,7 +122,7 @@ function assertInvariants(p: FireProject, sr: SystemRiser, label: string): void 
   const sr = generateSystemRiser(p);
   const r = designFireProtectionSystem(treeToFireInput(p));
   assertInvariants(p, sr, 'fixture');
-  assert(sr.version === 1 && sr.strategy === 'single-zone' && sr.zones.length === 1 && sr.zones[0].name === 'Single zone', `single zone (${sr.strategy})`);
+  assert(sr.version === 2 && sr.strategy === 'single-zone' && sr.zones.length === 1 && sr.zones[0].name === 'Single zone', `single zone (${sr.strategy})`);
   assert(sr.steps[0].outcome === 'solved' && sr.steps[1].outcome === 'skipped' && sr.steps[2].outcome === 'skipped', 'step 1 solved, 2 and 3 skipped');
   const z = sr.zones[0];
   assert(z.pump.ratedNetPressurePsi === r.pumps.mainPumps[0].ratedNetPressurePsi && near(z.pump.ratedFlowGpm, r.pumps.mainPumps[0].ratedFlowGpm, 1e-9), 'zone pump = the selected fire pump');
@@ -211,7 +211,7 @@ function assertInvariants(p: FireProject, sr: SystemRiser, label: string): void 
   const unProj = registerProjectFinishedHook(riserProjectFinishedHook);
   let { p } = finishedFixture();
   p = setProjectFinished(p, true);
-  assert(p.generated.riser !== null && p.generated.riser.version === 1 && !p.generated.stale, 'riser generated on Project finished');
+  assert(p.generated.riser !== null && p.generated.riser.version === 2 && !p.generated.stale, 'riser generated on Project finished');
   const back = parseFireProjectFile(serializeFireProject(p));
   assert(JSON.stringify(back.generated.riser) === JSON.stringify(p.generated.riser), 'riser round-trips');
 

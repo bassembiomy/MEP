@@ -21,7 +21,7 @@ let p = setFloorFinished(project, ids.gf, true);
 {
   const fp = lvl(p, ids.gf).generated.floorPiping!;
   const st1 = lvl(p, ids.gf).stairAreas.find((s) => s.tag === 'ST-1')!;
-  assert(fp && fp.version === 1 && fp.riser.stairId === st1.id && fp.systems.length === 1, 'piping generated for the one wet system at ST-1');
+  assert(fp && fp.version === 2 && fp.riser.stairId === st1.id && fp.systems.length === 1, 'piping generated for the one wet system at ST-1');
   const s = fp.systems[0];
   assert(s.calc.passes && s.calc.pressureAtFvPsi <= 60 && s.calc.targetPsi === 60, `passes the 60 psi default (${s.calc.pressureAtFvPsi.toFixed(1)} psi)`);
   assert(s.remoteArea.headIds.length > 0 && s.calc.flowingHeads === s.remoteArea.headIds.length, 'remote area flows');

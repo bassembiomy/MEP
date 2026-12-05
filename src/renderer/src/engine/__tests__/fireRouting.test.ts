@@ -9,6 +9,7 @@ import { floorPipingOverlay } from '../fireProtection/floor/floorPipingOverlay';
 import { riserProjectFinishedHook } from '../fireProtection/riser/systemRiser';
 import { systemRiserSheetData } from '../fireProtection/drawing/sheetSystemRiser';
 import { generateFireDrawings } from '../fireProtection/drawing/sheets';
+import { writeDxf } from '../fireProtection/drawing/dxfWriter';
 import { designFireProtectionSystem } from '../fireProtection/fireProtectionEngine';
 import {
   addLevel,
@@ -32,6 +33,9 @@ import { parseFireProjectFile, serializeFireProject } from '../fireProtection/pr
 import type { FireProject, Id } from '../fireProtection/project/fireProjectTypes';
 import type { DxfEntity } from '../../store/projectStore';
 import { levelObstacles } from '../fireProtection/routing/obstacles';
+import { upgradeGeneratedData } from '../fireProtection/project/upgradeGenerated';
+import { FLOOR_PIPING_VERSION } from '../fireProtection/floor/floorTypes';
+import { SYSTEM_RISER_VERSION } from '../fireProtection/riser/riserTypes';
 import { feedMainOverlay } from '../fireProtection/routing/feedMainOverlay';
 import { assert, buildFixture, mmDrawing, rect, text, wall } from './fireProjectFixture';
 
@@ -257,6 +261,8 @@ function floor(): { p: FireProject; id: Id; roofId: Id } {
   assert(!!sh && /ZONE CONTROL VALVE/.test(sh.title), 'FP-202 detail sheet');
   const texts = dwg.entities.filter((e) => e.kind === 'text' && e.x >= sh!.originX && e.x <= sh!.originX + sh!.paperWidthMm * sh!.scale).map((e) => (e as { text: string }).text);
   for (const t of [/TAMPER/i, /FLOW SWITCH/i, /SIGHT GLASS/i, /BALL DRIP/i, /CHECK VALVE/i, /FDC/]) assert(texts.some((x) => t.test(x)), `FP-202 shows ${t}`);
+  const dxfText = writeDxf(dwg);
+  assert(/FDC \d x 2-1\/2"/.test(dxfText) && !/FDC \d x 21\/2/.test(dxfText), 'mixed-number sizes written as 2-1/2" in the DXF');
   console.log(`✓ feed main: ${fm.segments.length} runs, ${fm.valves.length} valves, ${fm.lengthToFarthestRiserM.toFixed(1)} m to the farthest riser`);
 
   // Without a pump room: no feed main, warn
@@ -265,6 +271,33 @@ function floor(): { p: FireProject; id: Id; roofId: Id } {
   for (const id of [f2.ids.b1, f2.ids.gf, f2.ids.l1, f2.ids.roof]) q = setFloorFinished(q, id, true);
   q = setProjectFinished(q, true);
   assert(q.generated.riser!.feedMain === null && q.generated.riser!.checks.find((c) => c.id === 'feed-route')!.status === 'warn', 'no pump room → feed-route warn');
+}
+
+// 5. Files saved before this sub-project: outdated generated data is rebuilt on open
+{
+  const { project, ids } = buildFixture();
+  let p: FireProject = project;
+  for (const id of [ids.b1, ids.gf, ids.l1, ids.roof]) p = setFloorFinished(p, id, true);
+  p = setProjectFinished(p, true);
+  // Simulate an old file: version-1 floor piping with a spine and no trim, a version-1 riser without a feed main
+  const old = JSON.parse(serializeFireProject(p));
+  for (const l of old.levels) {
+    const fp = l.generated?.floorPiping;
+    if (!fp) continue;
+    fp.version = 1;
+    for (const s of fp.systems) { s.spine = { x1: 0, y1: 0, x2: 1, y2: 0 }; delete s.mainRoute; delete s.trim; }
+  }
+  old.generated.riser.version = 1;
+  delete old.generated.riser.feedMain;
+  const q = upgradeGeneratedData(parseFireProjectFile(JSON.stringify(old)));
+  const l1 = q.levels.find((l) => l.id === ids.l1)!;
+  const fp = l1.generated.floorPiping!;
+  assert(fp.version === FLOOR_PIPING_VERSION && fp.systems.every((s) => Array.isArray(s.mainRoute) && s.trim.length >= 5), 'old floor piping regenerated with routes and trim');
+  assert(q.generated.riser!.version === SYSTEM_RISER_VERSION && q.generated.riser!.feedMain !== undefined, 'old system riser regenerated');
+  assert(floorPipingOverlay(q, ids.l1).some((e) => e.layer === 'FP-VALVE'), 'trim drawn after the upgrade');
+  // Current data is left as it is (same object)
+  assert(upgradeGeneratedData(p) === p, 'current data untouched');
+  console.log('✓ outdated generated data rebuilt on open');
 }
 
 console.log('fireRouting: all assertions passed');

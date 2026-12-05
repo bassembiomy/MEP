@@ -21,6 +21,7 @@ import { PumpRoomRectProps, TankProps } from './PumpRoomTankProps'
 import { RoomHeadsProps } from './RoomHeadsProps'
 import { RoomAgentProps } from './RoomAgentProps'
 import { LevelRiserProps } from './LevelRiserProps'
+import { LevelFdcProps } from './LevelFdcProps'
 
 const HAZARD_OPTIONS: { value: HazardClass; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -69,7 +70,8 @@ export const PropertiesPanel: React.FC = () => {
     updateRoom,
     updateStairArea,
     confirmScale,
-    renameSystem
+    renameSystem,
+    removeNoGoArea
   } = useFireProjectStore(
     useShallow((s) => ({
       project: s.project,
@@ -78,7 +80,8 @@ export const PropertiesPanel: React.FC = () => {
       updateRoom: s.updateRoom,
       updateStairArea: s.updateStairArea,
       confirmScale: s.confirmScale,
-      renameSystem: s.renameSystem
+      renameSystem: s.renameSystem,
+      removeNoGoArea: s.removeNoGoArea
     }))
   )
 
@@ -86,6 +89,7 @@ export const PropertiesPanel: React.FC = () => {
     selection.kind === 'level' ||
     selection.kind === 'room' ||
     selection.kind === 'stair' ||
+    selection.kind === 'nogo' ||
     selection.kind === 'pumpRoomRect' ||
     selection.kind === 'tank' ||
     selection.kind === 'system'
@@ -223,6 +227,7 @@ export const PropertiesPanel: React.FC = () => {
           )}
         </div>
         <LevelRiserProps levelId={level.id} locked={locked} />
+        <LevelFdcProps levelId={level.id} />
       </div>
     )
   } else if (level && resolved && selection.kind === 'room') {
@@ -399,6 +404,34 @@ export const PropertiesPanel: React.FC = () => {
         </div>
       )
     }
+  } else if (level && resolved && selection.kind === 'nogo') {
+    const ng = resolved.noGoAreas.find((x) => x.id === selection.id)
+    if (!ng) {
+      body = <div className="text-[11px] text-neutral-500">No-go area not found.</div>
+    } else {
+      body = (
+        <div className="flex flex-col gap-3" data-testid="props-nogo">
+          {lockNote}
+          <div className="text-[11px] text-neutral-400">
+            <strong className="text-neutral-200">{ng.label}</strong> -{' '}
+            {polygonAreaM2(ng.polygon, resolved.drawing?.metresPerUnit ?? 0.001).toFixed(1)} m²
+          </div>
+          <div className="text-[10px] text-neutral-500">
+            Piping is routed around this area (plus the routing clearance).
+          </div>
+          <button
+            type="button"
+            data-testid="nogo-delete"
+            disabled={locked}
+            title={locked ? lockReason : 'Delete this no-go area'}
+            onClick={() => removeNoGoArea(level.id, ng.id)}
+            className={`${btnGhost} disabled:opacity-40 disabled:cursor-default`}
+          >
+            Delete no-go area
+          </button>
+        </div>
+      )
+    }
   } else if (selection.kind === 'system') {
     const list: FireSystem[] = level ? (resolved?.systems ?? []) : project.pumpRoom.systems
     const sys = list.find((x) => x.id === selection.id)
@@ -451,13 +484,15 @@ export const PropertiesPanel: React.FC = () => {
         ? 'Room'
         : selection.kind === 'stair'
           ? 'Stair area'
-          : selection.kind === 'system'
-            ? 'System'
-            : selection.kind === 'pumpRoom' || selection.kind === 'pumpRoomRect'
-              ? 'Pump room'
-              : selection.kind === 'tank'
-                ? 'Fire water tank'
-                : 'Properties'
+          : selection.kind === 'nogo'
+            ? 'No-go area'
+            : selection.kind === 'system'
+              ? 'System'
+              : selection.kind === 'pumpRoom' || selection.kind === 'pumpRoomRect'
+                ? 'Pump room'
+                : selection.kind === 'tank'
+                  ? 'Fire water tank'
+                  : 'Properties'
 
   return (
     <div

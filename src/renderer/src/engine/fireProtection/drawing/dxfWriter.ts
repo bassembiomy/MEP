@@ -55,7 +55,11 @@ function cleanText(t: string): string {
     const cp = ch.codePointAt(0) ?? 0x20;
     if (cp < 0x20) out += ' ';
     else if (cp <= 0x7e) out += ch;
-    else out += TRANSLIT[ch] ?? '?';
+    else {
+      const tr = TRANSLIT[ch] ?? '?';
+      // Mixed number: 2½ → 2-1/2 (not 21/2)
+      out += /^\d\/\d$/.test(tr) && /\d$/.test(out) ? '-' + tr : tr;
+    }
   }
   out = out.replace(/\s+$/, '');
   if (out.length === 0) out = ' ';

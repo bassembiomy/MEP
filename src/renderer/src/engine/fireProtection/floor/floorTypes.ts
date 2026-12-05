@@ -211,8 +211,11 @@ export interface FloorSystemPiping extends FloorNetwork {
   trim: TrimComponent[];
 }
 
+/** Bumped when the generated floor piping changes shape (2: routed tree, mainRoute, valve trim). */
+export const FLOOR_PIPING_VERSION = 2;
+
 export interface FloorPiping {
-  version: 1;
+  version: typeof FLOOR_PIPING_VERSION;
   riser: RiserPoint;
   systems: FloorSystemPiping[];
 }

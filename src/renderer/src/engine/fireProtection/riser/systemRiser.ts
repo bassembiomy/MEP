@@ -28,6 +28,7 @@ import {
   type ZoneElement,
   type ZoneElementKind
 } from './riserTypes';
+import { SYSTEM_RISER_VERSION } from './riserTypes';
 
 const FT = 3.28084;
 const PSI_PER_FT = 0.433;
@@ -389,7 +390,7 @@ export function generateSystemRiser(p: FireProject): SystemRiser {
   const drainRiser = { sizeIn: anyOutletPrv ? 3 : 2, stairTag: drainStair };
 
   const riser: SystemRiser = {
-    version: 1,
+    version: SYSTEM_RISER_VERSION,
     strategy,
     steps,
     zones,

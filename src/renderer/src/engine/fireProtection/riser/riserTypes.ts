@@ -121,8 +121,11 @@ export interface FeedMain {
   checks: DesignCheck[];
 }
 
+/** Bumped when the generated system riser changes shape (2: feed main, FDC, standpipe offsets). */
+export const SYSTEM_RISER_VERSION = 2;
+
 export interface SystemRiser {
-  version: 1;
+  version: typeof SYSTEM_RISER_VERSION;
   strategy: PrvStrategy;
   /** Always three steps, in order. */
   steps: StrategyStep[];

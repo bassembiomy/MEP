@@ -13,6 +13,7 @@ import type {
   Id,
   NewFireSystem,
   RectPlacement,
+  RoutingSettings,
   StairArea
 } from '../engine/fireProtection/project/fireProjectTypes'
 import * as M from '../engine/fireProtection/project/fireProjectModel'
@@ -20,7 +21,10 @@ import { treeToFireInput } from '../engine/fireProtection/project/treeToFireInpu
 import { sprinklerPlanData } from '../engine/fireProtection/drawing/sheetSprinklerPlan'
 import { floorFinishedHook } from '../engine/fireProtection/floor/floorPiping'
 import { riserProjectFinishedHook } from '../engine/fireProtection/riser/systemRiser'
-import { agentFloorFinishedHook, projectAgentDesigns } from '../engine/fireProtection/agent/agentDesign'
+import {
+  agentFloorFinishedHook,
+  projectAgentDesigns
+} from '../engine/fireProtection/agent/agentDesign'
 import type { DrawingExtras } from '../engine/fireProtection/drawing/sheets'
 import { systemRiserSheetData } from '../engine/fireProtection/drawing/sheetSystemRiser'
 import type { HeadOverrides } from '../engine/fireProtection/floor/floorTypes'
@@ -31,16 +35,26 @@ import {
 import { parseDxfText } from '../engine/dxfParser'
 import { parseDwgBuffer } from '../engine/dwgParser'
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO'
+import { upgradeGeneratedData } from '../engine/fireProtection/project/upgradeGenerated'
 
 export type SelectionKind =
-  'project' | 'pumpRoom' | 'pumpRoomRect' | 'tank' | 'level' | 'room' | 'stair' | 'system'
+  'project' | 'pumpRoom' | 'pumpRoomRect' | 'tank' | 'level' | 'room' | 'stair' | 'nogo' | 'system'
 export interface Selection {
   kind: SelectionKind
   levelId?: Id
   id?: Id
 }
 export type FireTool =
-  'select' | 'pan' | 'room' | 'stair' | 'sprinkler' | 'calibrate' | 'pumproom' | 'tank'
+  | 'select'
+  | 'pan'
+  | 'room'
+  | 'stair'
+  | 'nogo'
+  | 'fdc'
+  | 'sprinkler'
+  | 'calibrate'
+  | 'pumproom'
+  | 'tank'
 
 interface FireProjectState {
   project: FireProject
@@ -95,6 +109,12 @@ interface FireProjectState {
     patch: Partial<Pick<StairArea, 'tag' | 'polygon' | 'servesRoof'>>
   ) => void
   removeStairArea: (levelId: Id, stairId: Id) => void
+  /** Routing obstacles (sub-project 7). */
+  setRoutingSettings: (patch: Partial<RoutingSettings>) => void
+  addNoGoArea: (levelId: Id, polygon: number[], label?: string) => Id | null
+  removeNoGoArea: (levelId: Id, areaId: Id) => void
+  /** Manual FDC point on a level; null returns to the automatic point. */
+  setFdc: (levelId: Id, pt: { x: number; y: number } | null) => void
 
   addSystem: (target: Id | 'pumpRoom', spec: NewFireSystem) => Id | null
   removeSystem: (target: Id | 'pumpRoom', systemId: Id) => void
@@ -345,6 +365,21 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       if (apply((p) => M.removeStairArea(p, levelId, stairId)))
         set({ selection: { kind: 'level', levelId } })
     },
+    setRoutingSettings: (patch) => {
+      apply((p) => M.setRoutingSettings(p, patch))
+    },
+    addNoGoArea: (levelId, polygon, label) => {
+      const id = applyWithId((p) => M.addNoGoArea(p, levelId, polygon, label))
+      if (id) set({ selection: { kind: 'nogo', levelId, id } })
+      return id
+    },
+    removeNoGoArea: (levelId, areaId) => {
+      if (apply((p) => M.removeNoGoArea(p, levelId, areaId)))
+        set({ selection: { kind: 'level', levelId } })
+    },
+    setFdc: (levelId, pt) => {
+      apply((p) => M.setFdc(p, levelId, pt))
+    },
 
     addSystem: (target, spec) => {
       const id = applyWithId((p) => M.addSystem(p, target, spec))
@@ -511,7 +546,8 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
             set({ lastError: `Could not open the project: ${res.error ?? 'unknown error'}` })
           return
         }
-        const project = parseFireProjectFile(res.json ?? '')
+        // Files saved by an older app: rebuild generated data whose shape has changed
+        const project = upgradeGeneratedData(parseFireProjectFile(res.json ?? ''))
         const settings: FireDesignInput = {
           ...project.settings,
           projectName: project.info.name,

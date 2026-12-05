@@ -9,6 +9,8 @@ import {
   Maximize,
   Ruler,
   Square,
+  Ban,
+  MapPin,
   Stamp,
   Droplet,
   Warehouse,
@@ -35,11 +37,22 @@ const TOOLS: {
   needsEdit: boolean
   /** Pump room / tank tools: need an owner level with a drawing and an open project (a finished floor is fine). */
   placement?: boolean
+  /** FDC point: owner level with a drawing, on the pump-room level (any level while there is no pump room). */
+  fdc?: boolean
 }[] = [
   { id: 'select', label: 'Select', icon: <MousePointer2 size={13} />, needsEdit: false },
   { id: 'pan', label: 'Pan', icon: <Hand size={13} />, needsEdit: false },
   { id: 'room', label: 'Room', icon: <Square size={13} />, needsEdit: true },
   { id: 'stair', label: 'Stair', icon: <Stamp size={13} />, needsEdit: true },
+  { id: 'nogo', label: 'No-go area', icon: <Ban size={13} />, needsEdit: true },
+  {
+    id: 'fdc',
+    label: 'FDC',
+    icon: <MapPin size={13} />,
+    needsEdit: false,
+    placement: true,
+    fdc: true
+  },
   { id: 'sprinkler', label: 'Sprinklers', icon: <Droplet size={13} />, needsEdit: true },
   { id: 'calibrate', label: 'Calibrate', icon: <Ruler size={13} />, needsEdit: true },
   {
@@ -60,12 +73,13 @@ export const LevelToolbar: React.FC<{
   showOverlay: boolean
   onToggleOverlay: () => void
 }> = ({ levelId, hiddenLayers, onToggleLayer, onFit, showOverlay, onToggleOverlay }) => {
-  const { tool, setTool, importDrawing, projectFinished } = useFireProjectStore(
+  const { tool, setTool, importDrawing, projectFinished, pumpLevelId } = useFireProjectStore(
     useShallow((s) => ({
       tool: s.tool,
       setTool: s.setTool,
       importDrawing: s.importDrawing,
-      projectFinished: s.project.status === 'finished'
+      projectFinished: s.project.status === 'finished',
+      pumpLevelId: s.project.pumpRoom.rect ? s.project.pumpRoom.levelId : null
     }))
   )
   const edit = useLevelEditState(levelId)
@@ -98,7 +112,13 @@ export const LevelToolbar: React.FC<{
     if (!edit.hasDrawing) return noDrawingReason
     return ''
   }
-  const reasonFor = (needsEdit: boolean, placement?: boolean): string => {
+  const reasonFor = (needsEdit: boolean, placement?: boolean, fdc?: boolean): string => {
+    if (fdc) {
+      const base = placementReason()
+      if (base) return base
+      if (pumpLevelId && pumpLevelId !== levelId) return 'The FDC is placed on the pump-room level.'
+      return ''
+    }
     if (placement) return placementReason()
     if (!needsEdit) return ''
     if (edit.locked) return edit.lockReason
@@ -141,7 +161,7 @@ export const LevelToolbar: React.FC<{
         />
         <span className="w-px h-5 bg-neutral-800" />
         {TOOLS.map((t) => {
-          const reason = reasonFor(t.needsEdit, t.placement)
+          const reason = reasonFor(t.needsEdit, t.placement, t.fdc)
           const disabled = reason !== ''
           return (
             <button
