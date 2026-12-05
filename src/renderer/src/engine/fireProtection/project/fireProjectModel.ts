@@ -147,7 +147,8 @@ export function createFireProject(info?: Partial<P['info']>): P {
     levels: [],
     status: 'open',
     generated: { riser: null, stale: false },
-    routing: defaultRoutingSettings()
+    routing: defaultRoutingSettings(),
+    fdc: null
   };
 }
 
@@ -641,6 +642,16 @@ export function setPumpRoom(p: P, levelId: Id, rect: RectPlacement): P {
     ? p.pumpRoom.systems
     : [...p.pumpRoom.systems, { id: newId(), kind: 'sprinkler', name: 'Pump room sprinklers', systemType: 'wet', autoAdded: true }];
   return { ...p, pumpRoom: { ...p.pumpRoom, levelId, rect: { ...rect, origin: { ...rect.origin } }, systems } };
+}
+
+/**
+ * Place the fire department connection by hand on a level (the FDC point tool). The point becomes manual and the
+ * system riser (which holds the routed feed main) is marked stale, like the other placement edits.
+ */
+export function setFdc(p: P, levelId: Id, pt: { x: number; y: number } | null): P {
+  guardPlacement(p, levelId);
+  const fdc = pt === null ? null : { levelId, x: pt.x, y: pt.y, manual: true };
+  return { ...p, fdc, generated: p.generated.riser ? { ...p.generated, stale: true } : p.generated };
 }
 
 export function updatePumpRoom(p: P, patch: Partial<Pick<PumpRoomNode, 'rect' | 'clearHeightM' | 'tankWall' | 'mirror'>>): P {

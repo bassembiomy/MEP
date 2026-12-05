@@ -63,5 +63,5 @@ function withDefaults(o: Record<string, unknown>): FireProject {
   const rt = (typeof routing === 'object' && routing !== null ? routing : {}) as Record<string, unknown>;
   const dr = defaultRoutingSettings();
   const routingOut = { obstacleLayers: rt.obstacleLayers ?? dr.obstacleLayers, clearanceM: rt.clearanceM ?? dr.clearanceM, ...rt };
-  return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels: lv, status, generated, routing: routingOut, ...rest2 } as unknown as FireProject;
+  return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels: lv, status, generated, routing: routingOut, fdc: (rest2 as Record<string, unknown>).fdc ?? null, ...rest2 } as unknown as FireProject;
 }

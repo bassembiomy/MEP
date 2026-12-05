@@ -108,6 +108,15 @@ export interface RoutingSettings {
   clearanceM: number;
 }
 
+/** Fire department connection location on a level, drawing units (sub-project 7, spec §6). */
+export interface FdcPoint {
+  levelId: Id;
+  x: number;
+  y: number;
+  /** True when the user placed it; the automatic point is not stored. */
+  manual: boolean;
+}
+
 export interface Level {
   id: Id;
   name: string;
@@ -207,6 +216,8 @@ export interface FireProject {
   generated: { riser: SystemRiser | null; stale: boolean };
   /** Obstacle layers and clearance used by the pipe router (sub-project 7). */
   routing: RoutingSettings;
+  /** Fire department connection point on a level (sub-project 7); null = automatic (nearest outline point to the pump room outlet). */
+  fdc: FdcPoint | null;
 }
 
 /** Content of a level as seen through a typical range: the owner's content, the level's own identity. */

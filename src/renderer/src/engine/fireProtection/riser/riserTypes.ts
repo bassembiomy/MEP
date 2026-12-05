@@ -86,6 +86,11 @@ export interface StandpipeStack {
   servesRoof: boolean;
   /** Levels with a hose outlet on this standpipe (incl. the roof outlet level), ascending. */
   levelIds: Id[];
+  /**
+   * Offsets of the riser between two consecutive levels of the stack when its anchor moves more than 0.3 m (routed on
+   * the lower level's ceiling inside the stair, drawing units of that level; NFPA 14-2019 §7.3). Sub-project 7.
+   */
+  offsets: { levelId: Id; points: number[] }[];
 }
 
 export interface FloorValveAssembly {
