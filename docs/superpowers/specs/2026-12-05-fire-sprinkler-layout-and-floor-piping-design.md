@@ -37,7 +37,8 @@ Standards: NFPA 13-2019 (Ch. 9–10 sprinkler location, §16.9 floor control val
 | Min distance to a wall | 4 in (0.102 m) | same | same |
 | Min distance between heads | 6 ft (1.83 m) | same | same |
 
-- Coverage of a head is S × L (§9.5.2.1). Along each grid axis, the value is the larger of the distance to the next head and 2 × the distance to the wall.
+- Coverage of a head is S × L (§9.5.2.1). It is computed as the head's Voronoi cell clipped to the room polygon (exact polygon clipping). On a regular centred grid this equals S × L. It also stays correct for gap-fill heads and moved heads, where a row-based S × L is ambiguous.
+- **Reach.** A point of the room is *reached* when some head lies within S_max/2 of it along both room axes. The spacing, wall and uncovered checks are evaluated on sample points at the centres of a 0.5 m grid in the room frame.
 - The room's coverage and spacing can be overridden, but only downward (never above the NFPA maximum).
 
 **Auto grid** (`layoutRoomHeads`):
@@ -50,8 +51,8 @@ Standards: NFPA 13-2019 (Ch. 9–10 sprinkler location, §16.9 floor control val
 4. **Placement.** Heads go at the cell centres, so the wall distance is S/2.
 5. **Clip.** Drop heads that fall outside the polygon.
 6. **Gap fill** (irregular, L-shaped rooms):
-   - Sample the polygon on a 0.5 m grid. A sample point is uncovered when no head is within the allowed reach. Reach = half the head's spacing on each axis, with the cell clipped by the room.
-   - Add a head at the centroid of each cluster of uncovered points, snapped to keep the 6 ft minimum.
+   - Find the sample points that are not reached, and cluster them by 8-neighbour adjacency.
+   - Add a head at each cluster's centroid. If that is within 1.83 m of an existing head, or outside the room, use instead the cluster point farthest from all existing heads.
    - Repeat until every point is covered or 3 passes have run. If points are still uncovered, report a violation.
 7. **Output.** Heads in drawing units (like the room polygons), each `{id, x, y, manual: false}`.
 
@@ -60,14 +61,15 @@ Standards: NFPA 13-2019 (Ch. 9–10 sprinkler location, §16.9 floor control val
 - **Temperature rating.** Ordinary 135–170 °F by default. Intermediate (175–225 °F) for the `mechanical`, `kitchen`, `laundry` and `bakery` room types.
 - **Orientation.** Wet: pendent. Dry or preaction: upright, or dry-pendent when the room has a ceiling. Deluge: open upright.
 
-**Live checks** (`checkRoomHeads`, run after every edit). They return `HeadViolation {code, headIds, detail, reference}` with these codes:
-- `SPACING_MAX`
-- `COVERAGE_MAX`
-- `WALL_MAX`
-- `WALL_MIN`
-- `HEAD_MIN_SEPARATION`
-- `UNCOVERED_AREA`
-- `HEAD_OUTSIDE_ROOM`
+**Live checks** (`checkRoomHeads`, run after every edit). They return `HeadViolation {code, roomId, headIds, detail, reference}`, at most one per code per room:
+- `HEAD_OUTSIDE_ROOM`: a head is not inside the polygon.
+- `WALL_MIN`: a head is less than 0.102 m from a polygon edge.
+- `HEAD_MIN_SEPARATION`: two heads are less than 1.83 m apart.
+- `COVERAGE_MAX`: a head's Voronoi cell is larger than the maximum coverage.
+- An unreached sample point is classified by distance:
+  - `UNCOVERED_AREA`: no head within S_max on both axes (a missing head);
+  - `WALL_MAX`: the point is within 0.5 m of the polygon boundary;
+  - `SPACING_MAX`: any other unreached point.
 
 Violations show red on the canvas and appear in the Checks tab. Any violation blocks *Floor finished*.
 
@@ -104,7 +106,13 @@ Violations show red on the canvas and appear in the Checks tab. Any violation bl
 - For each room, the app chooses between the rows and the columns of its head grid, taking the direction closer to perpendicular to the spine. Each line of heads becomes a branch line.
 - A branch line is extended along its own direction to a tee on the spine.
 - If that extension misses the spine, or would leave the area of the system's rooms, an arm runs from the row end perpendicular to the spine, with 2 elbows.
-- Manual heads that are off a row connect with an armover to the nearest branch segment: a horizontal run plus 0.3 m elevation offset and 2 elbows, at most 3.66 m (12 ft) long. A longer armover is a violation (`ARMOVER_LONG`).
+- **Rows.** Rows are found per room. The room axis closest to perpendicular to the spine is the row direction. Heads are grouped by their coordinate on the other axis, within 0.3 m, and every head belongs to exactly one row, so no armovers are needed. Within a row the pipe runs through the heads in order.
+- **Spine crossings.** A row line that crosses the spine gets its tee at the crossing. Heads on the two sides form two branch lines from that tee.
+- **Fittings:**
+  - each head connects through a `drop` segment (1″, one `tee-branch`) to a junction on the branch pipe at pipe elevation;
+  - the branch segment entering the spine tee carries one `tee-branch`;
+  - an `arm` carries one `elbow-90` plus one `tee-branch`;
+  - the feed carries one `elbow-90` per bend.
 - More than 8 heads on one side of the cross main on one branch line gives the warning `BRANCH_OVER_8` (NFPA 13 §28.5 is a pipe-schedule limit, and the calc governs).
 
 **Elevations.**
@@ -130,7 +138,7 @@ interface FloorPiping {
 interface FloorSystemPiping {
   systemId: Id;
   nodes: PipeNode[];            // id, x, y (drawing units), elevM, kind: 'head'|'tee'|'elbow'|'fcva'|'spine-end'|'drop'
-  segments: PipeSegment[];      // id, from, to, role: 'feed'|'cross-main'|'branch'|'arm'|'armover'|'drop', lengthM, nominalIn, schedule, c, fittings
+  segments: PipeSegment[];      // id, from, to, role: 'feed'|'cross-main'|'branch'|'arm'|'drop', lengthM, nominalIn, schedule, c, fittings
   remoteArea: { hazard: HazardClass; headIds: Id[]; polygon: number[]; areaFt2: number; densityGpmFt2: number };
   calc: FloorCalcResult;        // see Section 3
   checks: FireCheck[];          // floor checks (head violations, network, hydraulic)
@@ -278,7 +286,6 @@ interface FloorSystemPiping {
   - The corridor spine and the no-corridor PCA spine.
   - Branch lines perpendicular to the spine.
   - A rotated room's arm.
-  - An armover over 12 ft is a violation.
   - Two systems give two networks.
 - **`firePipeSchedule.test.ts`.** The light and ordinary table boundaries: 2/3, 5/6, 10/11, 30/31 (light) and 20/21 (ordinary) heads.
 - **`fireFloorHydraulics.test.ts`.**
