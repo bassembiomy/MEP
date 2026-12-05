@@ -18,7 +18,7 @@ const hw = (q: number, nominal: number, c = 120) => (4.52 * Math.pow(q, 1.85)) /
 const head = (id: string, elevM = 3, cov = 130, k = 5.6): PipeNode => ({ id, label: id, kind: 'head', x: 0, y: 0, elevM, roomId: 'R', k, hazard: 'light', coverageFt2: cov });
 const node = (id: string, kind: PipeNode['kind'], elevM = 3): PipeNode => ({ id, label: id, kind, x: 0, y: 0, elevM });
 const seg = (id: string, from: string, to: string, lengthM: number, nominalIn = 1): PipeSegment => ({ id, from, to, role: 'branch', lengthM, nominalIn, schedule: 'sch40', c: 120, fittings: {} });
-const net = (nodes: PipeNode[], segments: PipeSegment[]): FloorNetwork => ({ systemId: 'S', spine: { x1: 0, y1: 0, x2: 1, y2: 0 }, nodes, segments, branchLines: [] });
+const net = (nodes: PipeNode[], segments: PipeSegment[]): FloorNetwork => ({ systemId: 'S', mainRoute: [], nodes, segments, branchLines: [] });
 const area = (headIds: string[], densityGpmFt2 = 0.1) => ({ hazard: 'light' as const, headIds, densityGpmFt2, areaFt2: 1500 });
 
 // 1. Two heads in line, 1", no fittings: remote head at 7 psi (13 gpm needed → 5.39 psi < 7)
@@ -77,7 +77,8 @@ const tee = () =>
 
   const cands = remoteAreaCandidates(n, design);
   const light = cands.filter((c) => c.hazard === 'light');
-  assert(light.length > 0 && cands.some((c) => c.hazard === 'ordinary-1') && cands.some((c) => c.hazard === 'ordinary-2'), 'candidates per hazard group');
+  // The electrical room (OH1) is a hard routing obstacle (NFPA 70 §110.26(E)): the floor tree does not pipe it, so it has no candidate.
+  assert(light.length > 0 && !cands.some((c) => c.hazard === 'ordinary-1') && cands.some((c) => c.hazard === 'ordinary-2'), 'candidates per hazard group');
   // light: N = ⌈1500 / 184.5⌉ = 9 heads; OH2 storage has only 6 heads → all of them
   assert(light.every((c) => c.headIds.length === 9 && c.densityGpmFt2 === 0.1), 'light candidates hold 9 heads');
   assert(cands.filter((c) => c.hazard === 'ordinary-2').every((c) => c.headIds.length === 6), 'OH2 group smaller than N → all its heads');

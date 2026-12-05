@@ -1,5 +1,5 @@
 import type { FireProject } from './fireProjectTypes';
-import { FireProjectError } from './fireProjectModel';
+import { FireProjectError, defaultRoutingSettings } from './fireProjectModel';
 
 export const FIRE_PROJECT_FILE_EXTENSION = 'mepfire';
 
@@ -56,7 +56,12 @@ function withDefaults(o: Record<string, unknown>): FireProject {
     ...l,
     riser: l.riser ?? null,
     generated: withGenerated(l.generated),
-    rooms: ((l.rooms as Record<string, unknown>[] | undefined) ?? []).map((r) => ({ ...r, sprinklers: r.sprinklers ?? [] }))
+    rooms: ((l.rooms as Record<string, unknown>[] | undefined) ?? []).map((r) => ({ ...r, sprinklers: r.sprinklers ?? [] })),
+    noGoAreas: l.noGoAreas ?? []
   }));
-  return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels: lv, status, generated, ...rest } as unknown as FireProject;
+  const { routing, ...rest2 } = rest;
+  const rt = (typeof routing === 'object' && routing !== null ? routing : {}) as Record<string, unknown>;
+  const dr = defaultRoutingSettings();
+  const routingOut = { obstacleLayers: rt.obstacleLayers ?? dr.obstacleLayers, clearanceM: rt.clearanceM ?? dr.clearanceM, ...rt };
+  return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels: lv, status, generated, routing: routingOut, ...rest2 } as unknown as FireProject;
 }

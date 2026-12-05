@@ -93,6 +93,21 @@ export interface StairArea {
   servesRoof: boolean;
 }
 
+/** A polygon the user marks as "no piping" on a level (routing obstacle, sub-project 7). Drawing units. */
+export interface NoGoArea {
+  id: Id;
+  polygon: number[];
+  label: string;
+}
+
+/** Routing settings of the project (sub-project 7). */
+export interface RoutingSettings {
+  /** DXF layer names whose entities are routing obstacles (columns, cores, structural walls). */
+  obstacleLayers: string[];
+  /** Clearance around every obstacle for the pipe and its hangers, m. */
+  clearanceM: number;
+}
+
 export interface Level {
   id: Id;
   name: string;
@@ -116,6 +131,8 @@ export interface Level {
     agents: AgentRoomDesign[] | null;
     stale: boolean;
   };
+  /** Hand-drawn "no piping" polygons (sub-project 7); owner levels only, [] on covered levels. */
+  noGoAreas: NoGoArea[];
 }
 
 /**
@@ -188,6 +205,8 @@ export interface FireProject {
   status: ProjectStatus;
   /** Filled by sub-project 4 (main riser, zone valves, system check). */
   generated: { riser: SystemRiser | null; stale: boolean };
+  /** Obstacle layers and clearance used by the pipe router (sub-project 7). */
+  routing: RoutingSettings;
 }
 
 /** Content of a level as seen through a typical range: the owner's content, the level's own identity. */
@@ -199,6 +218,7 @@ export interface ResolvedLevel {
   rooms: Room[];
   stairAreas: StairArea[];
   systems: FireSystem[];
+  noGoAreas: NoGoArea[];
   status: LevelStatus;
   /** True for covered levels (read-only). */
   readOnly: boolean;
@@ -287,7 +307,10 @@ export type OverlayLayer =
   /** Sub-project 4: standpipes, hose valves, express and drain risers. */
   | 'FP-STANDPIPE'
   /** Sub-project 5: FM-200 / CO2 nozzles, cylinders, estimated pipes. */
-  | 'FP-AGENT';
+  | 'FP-AGENT'
+  /** Sub-project 7: feed main from the pump room (colour 1) and the routing obstacles (hatched outline, colour 8). */
+  | 'FP-FEED'
+  | 'FP-OBST';
 
 /** Pump room / tank overlay drawn on a level, in that level's drawing units. */
 export interface OverlayPrimitive {

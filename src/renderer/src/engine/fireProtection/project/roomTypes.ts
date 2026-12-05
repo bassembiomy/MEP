@@ -29,6 +29,7 @@ export const ROOM_TYPES: RoomTypeDef[] = [
   { id: 'transformer', label: 'Transformer room', aliases: ['TRANSFORMER', 'XFMR', 'SUBSTATION'], hazard: 'ordinary-2', protection: 'co2', ceilingHeightM: 4.0, classC: true, sensitiveElectronics: false, normallyOccupied: false },
   { id: 'archive', label: 'Archive vault', aliases: ['ARCHIVE', 'RECORDS', 'VAULT'], hazard: 'ordinary-2', protection: 'clean-agent-fm200', ceilingHeightM: 3.0, classC: false, sensitiveElectronics: true, normallyOccupied: true },
   { id: 'shaft', label: 'Shaft / void', aliases: ['SHAFT', 'VOID', 'DUCT', 'RISER'], hazard: 'light', protection: 'none', ceilingHeightM: 3.0, classC: false, sensitiveElectronics: false, normallyOccupied: false },
+  { id: 'lift', label: 'Lift / elevator hoistway', aliases: ['LIFT', 'ELEVATOR', 'ELEV', 'HOISTWAY'], hazard: 'light', protection: 'none', ceilingHeightM: 3.0, classC: false, sensitiveElectronics: false, normallyOccupied: false },
   { id: 'custom', label: 'Custom', aliases: [], hazard: 'light', protection: 'sprinkler', ceilingHeightM: 3.0, classC: false, sensitiveElectronics: false, normallyOccupied: true }
 ];
 

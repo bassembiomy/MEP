@@ -52,22 +52,21 @@ const pos = (net: FloorNetwork, id: Id) => net.nodes.find((n) => n.id === id)!;
 
   const heads = net.nodes.filter((n) => n.kind === 'head');
   const roomHeads = gf.rooms.filter((r) => r.systemId === sys.id).flatMap((r) => r.sprinklers);
-  assert(heads.length === roomHeads.length && heads.length === 35 + 6 + 6, `every head once (47), got ${heads.length}`);
+  // The electrical room (6 heads) is a hard routing obstacle (NFPA 70 §110.26(E)): the floor tree does not pipe it.
+  const pipedHeads = gf.rooms.filter((r) => r.systemId === sys.id && r.roomTypeId !== 'electrical').flatMap((r) => r.sprinklers);
+  assert(roomHeads.length === 35 + 6 + 6 && heads.length === pipedHeads.length && heads.length === 35 + 6, `every head of the piped rooms once (41), got ${heads.length}`);
   assert(heads.every((h) => h.roomId && h.k === 5.6 && (h.coverageFt2 ?? 0) > 0 && h.hazard), 'head nodes carry room, K, coverage, hazard');
   const office = heads.filter((h) => h.roomId === gf.rooms[0].id);
   assert(office.every((h) => near(h.coverageFt2!, (30 / 7) * 4 / 0.09290304, 0.5)), 'office head coverage 4.29 × 4.0 m = 184.5 ft²');
 
   const fv = net.nodes.find((n) => n.kind === 'fcva')!;
   assert(near(fv.x, riser.x, 1e-6) && near(fv.y, riser.y, 1e-6) && fv.label === 'FV', 'FV at the riser point');
-  // Spine: PCA of the head positions → horizontal through the head centroid (y = 10 m)
-  assert(near(net.spine.y1, 10000, 1) && near(net.spine.y2, 10000, 1), `spine at y = 10000, got ${net.spine.y1}`);
-  assert(Math.max(net.spine.x1, net.spine.x2) >= riser.x - 1, 'spine extended to the feed');
-  for (const s of net.segments.filter((x) => x.role === 'cross-main')) {
-    assert(near(pos(net, s.from).y, 10000, 1) && near(pos(net, s.to).y, 10000, 1), `cross-main ${s.id} on the spine`);
-  }
-  for (const s of net.segments.filter((x) => x.role === 'branch')) {
-    assert(near(pos(net, s.from).x, pos(net, s.to).x, 1), `branch ${s.id} perpendicular to the spine`);
-  }
+  // Main route (routed tree, sub-project 7): the main reaches the floor valve and every flat pipe is orthogonal
+  const reachesFv = net.mainRoute.some((m) => near(m[m.length - 2], fv.x, 1) && near(m[m.length - 1], fv.y, 1));
+  assert(net.mainRoute.length > 0 && reachesFv, 'main route reaches FV');
+  const ortho = (s: { from: Id; to: Id }) => near(pos(net, s.from).x, pos(net, s.to).x, 1) || near(pos(net, s.from).y, pos(net, s.to).y, 1);
+  for (const s of net.segments.filter((x) => x.role === 'cross-main' || x.role === 'feed')) assert(ortho(s), `main pipe ${s.id} orthogonal`);
+  for (const s of net.segments.filter((x) => x.role === 'branch')) assert(ortho(s), `branch ${s.id} orthogonal`);
   const feed = net.segments.filter((x) => x.role === 'feed');
   assert(feed.length >= 1 && feed.some((s) => s.to === fv.id), 'feed ends at FV');
   assert(net.segments.filter((s) => s.role === 'arm').length === 0, 'no arms for axis-aligned rooms');
@@ -80,8 +79,9 @@ const pos = (net: FloorNetwork, id: Id) => net.nodes.find((n) => n.id === id)!;
   assert(net.segments.every((s) => s.c === 120), 'wet system C = 120');
 
   // Pipe schedule start sizes: a 5-head office column (light) → its tee-side segment carries 5 heads ≥ 1½"
-  const into = net.segments.filter((s) => s.role === 'branch' && near(pos(net, s.to).y, 10000, 1));
-  assert(into.length > 0 && into.every((s) => s.fittings['tee-branch'] === 1), 'branch entering the spine tee has a tee');
+  const mainFrom = new Set(net.segments.filter((s) => s.role === 'cross-main' || s.role === 'feed').map((s) => s.from));
+  const into = net.segments.filter((s) => s.role === 'branch' && mainFrom.has(s.to));
+  assert(into.length > 0 && into.some((s) => s.fittings['tee-branch'] === 1), 'a branch entering the main tee has a tee');
   assert(Math.max(...feed.map((s) => s.nominalIn)) >= 3, 'feed carries 47 heads → ≥ 3"');
 
   // Branch lines: every head in exactly one line, far end first
@@ -106,7 +106,7 @@ const pos = (net: FloorNetwork, id: Id) => net.nodes.find((n) => n.id === id)!;
   assert(dn.segments.every((s) => s.c === 100), 'dry C = 100');
   assert(dh.every((h) => near(h.elevM, 3.7 - 0.3 + 0.1, 1e-9)), 'upright heads 0.1 m above the pipe (storage ceiling 3.7)');
   const wn = buildFloorNetwork(p, ids.gf, sys.id, riser);
-  assert(wn.nodes.filter((n) => n.kind === 'head').length === 41, 'wet network no longer has the storage heads');
+  assert(wn.nodes.filter((n) => n.kind === 'head').length === 35, 'wet network no longer has the storage heads (35 office heads; the electrical room is not piped)');
   console.log('✓ second system');
 }
 
@@ -129,11 +129,17 @@ function level(build: (p: FireProject, levelId: Id, sysId: Id) => FireProject): 
   });
   const net = buildFloorNetwork(p, levelId, sysId, autoRiserPoint(p, levelId)!);
   assertTree(net, 'corridor');
-  assert(near(net.spine.y1, 5000, 1) && near(net.spine.y2, 5000, 1), `spine on the corridor centreline, got ${net.spine.y1}`);
+  const onCentreline = net.mainRoute.some((m) => {
+    for (let i = 0; i + 3 < m.length; i += 2) {
+      if (near(m[i + 1], 5000, 300) && near(m[i + 3], 5000, 300) && Math.abs(m[i + 2] - m[i]) >= 3000) return true;
+    }
+    return false;
+  });
+  assert(onCentreline, 'the main route has a run on the corridor centreline (±0.3 m)');
   console.log('✓ corridor spine');
 }
 
-// 4. A rotated room: its rows are not perpendicular to the spine → arms with an elbow
+// 4. A rotated room: its rows are not parallel to the routing frame → they reach the main through routed pipe with an elbow
 {
   const a = Math.PI / 6;
   const rot = rect(0, 0, 6000, 4000).reduce<number[]>((acc, _v, i, arr) => {
@@ -150,9 +156,15 @@ function level(build: (p: FireProject, levelId: Id, sysId: Id) => FireProject): 
   });
   const net = buildFloorNetwork(p, levelId, sysId, autoRiserPoint(p, levelId)!);
   assertTree(net, 'rotated');
-  const arms = net.segments.filter((s) => s.role === 'arm');
-  assert(arms.length > 0 && arms.every((s) => (s.fittings['elbow-90'] ?? 0) >= 1), 'rotated room rows reach the spine through arms with an elbow');
-  console.log('✓ rotated room arms');
+  const rotatedRoom = p.levels.find((l) => l.id === levelId)!.rooms[1].id;
+  const outOf = new Map(net.segments.map((s) => [s.from, s]));
+  const rotatedPipes = new Set<string>();
+  for (const h of net.nodes.filter((n) => n.kind === 'head' && n.roomId === rotatedRoom)) {
+    for (let s = outOf.get(h.id); s; s = outOf.get(s.to)) rotatedPipes.add(s.id);
+  }
+  const elbowed = net.segments.filter((s) => rotatedPipes.has(s.id) && s.role !== 'drop' && (s.fittings['elbow-90'] ?? 0) >= 1);
+  assert(net.nodes.some((n) => n.kind === 'head' && n.roomId === rotatedRoom) && elbowed.length > 0, 'rotated room rows reach the main through routed pipe with an elbow');
+  console.log('✓ rotated room routed connection');
 }
 
 console.log('\nAll floor network tests passed.');

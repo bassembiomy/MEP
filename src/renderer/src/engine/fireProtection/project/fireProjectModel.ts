@@ -21,6 +21,7 @@ import type {
   RectPlacement,
   ResolvedLevel,
   Room,
+  RoutingSettings,
   StairArea,
   TankNode
 } from './fireProjectTypes';
@@ -84,8 +85,8 @@ function mapLevel(p: P, levelId: Id, fn: (l: Level) => Level): P {
   return { ...p, levels: p.levels.map((l) => (l.id === levelId ? fn(l) : l)) };
 }
 
-function emptyContent(): Pick<Level, 'drawing' | 'rooms' | 'stairAreas' | 'systems'> {
-  return { drawing: null, rooms: [], stairAreas: [], systems: [] };
+function emptyContent(): Pick<Level, 'drawing' | 'rooms' | 'stairAreas' | 'systems' | 'noGoAreas'> {
+  return { drawing: null, rooms: [], stairAreas: [], systems: [], noGoAreas: [] };
 }
 
 function validateRoofRules(levels: Level[]): void {
@@ -123,6 +124,11 @@ function pickSystemId(systems: FireSystem[], protection: ProtectionKind): Id | n
 // project & levels
 // ---------------------------------------------------------------------------------------------
 
+/** Routing defaults (sub-project 7): no obstacle layers, 0.15 m clearance around every obstacle. */
+export function defaultRoutingSettings(): RoutingSettings {
+  return { obstacleLayers: [], clearanceM: 0.15 };
+}
+
 export function createFireProject(info?: Partial<P['info']>): P {
   return {
     schemaVersion: 1,
@@ -140,7 +146,8 @@ export function createFireProject(info?: Partial<P['info']>): P {
     tank: null,
     levels: [],
     status: 'open',
-    generated: { riser: null, stale: false }
+    generated: { riser: null, stale: false },
+    routing: defaultRoutingSettings()
   };
 }
 
@@ -159,7 +166,8 @@ export function addLevel(
     ...emptyContent(),
     riser: null,
     status: 'draft',
-    generated: { floorPiping: null, agents: null, stale: false }
+    generated: { floorPiping: null, agents: null, stale: false },
+    noGoAreas: []
   };
   const levels = sortLevels([...p.levels, level]);
   validateRoofRules(levels);
@@ -237,6 +245,7 @@ export function resolveLevel(p: P, levelId: Id): ResolvedLevel {
     rooms: owner.rooms,
     stairAreas: owner.stairAreas,
     systems: owner.systems,
+    noGoAreas: owner.noGoAreas ?? [],
     status: owner.status,
     readOnly: level.typicalOf !== null
   };
@@ -504,6 +513,49 @@ export function removeStairArea(p: P, levelId: Id, stairId: Id): P {
   const l = guardEdit(p, levelId);
   if (!l.stairAreas.some((s) => s.id === stairId)) throw new FireProjectError(`Unknown stair area "${stairId}" on level "${l.name}".`);
   return mapLevel(p, levelId, (x) => ({ ...x, stairAreas: x.stairAreas.filter((s) => s.id !== stairId) }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// routing: obstacle layers, clearance and no-go areas (sub-project 7)
+// ---------------------------------------------------------------------------------------------
+
+/** Unfinish every finished owner level so its generated piping is stale (routing settings affect every level). */
+function staleAllFinishedLevels(p: P): P {
+  let next = p;
+  for (const l of p.levels) {
+    if (l.typicalOf === null && l.status === 'finished') next = setFloorFinished(next, l.id, false);
+  }
+  return next;
+}
+
+/** Change the obstacle layers / clearance. Finished levels are reopened (their generated piping is stale). */
+export function setRoutingSettings(p: P, patch: Partial<RoutingSettings>): P {
+  const cur = p.routing ?? defaultRoutingSettings();
+  if (patch.clearanceM !== undefined && !(patch.clearanceM >= 0)) throw new FireProjectError('The routing clearance must be zero or more.');
+  const routing: RoutingSettings = {
+    obstacleLayers: patch.obstacleLayers !== undefined ? [...patch.obstacleLayers] : cur.obstacleLayers,
+    clearanceM: patch.clearanceM ?? cur.clearanceM
+  };
+  if (routing.clearanceM === cur.clearanceM && routing.obstacleLayers.join('\u0000') === cur.obstacleLayers.join('\u0000')) return p;
+  return staleAllFinishedLevels({ ...p, routing });
+}
+
+/** Mark the level's generated piping stale, like a geometry edit (the level is not finished here: guardEdit). */
+function markStale(l: Level): Level {
+  return l.generated.floorPiping ? { ...l, generated: { ...l.generated, stale: true } } : l;
+}
+
+export function addNoGoArea(p: P, levelId: Id, polygon: number[], label?: string): { project: P; id: Id } {
+  const l = guardEdit(p, levelId);
+  if (polygon.length < 6) throw new FireProjectError('A no-go area needs at least three points.');
+  const area = { id: newId(), polygon: [...polygon], label: label ?? `No-go ${(l.noGoAreas ?? []).length + 1}` };
+  return { project: mapLevel(p, levelId, (x) => markStale({ ...x, noGoAreas: [...(x.noGoAreas ?? []), area] })), id: area.id };
+}
+
+export function removeNoGoArea(p: P, levelId: Id, areaId: Id): P {
+  const l = guardEdit(p, levelId);
+  if (!(l.noGoAreas ?? []).some((a) => a.id === areaId)) throw new FireProjectError(`Unknown no-go area "${areaId}" on level "${l.name}".`);
+  return mapLevel(p, levelId, (x) => markStale({ ...x, noGoAreas: x.noGoAreas.filter((a) => a.id !== areaId) }));
 }
 
 // ---------------------------------------------------------------------------------------------

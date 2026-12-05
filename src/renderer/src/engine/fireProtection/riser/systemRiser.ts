@@ -398,6 +398,7 @@ export function generateSystemRiser(p: FireProject): SystemRiser {
     fdc: result.standpipe?.fdc ?? null,
     pumpCLElevationM: pumpCL,
     suction: { maxStaticPsi: smax, at100Psi: s100 },
+    feedMain: null,
     checks: []
   };
   riser.checks = systemChecks(riser, input);

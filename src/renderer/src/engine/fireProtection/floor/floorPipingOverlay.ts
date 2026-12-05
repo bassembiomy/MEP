@@ -13,6 +13,8 @@ const HEAD_R_M = 0.15;
 const VIOLATION_R_M = 0.3;
 const FV_R_M = 0.2;
 const TAG_H_M = 0.15;
+const TRIM_R_M = 0.07;
+const MIN_TAG_RUN_M = 0.6;
 
 /** `1½"` from formatPipeSize's `DN40 (1½")`. */
 export function sizeTag(nominalIn: number): string {
@@ -60,15 +62,29 @@ export function floorPipingOverlay(p: FireProject, levelId: Id): OverlayPrimitiv
         layer: main ? 'FP-PIPE-MAIN' : 'FP-PIPE-BRANCH',
         points: [a.x, a.y, b.x, b.y]
       });
+      if (Math.hypot(b.x - a.x, b.y - a.y) * mpu >= MIN_TAG_RUN_M) {
+        out.push({
+          kind: 'text',
+          levelId,
+          layer: 'FP-SIZE',
+          center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+          text: sizeTag(seg.nominalIn),
+          height: u(TAG_H_M)
+        });
+      }
+    }
+    // zone control valve assembly: a small symbol per component with its tag alongside
+    sys.trim.forEach((t, i) => {
+      out.push({ kind: 'circle', levelId, layer: 'FP-VALVE', center: { x: t.x, y: t.y }, radius: u(TRIM_R_M) });
       out.push({
         kind: 'text',
         levelId,
-        layer: 'FP-SIZE',
-        center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-        text: sizeTag(seg.nominalIn),
-        height: u(TAG_H_M)
+        layer: 'FP-VALVE',
+        center: { x: t.x + u(TRIM_R_M * 2), y: t.y - u(TAG_H_M * (1.4 + 1.2 * (i % 2))) },
+        text: t.tag,
+        height: u(TAG_H_M * 0.8)
       });
-    }
+    });
     for (const n of sys.nodes) {
       if (n.kind !== 'fcva') continue;
       out.push({ kind: 'circle', levelId, layer: 'FP-VALVE', center: { x: n.x, y: n.y }, radius: u(FV_R_M) });

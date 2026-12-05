@@ -105,6 +105,17 @@ export interface FloorValveAssembly {
   prv: { setPsi: number; reason: string } | null;
 }
 
+/** Feed main from the pump room to the standpipe risers and the FDC (sub-project 7, spec §6; filled by routing/feedMain.ts). */
+export interface FeedMain {
+  levelId: Id;
+  sizeIn: number;
+  segments: { id: string; role: 'main' | 'zone-main' | 'fdc'; sizeIn: number; points: number[] }[];
+  valves: { tag: string; kind: 'riser-isolation' | 'zone-isolation' | 'check' | 'ball-drip' | 'fdc'; sizeIn: number; x: number; y: number }[];
+  fdc: { x: number; y: number; inlets: number; sizeIn: number; manual: boolean };
+  lengthToFarthestRiserM: number;
+  checks: DesignCheck[];
+}
+
 export interface SystemRiser {
   version: 1;
   strategy: PrvStrategy;
@@ -119,6 +130,8 @@ export interface SystemRiser {
   fdc: StandpipeSystemDesign['fdc'] | null;
   pumpCLElevationM: number;
   suction: { maxStaticPsi: number; at100Psi: number };
+  /** Routed feed main on the pump-room level; null until the pump room is placed (sub-project 7). */
+  feedMain: FeedMain | null;
   checks: DesignCheck[];
 }
 

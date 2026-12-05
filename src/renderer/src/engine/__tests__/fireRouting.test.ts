@@ -140,14 +140,36 @@ function floor(): { p: FireProject; id: Id; roofId: Id } {
     const a = node.get(s.from)!, b = node.get(s.to)!;
     assert(Math.abs(a.x - b.x) < 1 || Math.abs(a.y - b.y) < 1, `segment ${s.id} orthogonal`);
   }
-  // avoids every hard obstacle (the FV's own stair allowed for the feed leg)
+  // avoids every hard obstacle: the FV's own stair is allowed for the feed leg; a sprinklered electrical room only for
+  // the branch piping that feeds its own heads (NFPA 70 §110.26(E) permits sprinkler protection of the dedicated space).
+  const elecRoom = level.rooms.find((r) => r.name === 'Elec')!;
+  const elecHeads = sys.nodes.filter((n) => n.kind === 'head' && n.roomId === elecRoom.id);
+  assert(elecRoom.sprinklers.length > 0 && elecHeads.length === elecRoom.sprinklers.length, `electrical room heads piped (${elecHeads.length}/${elecRoom.sprinklers.length})`);
+  const downstreamRooms = (segId: string): Set<string> => {
+    const kids = new Map<string, string[]>();
+    for (const q of sys.segments) kids.set(q.to, [...(kids.get(q.to) ?? []), q.from]);
+    const seg = sys.segments.find((q) => q.id === segId)!;
+    const out = new Set<string>();
+    const stack = [seg.from];
+    while (stack.length) {
+      const n = node.get(stack.pop()!)!;
+      if (n.kind === 'head' && n.roomId) out.add(n.roomId);
+      stack.push(...(kids.get(n.id) ?? []));
+    }
+    return out;
+  };
   for (const s of flat) {
     const a = node.get(s.from)!, b = node.get(s.to)!;
     for (const o of obs.filter((q) => q.hard)) {
       if (o.kind === 'stair' && (inside(a, stair) || inside(b, stair))) continue;
+      if (o.kind === 'electrical') continue;
       assert(!samples(a, b).some((q) => inside(q, o.polygon)), `segment ${s.id} (${s.role}) crosses ${o.kind} ${o.id}`);
     }
-    assert(!samples(a, b).some((q) => inside(q, ELEC) || inside(q, LIFT)), `segment ${s.id} crosses the electrical room or the lift`);
+    assert(!samples(a, b).some((q) => inside(q, LIFT)), `segment ${s.id} crosses the lift`);
+    if (samples(a, b).some((q) => inside(q, ELEC))) {
+      const rooms = downstreamRooms(s.id);
+      assert(rooms.size === 1 && rooms.has(elecRoom.id), `segment ${s.id} in the electrical room only feeds its heads (no transit)`);
+    }
   }
   // mains mostly in the corridor
   let inC = 0, all = 0;

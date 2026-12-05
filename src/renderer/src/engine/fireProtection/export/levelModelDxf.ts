@@ -33,6 +33,8 @@ const FP_COLOURS: Record<string, number> = {
   'FP-PIPE-BRANCH': 1,
   'FP-STANDPIPE': 5,
   'FP-AGENT': 6,
+  'FP-FEED': 1,
+  'FP-OBST': 8,
   'FP-ROOM': 3,
   'FP-PIPE-DRAIN': 4,
   'FP-EQUIP': 2

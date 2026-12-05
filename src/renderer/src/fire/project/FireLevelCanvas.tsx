@@ -58,6 +58,8 @@ const OVERLAY_COLOR: Record<OverlayLayer, string> = {
   'FP-CHECK': '#ff2d2d',
   'FP-STANDPIPE': '#ef4444',
   'FP-AGENT': '#a3e635',
+  'FP-FEED': '#ef4444',
+  'FP-OBST': '#6b7280',
   ...FLOOR_OVERLAY_COLOR
 }
 const OVERLAY_FILL: Partial<Record<OverlayLayer, string>> = {

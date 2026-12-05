@@ -114,7 +114,7 @@ export interface PipeSegment {
   fittings: Partial<Record<FittingType, number>>;
 }
 
-/** A branch line = heads on ONE side of the spine tee, ordered from the far end toward the tee. */
+/** A branch line = heads on ONE side of the row tee, ordered from the far end toward the tee. */
 export interface BranchLine {
   id: Id;
   roomId: Id;
@@ -122,19 +122,39 @@ export interface BranchLine {
   teeNodeId: Id;
   /** Head NODE ids, far end first. */
   headNodeIds: Id[];
-  /** Signed coordinate of the tee along the spine, m (0 = where the feed meets the spine). */
+  /** Path length from the tee to the floor valve along the tree, m (orders neighbouring lines in the remote area). */
   spineCoordM: number;
+}
+
+/** What the router did on one floor system (sub-project 7); drives the checks floor-route and floor-obstacles. */
+export interface FloorRoutingInfo {
+  /** Rooms whose rows the router could not reach (their heads are not in the network). */
+  unreached: { roomId: Id; roomName: string; heads: number }[];
+  /** Sprinklered rooms that are themselves a hard obstacle (electrical, shaft, lift): not piped by the floor tree. */
+  excluded: { roomId: Id; roomName: string; kind: string; heads: number }[];
+  /** Obstacles on the level by kind (all kinds, hard and soft). */
+  obstacleKinds: Record<string, number>;
+  /** Pipe runs that still cross a hard obstacle (0 when the router succeeded). */
+  violations: number;
+  /** Developed horizontal length of the flat piping (everything but drops), m. */
+  routeLengthM: number;
+  /** Length of the feed and cross mains, m. */
+  mainLengthM: number;
+  /** Share of the feed and cross mains inside corridor rooms, 0..1. */
+  corridorShare: number;
 }
 
 export interface FloorNetwork {
   systemId: Id;
-  /** Spine end points (drawing units) after trimming / extension. */
-  spine: { x1: number; y1: number; x2: number; y2: number };
+  /** Routed polylines of the feed and the cross mains (drawing units, flat [x0, y0, x1, y1, …]), for the drawing. */
+  mainRoute: number[][];
   nodes: PipeNode[];
   segments: PipeSegment[];
   branchLines: BranchLine[];
   /** Drawing units → metres for node x / y (the level's metresPerUnit). Undefined = 1 (hand-built networks). */
   metresPerUnit?: number;
+  /** Router report; absent on hand-built networks. */
+  routing?: FloorRoutingInfo;
 }
 
 export interface RemoteArea {
@@ -165,11 +185,30 @@ export interface FloorCalcResult {
   rows: HydraulicNodeRow[];
 }
 
+export type TrimKind = 'control-valve' | 'tamper-switch' | 'flow-switch' | 'pressure-gauge' | 'test-drain';
+
+/** One component of the zone control valve assembly (NFPA 13-2019 floor control valve assembly), drawing units. */
+export interface TrimComponent {
+  /** `ZCV-<level>`, `TS-<level>`, `FS-<level>`, `PG-<level>`, `TD-<level>`. */
+  tag: string;
+  kind: TrimKind;
+  /** Nominal size, in (the supervisory tamper switch has none: 0). */
+  sizeIn: number;
+  x: number;
+  y: number;
+  reference: string;
+}
+
 export interface FloorSystemPiping extends FloorNetwork {
   remoteArea: RemoteArea;
   calc: FloorCalcResult;
-  /** Floor checks: 'floor-hydraulics' (pass/fail) and 'branch-over-8' (warn) when applicable. */
+  /**
+   * Floor checks: 'floor-hydraulics' (pass/fail), 'branch-over-8' (warn) when applicable, 'floor-route' and
+   * 'floor-obstacles' (sub-project 7).
+   */
   checks: DesignCheck[];
+  /** Zone control valve assembly along the feed leg inside the stair, in flow order (sub-project 7). */
+  trim: TrimComponent[];
 }
 
 export interface FloorPiping {
