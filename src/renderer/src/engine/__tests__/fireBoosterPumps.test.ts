@@ -7,6 +7,7 @@ import { floorFinishedHook } from '../fireProtection/floor/floorPiping';
 import { riserProjectFinishedHook } from '../fireProtection/riser/systemRiser';
 import { designFireProtectionSystem } from '../fireProtection/fireProtectionEngine';
 import { generateFireDrawings } from '../fireProtection/drawing/sheets';
+import { buildFireCalcReport } from '../fireProtection/report';
 import {
   registerFloorFinishedHook,
   registerProjectFinishedHook,
@@ -129,6 +130,22 @@ const dwg = generateFireDrawings(r);
 const texts = dwg.entities.filter((e) => e.kind === 'text').map((e) => (e as { text: string }).text);
 assert(texts.some((t) => /BP-2A/.test(t)) && texts.some((t) => /BP-2B/.test(t)), 'BP-2A / BP-2B on the drawings');
 assert(texts.some((t) => /BYP-Z2|BYPASS/i.test(t)), 'bypass drawn and labelled');
+const sheetTexts = (num: string): string[] => {
+  const sh = dwg.sheets.find((x) => x.number === num)!;
+  const w = sh.paperWidthMm * sh.scale, h = sh.paperHeightMm * sh.scale;
+  return dwg.entities
+    .filter((e) => e.kind === 'text')
+    .map((e) => e as { x: number; y: number; text: string })
+    .filter((e) => e.x >= sh.originX && e.x <= sh.originX + w && e.y >= sh.originY && e.y <= sh.originY + h)
+    .map((e) => e.text);
+};
+for (const num of ['FP-101', 'FP-104', 'FP-105'])
+  assert(sheetTexts(num).some((t) => /BP-2A/.test(t)) && sheetTexts(num).some((t) => /BP-2B/.test(t)), `${num} shows BP-2A / BP-2B`);
+assert(sheetTexts('FP-104').some((t) => /BYPASS|BYP-Z2/i.test(t)) && sheetTexts('FP-104').some((t) => /JP-Z2/.test(t)), 'FP-104 schematic: bypass and zone jockey');
+assert(sheetTexts('FP-105').filter((t) => /BP-2|JP-Z2/.test(t)).length >= 3 && sheetTexts('FP-105').some((t) => /BP-2A/.test(t) && /START/i.test(t)), 'FP-105: booster pump schedule and BP-2A start setpoint');
+const rep = buildFireCalcReport(r);
+assert(/BOOSTER PUMP SETS/.test(rep) && /BP-2A/.test(rep) && /BP-2B/.test(rep) && /JP-Z2/.test(rep) && /booster-bypass/.test(rep), 'calc report has a booster section with its checks');
+assert(!/BOOSTER PUMP SETS/i.test(buildFireCalcReport(noBoost)), 'no booster section without boosters');
 
 console.log(`✓ boosters: ${b.pumps.map((x) => `${x.tag} ${x.ratedFlowGpm} gpm @ ${x.ratedNetPressurePsi} psi`).join(', ')}; ${b.jockey.tag}; room ${room.lengthMm} × ${room.widthMm} mm`);
 console.log('fireBoosterPumps: all assertions passed');
