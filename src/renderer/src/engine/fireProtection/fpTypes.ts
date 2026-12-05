@@ -241,6 +241,20 @@ export interface FireDesignInput {
 
   /** Portable fire extinguisher design (NFPA 10). Optional; when absent result.extinguishers is null. */
   extinguishers?: ExtinguisherDesignInput;
+
+  // ── Fit into the user's drawn areas (sub-project 2). All optional; absent → behaviour unchanged. ──
+  /** Drawn pump room, internal clear size. lengthMm is perpendicular to the tank wall (room x), widthMm along it (room y). */
+  givenPumpRoom?: { lengthMm: number; widthMm: number; clearHeightMm: number };
+  /**
+   * Drawn tank space: reinforced concrete → outer face of walls; sectional (GRP / steel) → the room the tank stands in.
+   * material 'auto' → selectTankMaterial() picks it (replaces tankMaterial); otherwise the user's override.
+   * When present, the effective depth is derived from the footprint (replaces tankEffectiveDepthM).
+   */
+  givenTank?: { footprintLengthM: number; footprintWidthM: number; availableHeightM: number; material: TankMaterial | 'auto' };
+  /** Tank internal floor above the pump-room FFL, m; when present tankFloorToPumpCLm = this − pumpCenterlineHeightM(rated). */
+  tankFloorAbovePumpRoomFloorM?: number;
+  /** Extra suction piping between a remote tank and the pump room (added to the suction friction length). */
+  suctionExtra?: { lengthFt: number; elbows90: number };
 }
 
 // ─────────────────────────────── Hydraulic results ───────────────────────────────
@@ -617,7 +631,34 @@ export interface TankDesign {
   materialSpec: string[];
   refillHours: number;
   access: TankAccessDesign;
+  /** Why this tank type (auto-pick reason, "Selected by the user", or "Project input"). */
+  materialReason: string;
+  /** Fit into the drawn tank space (given = false when no footprint was given). */
+  fit: TankFit;
   checks: DesignCheck[];
+}
+
+export interface TankFit {
+  given: boolean;
+  fits: boolean;
+  /** Effective depth needed to store the required volume in the usable plan, m (0 when not given). */
+  requiredEffectiveDepthM: number;
+  /** Largest effective depth the available height allows, m (0 when not given). */
+  maxEffectiveDepthM: number;
+  /** Drawn footprint area needed at maxEffectiveDepthM, m² (0 when not given). */
+  minFootprintM2: number;
+  detail: string;
+}
+
+export interface PumpRoomFit {
+  given: boolean;
+  fits: boolean;
+  /** Minimum internal size of the NFPA 20 / NFPA 70 layout (the size computed when no room is given). */
+  minLengthMm: number;
+  minWidthMm: number;
+  minClearHeightMm: number;
+  /** One line per short dimension naming its governing chain (empty when it fits / not given). */
+  governing: string[];
 }
 
 // ─────────────────────────────── Pump room layout ───────────────────────────────
@@ -772,6 +813,8 @@ export interface PumpRoomLayout {
   penetrations: WallPenetration[];
   sensingLines: SensingLine[];
   drainageSump: DrainageSumpDesign;
+  /** Fit into the drawn pump room (given = false when no room was given). */
+  fit: PumpRoomFit;
   checks: DesignCheck[];
 }
 

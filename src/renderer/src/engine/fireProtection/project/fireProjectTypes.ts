@@ -12,7 +12,7 @@
  * Do not change without updating the acceptance tests in engine/__tests__/fireProject*.test.ts.
  */
 import type { DxfEntity, DxfLayerInfo } from '../../../store/projectStore';
-import type { FireDesignInput, HazardClass, StandpipeSystemType } from '../fpTypes';
+import type { FireDesignInput, HazardClass, StandpipeSystemType, TankMaterial, TankPlacement } from '../fpTypes';
 
 export type Id = string;
 export type Units = 'SI' | 'IP';
@@ -23,7 +23,7 @@ export type SprinklerSystemKind = 'wet' | 'dry' | 'preaction' | 'deluge';
 export type ProtectionKind = 'sprinkler' | 'clean-agent-fm200' | 'co2' | 'none';
 
 export type FireSystem =
-  | { id: Id; kind: 'sprinkler'; name: string; systemType: SprinklerSystemKind }
+  | { id: Id; kind: 'sprinkler'; name: string; systemType: SprinklerSystemKind; /** Added by the app (e.g. NFPA 20 pump-room sprinklers); removed with its owner. */ autoAdded?: boolean }
   | { id: Id; kind: 'standpipe'; name: string; standpipeClass: 'I' | 'II' | 'III'; systemType: StandpipeSystemType }
   | { id: Id; kind: 'extinguishers'; name: string }
   | { id: Id; kind: 'fm200'; name: string }
@@ -101,10 +101,46 @@ export interface Level {
   generated: { floorPiping: unknown | null; stale: boolean };
 }
 
+/**
+ * A rotated rectangle drawn on a level. origin in drawing units; edge 0 runs from origin along angleRad for lengthM,
+ * edge 1 turns anticlockwise for widthM, edges 2 and 3 close it. Corners: c0 = origin, c1 = c0 + L·u, c2 = c1 + W·v, c3 = c0 + W·v
+ * with u = (cos a, sin a), v = (−sin a, cos a), lengths converted to drawing units with the level's metresPerUnit.
+ */
+export interface RectPlacement {
+  origin: { x: number; y: number };
+  angleRad: number;
+  lengthM: number;
+  widthM: number;
+}
+
+export type RectEdge = 0 | 1 | 2 | 3;
+
 export interface PumpRoomNode {
-  /** Level whose drawing holds the pump room (sub-project 2). */
+  /** Level whose drawing holds the pump room. */
   levelId: Id | null;
+  /** Drawn pump room (internal clear size); null until drawn. */
+  rect: RectPlacement | null;
+  /** Clear height, m; null = level floor-to-floor − 0.5 m. */
+  clearHeightM: number | null;
+  /** Rect edge on the tank side; 'auto' = edge nearest the tank centre (edge 3 when there is no tank). */
+  tankWall: 'auto' | RectEdge;
+  /** Mirror the layout along the tank wall (door at the other end). */
+  mirror: boolean;
   systems: FireSystem[];
+}
+
+export interface TankNode {
+  levelId: Id;
+  rect: RectPlacement;
+  /** Available height for the tank, m; null = level floor-to-floor − 0.3 m. */
+  availableHeightM: number | null;
+  /** 'auto': elevation < 0 → underground; roof level → elevated-roof; else ground. */
+  placement: 'auto' | TankPlacement;
+  /** Tank internal floor relative to the level FFL, m (negative = sunken). */
+  floorOffsetM: number;
+  compartments: 1 | 2;
+  /** null = auto-pick (NFPA 22 permits all three; reason reported). */
+  materialOverride: TankMaterial | null;
 }
 
 export interface BuildingInfo {
@@ -128,6 +164,8 @@ export interface FireProject {
    */
   settings: FireDesignInput;
   pumpRoom: PumpRoomNode;
+  /** Fire water tank drawn on a level; null until drawn. */
+  tank: TankNode | null;
   /** Always sorted by elevationM ascending. */
   levels: Level[];
   status: ProjectStatus;
@@ -191,3 +229,42 @@ export interface ProjectFinishIssue {
 export type FloorFinishedHook = (project: FireProject, levelId: Id) => FireProject | void;
 /** Hook run once when the project becomes finished. */
 export type ProjectFinishedHook = (project: FireProject) => FireProject | void;
+
+/** Suction route from the tank to the pump room (pumpRoomPlacement.ts). */
+export interface SuctionRoute {
+  /** Tank shares the pump room's tank wall (parallel, ≤ 0.6 m apart, ≥ 1.0 m overlap, same level). */
+  adjacent: boolean;
+  /** Route polyline in drawing units of the pump-room level (2 points when adjacent: through the wall). */
+  points: number[];
+  /** Extra suction length beyond the wall penetration, m (0 when adjacent); includes |Δ elevation| between levels. */
+  lengthM: number;
+  elbows90: number;
+}
+
+export type OverlayLayer =
+  | 'FP-ROOM'
+  | 'FP-EQUIP'
+  | 'FP-PIPE-SUCTION'
+  | 'FP-PIPE-DISCHARGE'
+  | 'FP-PIPE-TEST'
+  | 'FP-PIPE-DRAIN'
+  | 'FP-PIPE-SENSING'
+  | 'FP-VALVE'
+  | 'FP-TANK'
+  | 'FP-DIM'
+  | 'FP-MIN';
+
+/** Pump room / tank overlay drawn on a level, in that level's drawing units. */
+export interface OverlayPrimitive {
+  kind: 'line' | 'polyline' | 'polygon' | 'circle' | 'text';
+  /** Owning level. */
+  levelId: Id;
+  layer: OverlayLayer;
+  points?: number[];
+  center?: { x: number; y: number };
+  radius?: number;
+  text?: string;
+  /** Text height in drawing units. */
+  height?: number;
+  dashed?: boolean;
+}
