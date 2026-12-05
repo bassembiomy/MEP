@@ -39,7 +39,9 @@ interface Row { id: number; room: Room; recs: HeadRec[] }
 interface SubRow { row: Row; heads: HeadRec[]; /** bends[i]: intermediate points of the link heads[i] → heads[i+1], metres. */ bends: V2[][] }
 type Item = { rec: HeadRec } | { pt: V2 };
 
-const HARD_ROOM_KIND: Record<string, string> = { electrical: 'electrical', transformer: 'electrical', shaft: 'shaft', lift: 'lift' };
+/** Sprinklered rooms that nothing may enter (no heads are expected in them). Electrical rooms are entered by their own piping only. */
+const HARD_ROOM_KIND: Record<string, string> = { shaft: 'shaft', lift: 'lift' };
+const OWN_PASS_KIND: Record<string, string> = { electrical: 'electrical', transformer: 'electrical' };
 
 function closestOnPolygon(poly: number[], mpu: number, pt: V2): V2 {
   let best = { x: poly[0] * mpu, y: poly[1] * mpu, d: Infinity };
@@ -81,6 +83,7 @@ export function buildFloorNetwork(p: FireProject, levelId: Id, systemId: Id, ris
   const branchLines: BranchLine[] = [];
   const rowOfHead = new Map<Id, number>();
   const lineRow = new Map<Id, number>();
+  const rowRoom = new Map<number, Id>();
   const headJunctions = new Set<Id>();
   let nHead = 0, nJ = 0, nSeg = 0, nBL = 0;
 
@@ -235,20 +238,23 @@ export function buildFloorNetwork(p: FireProject, levelId: Id, systemId: Id, ris
     return pts.length >= 2 ? polyDu(pts) : [];
   };
 
+  /** Obstacle ids of the room itself that its own piping may enter (NFPA 70 §110.26(E)). */
+  const ownPass = (room: Room): string[] => (OWN_PASS_KIND[room.roomTypeId] ? [`${OWN_PASS_KIND[room.roomTypeId]}-${room.id}`] : []);
+
   /** Split the rows at links the router had to detour; links it cannot route cut the row there. */
   const splitRow = (row: Row): SubRow[] => {
     const out: SubRow[] = [];
     let cur: SubRow = { row, heads: [row.recs[0]], bends: [] };
     for (let i = 0; i + 1 < row.recs.length; i++) {
       const A = row.recs[i], B = row.recs[i + 1];
-      if (router.segmentClear(du(A.junction), du(B.junction))) {
+      if (router.segmentClear(du(A.junction), du(B.junction), ownPass(row.room))) {
         cur.heads.push(B);
         cur.bends.push([]);
         continue;
       }
       const tg = router.targets();
       tg.addPoint(B.junction.x / mpu, B.junction.y / mpu);
-      const r = router.route(du(A.junction), tg);
+      const r = router.route(du(A.junction), tg, { pass: ownPass(row.room) });
       if (r && Math.hypot(r.tie.x - B.junction.x / mpu, r.tie.y - B.junction.y / mpu) * mpu <= TOL * 2 && r.points.length >= 4) {
         const bends: V2[] = [];
         for (let k = 2; k + 2 < r.points.length; k += 2) bends.push(toM(r.points[k], r.points[k + 1]));
@@ -316,7 +322,7 @@ export function buildFloorNetwork(p: FireProject, levelId: Id, systemId: Id, ris
 
     for (const cand of cands) {
       const res = router.route(du(cand.pos), tree, {
-        pass: fvConnected ? [] : [stairObsId],
+        pass: [...(fvConnected ? [] : [stairObsId]), ...ownPass(room)],
         keepOff: chainDu.length >= 4 ? [chainDu] : [],
         keepClear: keepPolys
       });
@@ -370,6 +376,7 @@ export function buildFloorNetwork(p: FireProject, levelId: Id, systemId: Id, ris
         const id = `BL${++nBL}`;
         branchLines.push({ id, roomId: room.id, hazard: room.hazard, teeNodeId: teeNode.id, headNodeIds: l.heads.map((h) => h.node.id), spineCoordM: 0 });
         lineRow.set(id, s.row.id);
+        rowRoom.set(s.row.id, room.id);
         for (const h of l.heads) rowOfHead.set(h.node.id, s.row.id);
       }
 
@@ -572,6 +579,11 @@ export function buildFloorNetwork(p: FireProject, levelId: Id, systemId: Id, ris
         if (q > 0 && q < steps) {
           for (const ob of hardObs) {
             if (ob.kind === 'stair' && inOwnStair) continue;
+            if (ob.id.startsWith('electrical-')) {
+              // sprinkler piping of the room itself may enter it; anything carrying other rooms' rows may not
+              const only = ob.id.slice('electrical-'.length);
+              if ([...rowsUp.get(sg.from)!].every((r) => rowRoom.get(r) === only)) continue;
+            }
             if (pointInPolygon(pt.x, pt.y, ob.polygon)) { crossed = true; break; }
           }
         }

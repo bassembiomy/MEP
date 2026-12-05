@@ -52,9 +52,7 @@ const pos = (net: FloorNetwork, id: Id) => net.nodes.find((n) => n.id === id)!;
 
   const heads = net.nodes.filter((n) => n.kind === 'head');
   const roomHeads = gf.rooms.filter((r) => r.systemId === sys.id).flatMap((r) => r.sprinklers);
-  // The electrical room (6 heads) is a hard routing obstacle (NFPA 70 §110.26(E)): the floor tree does not pipe it.
-  const pipedHeads = gf.rooms.filter((r) => r.systemId === sys.id && r.roomTypeId !== 'electrical').flatMap((r) => r.sprinklers);
-  assert(roomHeads.length === 35 + 6 + 6 && heads.length === pipedHeads.length && heads.length === 35 + 6, `every head of the piped rooms once (41), got ${heads.length}`);
+  assert(heads.length === roomHeads.length && heads.length === 35 + 6 + 6, `every head once (47), got ${heads.length}`);
   assert(heads.every((h) => h.roomId && h.k === 5.6 && (h.coverageFt2 ?? 0) > 0 && h.hazard), 'head nodes carry room, K, coverage, hazard');
   const office = heads.filter((h) => h.roomId === gf.rooms[0].id);
   assert(office.every((h) => near(h.coverageFt2!, (30 / 7) * 4 / 0.09290304, 0.5)), 'office head coverage 4.29 × 4.0 m = 184.5 ft²');
@@ -106,7 +104,7 @@ const pos = (net: FloorNetwork, id: Id) => net.nodes.find((n) => n.id === id)!;
   assert(dn.segments.every((s) => s.c === 100), 'dry C = 100');
   assert(dh.every((h) => near(h.elevM, 3.7 - 0.3 + 0.1, 1e-9)), 'upright heads 0.1 m above the pipe (storage ceiling 3.7)');
   const wn = buildFloorNetwork(p, ids.gf, sys.id, riser);
-  assert(wn.nodes.filter((n) => n.kind === 'head').length === 35, 'wet network no longer has the storage heads (35 office heads; the electrical room is not piped)');
+  assert(wn.nodes.filter((n) => n.kind === 'head').length === 41, 'wet network no longer has the storage heads');
   console.log('✓ second system');
 }
 

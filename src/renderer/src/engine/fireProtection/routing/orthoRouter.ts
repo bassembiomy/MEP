@@ -83,7 +83,7 @@ export interface Router {
   targets(): TargetSet;
   route(from: { x: number; y: number }, targets: TargetSet, o?: RouteOptions): RouteResult | null;
   /** True when no hard-obstacle cell lies on the straight segment a → b (drawing units). */
-  segmentClear(a: { x: number; y: number }, b: { x: number; y: number }): boolean;
+  segmentClear(a: { x: number; y: number }, b: { x: number; y: number }, pass?: string[]): boolean;
   /** True when the point lies in a passable (in-building, non-hard) cell. */
   pointFree(pt: { x: number; y: number }): boolean;
 }
@@ -620,12 +620,14 @@ export function createRouter(p: FireProject, levelId: Id, opts: RouterOptions = 
     return { points, tie, lengthM: polyLen(path), cost: goalCost };
   }
 
-  function segmentClear(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+  function segmentClear(a: { x: number; y: number }, b: { x: number; y: number }, pass: string[] = []): boolean {
+    const passed = new Set<number>();
+    for (const id of pass) for (const c of hardCells.get(id) ?? []) passed.add(c);
     const qa = toV(a.x, a.y), qb = toV(b.x, b.y);
     const steps = Math.max(1, Math.ceil(Math.hypot(qb.u - qa.u, qb.v - qa.v) / (cellM / 3)));
     for (let s = 0; s <= steps; s++) {
       const i = cellI(qa.u + ((qb.u - qa.u) * s) / steps), j = cellJ(qa.v + ((qb.v - qa.v) * s) / steps);
-      if (inGrid(i, j) && hard[j * nu + i] > 0) return false;
+      if (inGrid(i, j) && hard[j * nu + i] > 0 && !passed.has(j * nu + i)) return false;
     }
     return true;
   }

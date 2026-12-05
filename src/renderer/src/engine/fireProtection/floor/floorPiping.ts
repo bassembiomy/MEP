@@ -50,7 +50,7 @@ function emptySized(net: FloorNetwork, targetPsi: number): { network: FloorNetwo
 
 const OBSTACLE_REFERENCES: Record<string, string> = {
   stair: 'NFPA 14 §7.3.2 / IBC 1023.5 (exit stair kept clear)',
-  electrical: 'NFPA 70 §110.26(E) (dedicated electrical space)',
+  electrical: 'NFPA 70 §110.26(E) (dedicated electrical space: entered only by its own sprinkler piping)',
   lift: 'ASME A17.1 §2.8.1 (hoistway)',
   shaft: 'shaft / void',
   layer: 'obstacle layers',
@@ -92,7 +92,7 @@ function routingChecks(net: FloorNetwork): DesignCheck[] {
     detail:
       r.violations === 0
         ? kinds.length > 0
-          ? `Routed around ${kinds.map(([k, n]) => `${k} × ${n}`).join(', ')}.`
+          ? `Routed around ${kinds.map(([k, n]) => `${k} × ${n}`).join(', ')}; electrical rooms are entered only by their own sprinkler piping (NFPA 70 §110.26(E)).`
           : 'No obstacles on this level.'
         : `${r.violations} pipe run(s) still cross a hard obstacle.`
   });

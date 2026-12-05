@@ -77,8 +77,7 @@ const tee = () =>
 
   const cands = remoteAreaCandidates(n, design);
   const light = cands.filter((c) => c.hazard === 'light');
-  // The electrical room (OH1) is a hard routing obstacle (NFPA 70 §110.26(E)): the floor tree does not pipe it, so it has no candidate.
-  assert(light.length > 0 && !cands.some((c) => c.hazard === 'ordinary-1') && cands.some((c) => c.hazard === 'ordinary-2'), 'candidates per hazard group');
+  assert(light.length > 0 && cands.some((c) => c.hazard === 'ordinary-1') && cands.some((c) => c.hazard === 'ordinary-2'), 'candidates per hazard group');
   // light: N = ⌈1500 / 184.5⌉ = 9 heads; OH2 storage has only 6 heads → all of them
   assert(light.every((c) => c.headIds.length === 9 && c.densityGpmFt2 === 0.1), 'light candidates hold 9 heads');
   assert(cands.filter((c) => c.hazard === 'ordinary-2').every((c) => c.headIds.length === 6), 'OH2 group smaller than N → all its heads');
