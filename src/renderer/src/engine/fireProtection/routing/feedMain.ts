@@ -286,14 +286,15 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
     }
     return { pipes, heads };
   })();
-  /** Route avoiding (1) pipes, heads and `avoid`, else (2) heads and `avoid`, else (3) `avoid`, else (4) nothing. */
+  /**
+   * Route keeping off the heads and `avoid`, crossing floor pipes only at right angles (different elevation); falls back to
+   * (2) ignoring the floor pipes, (3) `avoid` only, (4) nothing.
+   */
   const routeClear = (from: V, tg: TargetSet, pass: string[] | undefined, avoid: number[][]): RouteResult | null => {
-    const tiers = [[...fpAvoid.pipes, ...fpAvoid.heads, ...avoid], [...fpAvoid.heads, ...avoid], avoid, []];
-    let last: number[][] | null = null;
+    const heads = [...fpAvoid.heads, ...avoid];
+    const tiers: { clear: number[][]; cross?: number[][] }[] = [{ clear: heads, cross: fpAvoid.pipes }, { clear: heads }, { clear: avoid }, { clear: [] }];
     for (const t of tiers) {
-      if (last && t.length === last.length) continue;
-      last = t;
-      const r = router.route(from, tg, { pass, keepClear: t.length > 0 ? t : undefined });
+      const r = router.route(from, tg, { pass, keepClear: t.clear.length > 0 ? t.clear : undefined, crossOnly: t.cross && t.cross.length > 0 ? t.cross : undefined });
       if (r) return r;
     }
     return null;

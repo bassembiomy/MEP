@@ -28,6 +28,8 @@ export const COST_CROSSING = 2.0;
 /** Undrawn space between the drawn rooms and stairs (inside their convex hull): last-resort passage. */
 export const COST_UNDRAWN = 4.0;
 export const COST_BEND = 1.5;
+/** Extra cost of entering the zone of a pipe that is only crossed (`crossOnly`). */
+export const COST_PIPE_CROSSING = 3.0;
 const COST_ESCAPE = 4.0;
 const ESCAPE_M = 1.0;
 const MAX_CELLS = 120_000;
@@ -49,6 +51,12 @@ export interface RouteOptions {
   keepOff?: number[][];
   /** Like `keepOff`, with one cell of margin on each side (pipes already placed: keeps the new pipe off their hangers). */
   keepClear?: number[][];
+  /**
+   * Pipes (drawing-unit polylines, orthogonal in the routing frame) the route may only cross at right angles (they run at
+   * another elevation): the cells within one cell of such a pipe are passable only for a move perpendicular to it, with a
+   * crossing penalty. Runs along them stay blocked. Put head positions in `keepClear` to keep them fully blocked.
+   */
+  crossOnly?: number[][];
 }
 
 export interface RouteResult {
@@ -416,6 +424,8 @@ export function createRouter(p: FireProject, levelId: Id, opts: RouterOptions = 
   const allow = new Uint32Array(N);
   const keep = new Uint32Array(N);
   let routeStamp = 0;
+  const crossStamp = new Uint32Array(N);
+  const crossAx = new Uint8Array(N); // 1 = pipe runs along u, 2 = along v, 3 = both (blocked)
 
   function cleanPolyline(pts: V[]): V[] {
     let out: V[] = [];
@@ -483,6 +493,28 @@ export function createRouter(p: FireProject, levelId: Id, opts: RouterOptions = 
         }
       }
     };
+    for (const poly of o.crossOnly ?? []) {
+      const q = polyV(poly);
+      for (let k = 0; k + 3 < q.length; k += 2) {
+        const du = q[k + 2] - q[k], dv = q[k + 3] - q[k + 1];
+        const len = Math.hypot(du, dv);
+        if (len < 1e-9) continue;
+        const code = Math.abs(du) >= Math.abs(dv) ? 1 : 2;
+        const steps = Math.max(1, Math.ceil(len / (cellM / 2)));
+        for (let sI = 0; sI <= steps; sI++) {
+          const ci = cellI(q[k] + (du * sI) / steps), cj = cellJ(q[k + 1] + (dv * sI) / steps);
+          for (let dj = -1; dj <= 1; dj++) {
+            for (let di = -1; di <= 1; di++) {
+              const i = ci + di, j = cj + dj;
+              if (!inGrid(i, j) || (i === si && j === sj)) continue;
+              const c = j * nu + i;
+              if (crossStamp[c] === rs) crossAx[c] |= code;
+              else { crossStamp[c] = rs; crossAx[c] = code; }
+            }
+          }
+        }
+      }
+    }
     for (const poly of o.keepOff ?? []) blockAlong(poly, 0);
     for (const poly of o.keepClear ?? []) blockAlong(poly, 1);
     const escR = Math.max(1, Math.round(ESCAPE_M / cellM));
@@ -517,11 +549,17 @@ export function createRouter(p: FireProject, levelId: Id, opts: RouterOptions = 
         if (!inGrid(ni, nj)) continue;
         const nc = nj * nu + ni;
         if (keep[nc] === rs) continue;
+        const inCross = crossStamp[nc] === rs;
+        if (inCross) {
+          const ax = crossAx[nc];
+          if (ax === 3 || (ax === 1 && d < 2) || (ax === 2 && d >= 2)) continue; // along the pipe (or at a corner): blocked
+        }
         const cb = cellCost(nc, ni, nj);
         if (cb < 0) continue;
         const ca = cellCost(c, i, j);
         let step = cellM * ((ca < 0 ? COST_ESCAPE : ca) + cb) * 0.5;
         if (roomIdx[c] !== roomIdx[nc]) step += COST_CROSSING;
+        if (inCross && crossStamp[c] !== rs) step += COST_PIPE_CROSSING;
         if (dir !== 4 && dir !== d) step += COST_BEND;
         const ns = nc * 5 + d;
         const ng = g + step;
