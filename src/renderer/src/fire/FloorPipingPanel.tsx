@@ -8,20 +8,28 @@ import { useFireProjectStore } from '../store/fireProjectStore'
 import { resolveLevel } from '../engine/fireProtection/project/fireProjectModel'
 import type { DesignCheck } from '../engine/fireProtection/fpTypes'
 import type { FloorSystemPiping } from '../engine/fireProtection/floor/floorTypes'
-import type { FireProject, Id, Level, SprinklerSystemKind } from '../engine/fireProtection/project/fireProjectTypes'
+import type {
+  FireProject,
+  Id,
+  Level,
+  SprinklerSystemKind
+} from '../engine/fireProtection/project/fireProjectTypes'
 import { checkRoomHeads, headRulesFor } from '../engine/fireProtection/floor/sprinklerLayout'
 import { HAZARD_DESIGN } from '../engine/fireProtection/standards/nfpa13'
 import { Card, KV, StatusChip, Table, nodeHead, nodeRow } from './FireResultsPanels'
 
 const f = (v: number, d = 1): string => (Number.isFinite(v) ? v.toFixed(d) : '-')
 
-const Tile: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode; testId?: string }> = ({
-  label,
-  value,
-  sub,
-  testId
-}) => (
-  <div className="flex flex-col min-w-0 bg-neutral-950 border border-neutral-850 rounded-xl px-3 py-2" data-testid={testId}>
+const Tile: React.FC<{
+  label: string
+  value: React.ReactNode
+  sub?: React.ReactNode
+  testId?: string
+}> = ({ label, value, sub, testId }) => (
+  <div
+    className="flex flex-col min-w-0 bg-neutral-950 border border-neutral-850 rounded-xl px-3 py-2"
+    data-testid={testId}
+  >
     <span className="text-[9px] font-bold text-neutral-500 uppercase">{label}</span>
     <span className="text-sm font-bold text-neutral-100 font-mono">{value}</span>
     {sub && <span className="text-[10px] text-neutral-500 font-mono">{sub}</span>}
@@ -106,7 +114,9 @@ export const FloorPipingPanel: React.FC = () => {
       </Card>
       {!sys ? (
         <Card title="No sprinkler system">
-          <div className="text-xs text-neutral-500">This level has no sprinkler system with heads.</div>
+          <div className="text-xs text-neutral-500">
+            This level has no sprinkler system with heads.
+          </div>
         </Card>
       ) : (
         <SystemResult level={level} sys={sys} />
@@ -123,7 +133,10 @@ const SystemResult: React.FC<{ level: Level; sys: FloorSystemPiping }> = ({ leve
   }, [sys])
   return (
     <>
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3" data-testid="floor-piping-summary">
+      <div
+        className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3"
+        data-testid="floor-piping-summary"
+      >
         <Tile
           label="Demand at floor valve"
           value={`${f(c.flowAtFvGpm, 0)} gpm @ ${f(c.pressureAtFvPsi, 1)} psi`}
@@ -203,8 +216,14 @@ export const FloorChecksSection: React.FC = () => {
         for (const room of rl.rooms) {
           if (room.protection !== 'sprinkler') continue
           const sys = room.systemId ? rl.systems.find((s) => s.id === room.systemId) : undefined
-          const type: SprinklerSystemKind | null = sys && sys.kind === 'sprinkler' ? sys.systemType : null
-          const viol = checkRoomHeads(room, room.sprinklers, mpu, headRulesFor(room, type, project.settings))
+          const type: SprinklerSystemKind | null =
+            sys && sys.kind === 'sprinkler' ? sys.systemType : null
+          const viol = checkRoomHeads(
+            room,
+            room.sprinklers,
+            mpu,
+            headRulesFor(room, type, project.settings)
+          )
           for (const v of viol) {
             rows.push({
               key: `${room.id}-${v.code}-${rows.length}`,
@@ -228,12 +247,18 @@ export const FloorChecksSection: React.FC = () => {
             title: 'Floor piping is stale',
             reference: 'NFPA 13-2019 §28.2',
             status: 'warn',
-            detail: 'The level was reopened after Floor finished. Finish the floor again to regenerate the piping.'
+            detail:
+              'The level was reopened after Floor finished. Finish the floor again to regenerate the piping.'
           })
         }
         for (const s of fp.systems) {
           const name = level.systems.find((x) => x.id === s.systemId)?.name ?? 'Sprinkler system'
-          for (const k of s.checks) rows.push({ ...k, key: `${level.id}-${s.systemId}-${k.id}`, title: `${name}: ${k.title}` })
+          for (const k of s.checks)
+            rows.push({
+              ...k,
+              key: `${level.id}-${s.systemId}-${k.id}`,
+              title: `${name}: ${k.title}`
+            })
         }
       }
       if (rows.length > 0) out.push({ level, rows })
@@ -246,8 +271,14 @@ export const FloorChecksSection: React.FC = () => {
     <Card title="Floor sprinkler checks by level">
       <div className="flex flex-col gap-4" data-testid="floor-checks">
         {groups.map((g) => (
-          <div key={g.level.id} className="flex flex-col gap-1" data-testid={`floor-checks-${g.level.id}`}>
-            <div className="text-[11px] font-bold text-neutral-300 uppercase tracking-wide">{g.level.name}</div>
+          <div
+            key={g.level.id}
+            className="flex flex-col gap-1"
+            data-testid={`floor-checks-${g.level.id}`}
+          >
+            <div className="text-[11px] font-bold text-neutral-300 uppercase tracking-wide">
+              {g.level.name}
+            </div>
             <div className="flex flex-col divide-y divide-neutral-850">
               {g.rows.map((c) => (
                 <div key={c.key} className="py-2 flex gap-3 items-start">

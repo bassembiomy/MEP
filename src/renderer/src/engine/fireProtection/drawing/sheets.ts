@@ -14,13 +14,19 @@ import { drawScheduleSheet } from './sheetSchedules';
 import { drawPumpRoomDetailsSheet } from './sheetPumpRoomDetails';
 import { drawStandpipeDetailSheet } from './sheetStandpipeDetail';
 import { drawStandpipeRiserSheet, pickStandpipeScale } from './sheetStandpipe';
+import { drawSprinklerPlanSheet, pickSprinklerPlanScale, type SprinklerPlanData } from './sheetSprinklerPlan';
 import { drawExtinguisherDetailSheet, drawExtinguisherLayoutSheet, extinguisherSheetNumber, planExtinguisherLayout } from './sheetExtinguishers';
 
 const GAP = 5000;
 const DATE = '2026-10-31';
 
 /** Generate the complete 5-sheet drawing set for a fire pump room and tank design. */
-export function generateFireDrawings(result: FireDesignResult): Drawing {
+/** Optional project-derived sheets (sub-project 3): one sprinkler plan per owner level with fresh floor piping, FP-111 …. */
+export interface DrawingExtras {
+  sprinklerPlans?: SprinklerPlanData[];
+}
+
+export function generateFireDrawings(result: FireDesignResult, extras?: DrawingExtras): Drawing {
   const b = new DrawingBuilder(`Fire Pump Room & Tank - ${result.input.projectName}`);
   const sheets: SheetInfo[] = [];
   let ox = 0;
@@ -78,5 +84,10 @@ export function generateFireDrawings(result: FireDesignResult): Drawing {
   }
   const s10 = add('FP-110', 'PUMP ROOM DETAILS', 20);
   drawPumpRoomDetailsSheet(frame(s10, '1:10 / 1:20 (DETAILS)'));
+  (extras?.sprinklerPlans ?? []).forEach((plan, i) => {
+    const spScale = pickSprinklerPlanScale(plan);
+    const sh = add(`FP-${111 + i}`, `SPRINKLER PLAN — ${plan.levelName.toUpperCase()}`, spScale);
+    drawSprinklerPlanSheet(frame(sh, `1:${spScale}`, 'NFPA 13-2019 / NFPA 25 / IBC 714'), plan);
+  });
   return b.build(sheets);
 }

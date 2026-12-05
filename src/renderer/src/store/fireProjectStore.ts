@@ -17,6 +17,7 @@ import type {
 } from '../engine/fireProtection/project/fireProjectTypes'
 import * as M from '../engine/fireProtection/project/fireProjectModel'
 import { treeToFireInput } from '../engine/fireProtection/project/treeToFireInput'
+import { sprinklerPlanData } from '../engine/fireProtection/drawing/sheetSprinklerPlan'
 import { floorFinishedHook } from '../engine/fireProtection/floor/floorPiping'
 import type { HeadOverrides } from '../engine/fireProtection/floor/floorTypes'
 import {
@@ -35,14 +36,7 @@ export interface Selection {
   id?: Id
 }
 export type FireTool =
-  | 'select'
-  | 'pan'
-  | 'room'
-  | 'stair'
-  | 'sprinkler'
-  | 'calibrate'
-  | 'pumproom'
-  | 'tank'
+  'select' | 'pan' | 'room' | 'stair' | 'sprinkler' | 'calibrate' | 'pumproom' | 'tank'
 
 interface FireProjectState {
   project: FireProject
@@ -171,8 +165,16 @@ function syncResolver(project: FireProject): void {
     fire.setInputResolver((input: FireDesignInput) =>
       treeToFireInput({ ...useFireProjectStore.getState().project, settings: input })
     )
+    fire.setDrawingExtras(() => {
+      try {
+        return { sprinklerPlans: sprinklerPlanData(useFireProjectStore.getState().project) }
+      } catch {
+        return {}
+      }
+    })
   } else {
     fire.setInputResolver(null)
+    fire.setDrawingExtras(null)
   }
   fire.setInput({})
 }
@@ -393,8 +395,7 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
         set({ selection: levelId ? { kind: 'level', levelId } : { kind: 'project' } })
     },
 
-    addHead: (levelId, roomId, pt) =>
-      applyWithId((p) => M.addHead(p, levelId, roomId, pt)),
+    addHead: (levelId, roomId, pt) => applyWithId((p) => M.addHead(p, levelId, roomId, pt)),
     moveHead: (levelId, roomId, headId, pt) => {
       apply((p) => M.moveHead(p, levelId, roomId, headId, pt))
     },
@@ -421,14 +422,13 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
         const room = l.rooms.find((r) => r.id === roomId)
         if (!room) throw new M.FireProjectError(`Unknown room "${roomId}" on level "${l.name}".`)
         const clean = overrides && Object.keys(overrides).length > 0 ? overrides : undefined
-        const { headOverrides: _old, ...rest } = room
+        const rest = { ...room }
+        delete rest.headOverrides
         const next = clean ? { ...rest, headOverrides: clean } : rest
         const withRoom: FireProject = {
           ...p,
           levels: p.levels.map((x) =>
-            x.id === levelId
-              ? { ...x, rooms: x.rooms.map((r) => (r.id === roomId ? next : r)) }
-              : x
+            x.id === levelId ? { ...x, rooms: x.rooms.map((r) => (r.id === roomId ? next : r)) } : x
           )
         }
         if (next.sprinklers.some((h) => h.manual)) {

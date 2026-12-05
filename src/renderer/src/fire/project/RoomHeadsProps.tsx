@@ -49,7 +49,8 @@ export const RoomHeadsProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
       const room = rl.rooms.find((r) => r.id === roomId)
       if (!room || room.protection !== 'sprinkler') return null
       const sys = room.systemId ? rl.systems.find((s) => s.id === room.systemId) : undefined
-      const type: SprinklerSystemKind | null = sys && sys.kind === 'sprinkler' ? sys.systemType : null
+      const type: SprinklerSystemKind | null =
+        sys && sys.kind === 'sprinkler' ? sys.systemType : null
       const rules = headRulesFor(room, type, project.settings)
       const mpu = rl.drawing?.metresPerUnit ?? 0.001
       return { room, rules, violations: checkRoomHeads(room, room.sprinklers, mpu, rules) }

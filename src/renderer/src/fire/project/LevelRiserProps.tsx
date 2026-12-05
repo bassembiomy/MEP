@@ -7,7 +7,10 @@ import type { Id } from '../../engine/fireProtection/project/fireProjectTypes'
 import { btnGhost } from './Dialogs'
 
 /** Riser (floor valve) point of a level: automatic next to the stair, or a manual point dragged on the canvas. */
-export const LevelRiserProps: React.FC<{ levelId: Id; locked: boolean }> = ({ levelId, locked }) => {
+export const LevelRiserProps: React.FC<{ levelId: Id; locked: boolean }> = ({
+  levelId,
+  locked
+}) => {
   const { project, setRiserPoint } = useFireProjectStore(
     useShallow((s) => ({ project: s.project, setRiserPoint: s.setRiserPoint }))
   )
@@ -15,7 +18,9 @@ export const LevelRiserProps: React.FC<{ levelId: Id; locked: boolean }> = ({ le
   let tag = ''
   try {
     riser = autoRiserPoint(project, levelId)
-    if (riser) tag = resolveLevel(project, levelId).stairAreas.find((s) => s.id === riser?.stairId)?.tag ?? ''
+    if (riser)
+      tag =
+        resolveLevel(project, levelId).stairAreas.find((s) => s.id === riser?.stairId)?.tag ?? ''
   } catch {
     riser = null
   }
@@ -29,8 +34,8 @@ export const LevelRiserProps: React.FC<{ levelId: Id; locked: boolean }> = ({ le
         <>
           <div>
             In stair <strong className="text-neutral-200">{tag || riser.stairId}</strong> (
-            {riser.manual ? 'manual point' : 'automatic point'}). Drag the magenta handle on the level
-            drawing to move it.
+            {riser.manual ? 'manual point' : 'automatic point'}). Drag the magenta handle on the
+            level drawing to move it.
           </div>
           {riser.manual && (
             <button

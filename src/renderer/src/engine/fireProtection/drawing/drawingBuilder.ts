@@ -36,7 +36,11 @@ export const FP_LAYERS: LayerDef[] = [
   L('FP-LEVL', 5, 'CONTINUOUS', 0.18, 'Level markers'),
   L('FP-TABL', 7, 'CONTINUOUS', 0.18, 'Schedules & tables'),
   L('FP-TBLK', 7, 'CONTINUOUS', 0.5, 'Sheet frame & title block'),
-  L('FP-ARCH', 8, 'CONTINUOUS', 0.25, 'Doors, louvers, openings')
+  L('FP-ARCH', 8, 'CONTINUOUS', 0.25, 'Doors, louvers, openings'),
+  L('FP-SPKR', 1, 'CONTINUOUS', 0.35, 'Sprinkler heads'),
+  L('FP-PIPE-MAIN', 1, 'CONTINUOUS', 0.7, 'Floor feed and cross main'),
+  L('FP-PIPE-BRANCH', 30, 'CONTINUOUS', 0.35, 'Floor branch lines and arms'),
+  L('FP-REMOTE', 6, 'DASHED', 0.25, 'Hydraulically remote area')
 ];
 
 /** Bounding box of a set of entities (text approximated as height × 0.6 × chars, rotation honoured). */

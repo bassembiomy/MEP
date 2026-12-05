@@ -650,7 +650,12 @@ export const FireLevelCanvas: React.FC<{
       if (hh) {
         select({ kind: 'room', levelId, id: hh.roomId })
         setSelectedHead({ roomId: hh.roomId, headId: hh.headId })
-        setHeadDrag({ roomId: hh.roomId, headId: hh.headId, pt: { x: hh.x, y: hh.y }, moved: false })
+        setHeadDrag({
+          roomId: hh.roomId,
+          headId: hh.headId,
+          pt: { x: hh.x, y: hh.y },
+          moved: false
+        })
         return
       }
       const selRoom =
@@ -989,8 +994,8 @@ export const FireLevelCanvas: React.FC<{
           : tool === 'sprinkler'
             ? 'Select a sprinkler room, then click inside it to add a head; drag a head to move it; Delete removes the selected head. Drag the magenta riser handle inside a stair to place the floor valve.'
             : tool === 'select'
-            ? 'Click a room, stair, the pump room or the tank to select it; drag its vertices; Delete removes it. Wheel zooms, middle-mouse / Space drags.'
-            : 'Drag to pan, wheel to zoom.'
+              ? 'Click a room, stair, the pump room or the tank to select it; drag its vertices; Delete removes it. Wheel zooms, middle-mouse / Space drags.'
+              : 'Drag to pan, wheel to zoom.'
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -998,8 +1003,18 @@ export const FireLevelCanvas: React.FC<{
         ref={containerRef}
         data-testid="level-canvas"
         data-zoom={view.zoom}
-        data-heads={rooms.reduce((n, r) => n + (r.protection === 'sprinkler' ? r.sprinklers.length : 0), 0)}
-        data-riser={riserPt ? (() => { const q = toScreen(riserPt.x, riserPt.y); return `${q.x.toFixed(1)},${q.y.toFixed(1)}` })() : undefined}
+        data-heads={rooms.reduce(
+          (n, r) => n + (r.protection === 'sprinkler' ? r.sprinklers.length : 0),
+          0
+        )}
+        data-riser={
+          riserPt
+            ? (() => {
+                const q = toScreen(riserPt.x, riserPt.y)
+                return `${q.x.toFixed(1)},${q.y.toFixed(1)}`
+              })()
+            : undefined
+        }
         tabIndex={0}
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
