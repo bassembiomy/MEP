@@ -46,6 +46,10 @@ assert(bz[0].levelNames.length === sr.zones[1].levelIds.length, 'level names of 
 // 2. Selection: duty + standby electric boosters, jockey, setpoints, suction
 const r = designFireProtectionSystem(input);
 assert(r.boosters.length === 1, `one booster set (${r.boosters.length})`);
+assert(input.mainZoneDemandPsi === sr.zones[0].demandPsiAtPump, 'main pumps sized for the low zone');
+assert(r.pumps.mainPumps.every((x) => x.ratedNetPressurePsi === sr.zones[0].pump.ratedNetPressurePsi), `main pump net = FP-1 zone net (${r.pumps.mainPumps[0].ratedNetPressurePsi} vs ${sr.zones[0].pump.ratedNetPressurePsi})`);
+const fails = r.checks.filter((c) => c.status === 'fail');
+assert(fails.length === 0, `zoned tower has no failing checks: ${fails.map((c) => `${c.id}: ${c.detail}`).join(' | ')}`);
 const b = r.boosters[0];
 assert(b.pumps.length === 2 && b.pumps[0].tag === 'BP-2A' && b.pumps[0].role === 'duty' && b.pumps[1].tag === 'BP-2B' && b.pumps[1].role === 'standby', 'BP-2A duty, BP-2B standby');
 assert(b.pumps.every((x) => x.driver === 'electric'), 'booster pumps are electric');
@@ -92,7 +96,7 @@ assert(room.valves.some((v) => v.kind === 'check' && onPipe(byp!.points, v.x, v.
 assert(room.valves.filter((v) => v.kind === 'os&y-gate' && onPipe(byp!.points, v.x, v.y)).length >= 2, 'two OS&Y on the bypass');
 assert(room.pipes.some((x) => x.id === 'TST-Z2' && x.service === 'test'), 'zone test loop TST-Z2');
 assert(room.zoneOutlets.length === 1 && room.zoneOutlets[0].zoneIndex === 2 && room.zoneOutlets[0].sizeIn === b.zoneMainSizeIn, 'zone 2 outlet');
-assert(room.sensingLines.length === room.equipment.filter((e) => e.kind === 'controller' && /^(FPC|BPC)/.test(e.tag)).length, 'one sensing line per fire / booster controller');
+assert(room.sensingLines.length === room.equipment.filter((e) => e.kind === 'controller' && /^(FPC|BPC|JPC)/.test(e.tag)).length, 'one sensing line per controller, jockeys included (NFPA 20 §4.32)');
 for (const id of ['equipment-clearance', 'sensing-lines', 'pump-drains', 'room-working-space']) {
   const c = room.checks.find((x) => x.id === id);
   assert(!!c && c.status === 'pass', `room check ${id} passes with boosters (${c?.status}: ${c?.detail})`);

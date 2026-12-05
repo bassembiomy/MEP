@@ -271,6 +271,12 @@ export interface FireDesignInput {
    * in the pump room. Set by treeToFireInput from a fresh SystemRiser; absent = no boosters.
    */
   boosterZones?: BoosterZoneInput[];
+  /**
+   * Zoned system (set with boosterZones): demand of the lowest pressure zone at the main pump discharge, psi
+   * (SystemRiser zone 1). The main pumps are rated for this zone; the series boosters supply the zones above
+   * (NFPA 14-2019 §7.9; NFPA 20-2019 §4.14). Absent = the whole-system demand governs.
+   */
+  mainZoneDemandPsi?: number;
 }
 
 /** One zone served by a series booster set (zone index ≥ 2). */

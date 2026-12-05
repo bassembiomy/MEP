@@ -121,7 +121,10 @@ export function generateSystemRiser(p: FireProject): SystemRiser {
   if (p.levels.length === 0) throw new Error('A system riser needs at least one level.');
   const levels = p.levels;
   const L = levels.length;
-  const input = treeToFireInput(p);
+  // The riser derives the zones itself: never feed back the previous riser's zoning.
+  const { boosterZones: _bz, mainZoneDemandPsi: _mz, ...input } = treeToFireInput(p);
+  void _bz;
+  void _mz;
   const result = designFireProtectionSystem(input);
   const rated = result.pumps.mainPumps[0].ratedFlowGpm;
   const s100 = result.pumps.suctionPressureAtRatedPsi;

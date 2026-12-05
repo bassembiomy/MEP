@@ -215,6 +215,7 @@ export function treeToFireInput(p: FireProject): FireDesignInput {
   // Series booster sets of the pressure zones above the first (fresh system riser of a finished project only)
   const sr = p.generated.riser;
   if (sr && !p.generated.stale && p.status === 'finished' && sr.zones.length > 1) {
+    input.mainZoneDemandPsi = sr.zones[0].demandPsiAtPump;
     input.boosterZones = sr.zones.slice(1).map((z, k) => {
       const below = sr.zones.slice(0, k + 1);
       return {

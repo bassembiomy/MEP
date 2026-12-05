@@ -170,8 +170,10 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
   const suctionAt100 = suctionAt(suctionIn, rated);
   const suctionAt150 = suctionAt(suctionIn, 1.5 * rated);
 
-  // 5. Rated net pressure (rounded up to 5 psi)
-  const ratedNet = Math.ceil((demand.pumpDemandPressurePsi - suctionAt100) / 5 - 1e-9) * 5;
+  // 5. Rated net pressure (rounded up to 5 psi). Zoned system: the main pumps serve the lowest zone only.
+  const zoned = input.mainZoneDemandPsi !== undefined;
+  const pdPsi = input.mainZoneDemandPsi ?? demand.pumpDemandPressurePsi;
+  const ratedNet = Math.ceil((pdPsi - suctionAt100) / 5 - 1e-9) * 5;
   const ratedHead = ratedNet * PSI_TO_FT;
 
   // 6. Performance curve (NFPA 20 §4.26: churn 120 %, 150 % point 70 %)
@@ -333,8 +335,8 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
     id: 'rated-vs-demand',
     title: 'Rated flow and pressure cover the system demand',
     reference: 'NFPA 20-2019 §4.1 / Table 4.1(a); NFPA 13-2019 §19.3.3',
-    status: rated >= demand.pumpDemandFlowGpm && netAtDemand >= demand.pumpDemandPressurePsi - 1e-9 ? 'pass' : 'fail',
-    detail: `Rated ${rated} gpm vs demand ${f1(demand.pumpDemandFlowGpm)} gpm; ${ratedNet} + suction ${f2(suctionAt100)} = ${f2(netAtDemand)} psi vs demand ${f1(demand.pumpDemandPressurePsi)} psi at pump discharge (PD)`
+    status: rated >= demand.pumpDemandFlowGpm && netAtDemand >= pdPsi - 1e-9 ? 'pass' : 'fail',
+    detail: `Rated ${rated} gpm vs demand ${f1(demand.pumpDemandFlowGpm)} gpm; ${ratedNet} + suction ${f2(suctionAt100)} = ${f2(netAtDemand)} psi vs ${zoned ? 'low-zone ' : ''}demand ${f1(pdPsi)} psi at pump discharge (PD)${zoned ? '; zones above are supplied by the series booster sets' : ''}`
   });
   const sprinklerQ = input.sprinklerK * Math.sqrt(7);
   checks.push({

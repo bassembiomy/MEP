@@ -369,7 +369,7 @@ export function drawPlanSheet(c: Ctx): void {
   // ───────────────────────── equipment ─────────────────────────
   for (const e of room.equipment) {
     if (e.kind === 'fire-pump') {
-      const mp = r.pumps.mainPumps.find((m) => m.tag === e.tag);
+      const mp = r.pumps.mainPumps.find((m) => m.tag === e.tag) ?? r.boosters.flatMap((bs) => bs.pumps).find((m) => m.tag === e.tag);
       pumpPlan(b, { x: X(e.rect.x), y: Y(e.rect.y), w: e.rect.w, h: e.rect.h }, mp?.pumpType === 'horizontal-split-case' ? 'hsc' : 'end-suction', mp?.driver ?? 'electric', e.tag);
       const pad = e.pad ?? e.rect;
       P.addRect(X(pad.x), Y(pad.y), pad.w, pad.h);
@@ -398,7 +398,7 @@ export function drawPlanSheet(c: Ctx): void {
       b.arc('FP-ELEC', X(q.x), Y(q.y + q.h), lf, 180, 270);
       const th = Math.min(2.5, (q.h * 0.55) / (0.6 * s * e.tag.length));
       b.text('FP-ANNO', X(q.x + q.w / 2), Y(q.y + 0.3 * q.h), Math.max(1.8, th), e.tag, { rotationDeg: 90, align: 'center', vAlign: 'middle' });
-      const kind = e.tag.startsWith('FPC') ? (r.pumps.mainPumps[Number(e.tag.slice(4)) - 1]?.driver === 'diesel' ? 'DIESEL' : 'ELECTRIC') : e.tag.startsWith('JPC') ? 'JOCKEY' : '';
+      const kind = e.tag.startsWith('FPC') ? (r.pumps.mainPumps[Number(e.tag.slice(4)) - 1]?.driver === 'diesel' ? 'DIESEL' : 'ELECTRIC') : e.tag.startsWith('JPC') ? 'JOCKEY' : e.tag.startsWith('BPC') ? 'BOOSTER' : '';
       if (kind && textWidth(1.8 * s, kind) < q.h * 0.42) b.text('FP-ANNO', X(q.x + q.w / 2), Y(q.y + 0.74 * q.h), 1.8, kind, { rotationDeg: 90, align: 'center', vAlign: 'middle' });
       // NEC 110.26 working space (dashed) in front of the controller
       b.rect('FP-HIDN', X(q.x - 1000), Y(q.y), 1000, q.h);
@@ -430,6 +430,20 @@ export function drawPlanSheet(c: Ctx): void {
     }
   }
   drawPipeNetwork(b, net);
+  // booster zone piping labels: bypass, zone header, zone test loop (NFPA 20-2019 §4.14 series units)
+  for (const p of room.pipes.filter((q) => /^(BYP|HDR-Z|TST-Z)/.test(q.id))) {
+    const seg = p.points.slice(1).map((q, i) => ({ a: p.points[i], b: q, len: Math.hypot(q[0] - p.points[i][0], q[1] - p.points[i][1]) }));
+    const lg = seg.reduce((m, q) => (q.len > m.len ? q : m), seg[0]);
+    const horizontal = Math.abs(lg.b[1] - lg.a[1]) < 1;
+    const mx = (lg.a[0] + lg.b[0]) / 2;
+    const my = (lg.a[1] + lg.b[1]) / 2;
+    const od = odOf(p.sizeIn);
+    b.text('FP-ANNO', X(mx) + (horizontal ? 0 : od / 2 + 60), Y(my) + (horizontal ? od / 2 + 40 : 0), 2.2, `${p.id} ${formatPipeSize(p.sizeIn)}`, {
+      align: 'center',
+      vAlign: horizontal ? 'bottom' : 'middle',
+      rotationDeg: horizontal ? 0 : 90
+    });
+  }
 
   // ───────────────────────── doors & louvres ─────────────────────────
   for (const d of doors) {
@@ -716,7 +730,7 @@ export function drawPlanSheet(c: Ctx): void {
   let y2 = 574 - lg.h - 8;
   {
     const rows: string[][] = [['TAG', 'DRIVER', 'PUMP TYPE', 'RATED', 'NET PSI', 'CHURN', '150 %', 'HP', 'RPM']];
-    for (const p of r.pumps.mainPumps) {
+    for (const p of [...r.pumps.mainPumps, ...r.boosters.flatMap((bs) => bs.pumps)]) {
       rows.push([
         p.tag,
         p.driver === 'diesel' ? 'DIESEL' : 'ELECTRIC',
