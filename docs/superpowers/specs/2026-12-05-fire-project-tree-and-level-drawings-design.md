@@ -149,7 +149,6 @@ matched case-insensitively against aliases (e.g. "PARKING", "CAR PARK", "GARAGE"
 ## 6. Store and workflow — `store/fireProjectStore.ts`
 
 Actions: `newProject`, `addLevel`, `removeLevel`, `updateLevel`, `makeTypical(ownerId, coveredIds)`, `removeFromTypical(levelId)` (level returns to an empty draft),
-
 `importDrawing(levelId, file)`, `calibrate`, `addRoom`, `updateRoom`, `removeRoom`,
 `addStairArea`, `updateStairArea`, `removeStairArea`, `addSystem(levelId|'pumpRoom', system)`,
 `removeSystem`, `setFloorFinished(levelId, boolean)`, `setProjectFinished(boolean)`,
