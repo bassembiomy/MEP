@@ -86,7 +86,7 @@ const req = base.tank.requiredEffectiveM3;
   assert(t.fit.given && !t.fit.fits, 'does not fit');
   const tc = check(r, 'tank-fit');
   assert(tc?.status === 'fail' && /NFPA 22/.test(tc.reference), 'tank-fit fails, cites NFPA 22');
-  assert(t.fit.minFootprintM2 > 16 && /m²/.test(t.fit.detail) && tc.detail.includes(t.fit.minFootprintM2.toFixed(1)), 'minimum footprint reported');
+  assert(t.fit.minFootprintM2 > 16 && /m²/.test(t.fit.detail) && tc!.detail.includes(t.fit.minFootprintM2.toFixed(1)), 'minimum footprint reported');
   assert(t.fit.requiredEffectiveDepthM > t.fit.maxEffectiveDepthM, 'required depth exceeds maximum');
   console.log(`✓ too-small tank (needs ≥ ${t.fit.minFootprintM2.toFixed(1)} m²)`);
 }
