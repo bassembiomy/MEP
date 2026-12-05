@@ -66,6 +66,9 @@ function rot(r: RectPlacement, a: number): RectPlacement {
 const ROOM: RectPlacement = { origin: { x: 10000, y: 0 }, angleRad: 0, lengthM: 14, widthM: 7 };
 const TANK_WEST: RectPlacement = { origin: { x: 0, y: 0 }, angleRad: 0, lengthM: 9.6, widthM: 7 }; // right edge 0.4 m from the room
 const TANK_NORTH: RectPlacement = { origin: { x: 10000, y: 7300 }, angleRad: 0, lengthM: 14, widthM: 5 };
+/** Fits SIMPLE_FIRE_INPUT's pump set (minimum 6.5 m ⟂ tank wall × 13.8 m along it). */
+const ROOM_FIT: RectPlacement = { origin: { x: 10000, y: 0 }, angleRad: 0, lengthM: 8, widthM: 15 };
+const TANK_BIG: RectPlacement = { origin: { x: 0, y: 0 }, angleRad: 0, lengthM: 9.6, widthM: 15 };
 const TANK_REMOTE: RectPlacement = { origin: { x: -20000, y: 0 }, angleRad: 0, lengthM: 9.6, widthM: 7 };
 
 // 1. Geometry helpers
@@ -221,18 +224,19 @@ const TANK_REMOTE: RectPlacement = { origin: { x: -20000, y: 0 }, angleRad: 0, l
 {
   const { p: p0, gf } = project();
   for (const angle of [0, Math.PI / 6]) {
-    const p = setTank(setPumpRoom(p0, gf, rot(ROOM, angle)), gf, rot(TANK_WEST, angle));
+    // tank 9.6 × 15 m beside the 15 m tank wall, 6 m available → GRP holds the 220 m³
+    const p = updateTank(setTank(setPumpRoom(p0, gf, rot(ROOM_FIT, angle)), gf, rot(TANK_BIG, angle)), { availableHeightM: 6 });
     const result = designFireProtectionSystem(treeToFireInput(p));
     const prims = pumpRoomOverlay(p, result);
     assert(prims.length > 20 && prims.every((x) => x.levelId === gf), 'overlay on the pump-room level');
-    const roomPoly = rectCorners(rot(ROOM, angle), 0.001);
-    const tankPoly = rectCorners(rot(TANK_WEST, angle), 0.001);
-    const tol = (poly: number[], x: number, y: number) => {
+    const roomPoly = rectCorners(rot(ROOM_FIT, angle), 0.001);
+    const tankPoly = rectCorners(rot(TANK_BIG, angle), 0.001);
+    const tol = (poly: number[], x: number, y: number, maxOut = 60) => {
       if (pointInPolygon(x, y, poly)) return true;
       for (let i = 0; i < poly.length; i += 2) {
         const ax = poly[i], ay = poly[i + 1], bx = poly[(i + 2) % poly.length], by = poly[(i + 3) % poly.length];
         const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
-        if (Math.hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay))) < 60) return true;
+        if (Math.hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay))) < maxOut) return true;
       }
       return false;
     };
@@ -246,7 +250,9 @@ const TANK_REMOTE: RectPlacement = { origin: { x: -20000, y: 0 }, angleRad: 0, l
     const va = pts('FP-VALVE');
     const tk = pts('FP-TANK');
     assert(eq.length > 0 && eq.every(([x, y]) => tol(roomPoly, x, y)), `equipment inside the room (angle ${angle})`);
-    assert(va.length > 0 && va.every(([x, y]) => tol(roomPoly, x, y)), 'valves inside the room');
+    assert(result.room.fit.fits && result.tank.fit.fits, `room and tank fit (tank: ${result.tank.fit.detail})`);
+    // test-header hose valves sit just outside the wall (sleeve through a 250 mm wall)
+    assert(va.length > 0 && va.every(([x, y]) => tol(roomPoly, x, y, 300)), 'valves inside the room or within the wall');
     assert(tk.length > 0 && tk.every(([x, y]) => tol(tankPoly, x, y)), 'tank geometry inside the tank space');
     for (const layer of ['FP-ROOM', 'FP-PIPE-SUCTION', 'FP-PIPE-DISCHARGE', 'FP-PIPE-TEST', 'FP-PIPE-DRAIN', 'FP-PIPE-SENSING', 'FP-DIM']) {
       assert(prims.some((x) => x.layer === layer), `layer ${layer} present`);
