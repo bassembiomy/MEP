@@ -5,6 +5,8 @@
  * NFPA 14-2019 §7.3, §7.9, §7.11; NFPA 13-2019 §16.9, §16.10.
  */
 import { sizeTag } from '../floor/floorPipingOverlay';
+import { levelTag } from '../floor/valveTrim';
+import { pointInPolygon } from '../project/levelGeometry';
 import { resolveLevel } from '../project/fireProjectModel';
 import type { FireProject, Id, Level, OverlayPrimitive, StairArea } from '../project/fireProjectTypes';
 import { floorSystemFor, fractionTag } from './systemRiser';
@@ -111,6 +113,32 @@ export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[
         height: u(TAG_H_M)
       });
     }
+  }
+
+  // PRV on the floor control valve assembly: PRV, relief valve and gauges on a line parallel to the trim, in the stair (NFPA 13-2019 §16.11)
+  for (const f of sr.floorValves.filter((q) => q.levelId === levelId && q.prv)) {
+    const hit = floorSystemFor(p, f.levelName, f.systemName);
+    const trim = hit?.sys.trim ?? [];
+    if (trim.length < 2) continue;
+    const t0 = trim[0], tn = trim[trim.length - 1];
+    const l = Math.hypot(tn.x - t0.x, tn.y - t0.y);
+    if (l < 1e-9) continue;
+    const d = { x: (tn.x - t0.x) / l, y: (tn.y - t0.y) / l };
+    const sp = l / (trim.length - 1);
+    const stair = rl.stairAreas.find((st) => st.polygon.length >= 6 && pointInPolygon(t0.x, t0.y, st.polygon));
+    let nx = -d.y, ny = d.x;
+    const off = u(0.45);
+    if (stair && !pointInPolygon(t0.x + nx * off, t0.y + ny * off, stair.polygon) && pointInPolygon(t0.x - nx * off, t0.y - ny * off, stair.polygon)) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const lt = levelTag(f.levelName);
+    const items = [`PG-${lt} IN`, `PRV-${lt} ${f.prv!.setPsi} psi`, `PG-${lt} OUT`, `RV-${lt} ${sizeTag(0.5)}`];
+    items.forEach((label, k) => {
+      const c = { x: t0.x + nx * off + d.x * sp * k, y: t0.y + ny * off + d.y * sp * k };
+      out.push({ kind: 'circle', levelId, layer: 'FP-VALVE', center: c, radius: u(0.07) });
+      out.push({ kind: 'text', levelId, layer: 'FP-VALVE', center: { x: c.x + nx * u(0.2 + 0.2 * (k % 2)), y: c.y + ny * u(0.2 + 0.2 * (k % 2)) }, text: label, height: u(0.12) });
+    });
   }
 
   // drain riser in its stair, and the floor control valve test-and-drain lines to it

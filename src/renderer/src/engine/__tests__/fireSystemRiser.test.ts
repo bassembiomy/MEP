@@ -228,5 +228,21 @@ function assertInvariants(p: FireProject, sr: SystemRiser, label: string): void 
   console.log('✓ project finished hook, file, FP-201');
 }
 
+// 5. Floor control valve PRV trim on the plan: PRV, relief valve and both gauges (spec §4, NFPA 13 §16.11)
+{
+  const { p } = tower(30, 4);
+  const sr = generateSystemRiser(p);
+  const fresh: FireProject = { ...p, status: 'finished', generated: { riser: sr, stale: false } };
+  const fv = sr.floorValves.find((f) => f.prv);
+  assert(!!fv, 'tower 30 has a floor valve with a PRV');
+  const texts = riserPlanOverlay(fresh, fv!.levelId).filter((o) => o.kind === 'text').map((o) => o.text ?? '');
+  assert(texts.some((t) => /^PRV-\S+ 165 psi$/.test(t)), `PRV tag with set pressure on the plan (${texts.join(' | ')})`);
+  assert(texts.some((t) => /^RV-\S+ /.test(t)), 'relief valve tag on the plan');
+  assert(texts.filter((t) => /^PG-\S+ (IN|OUT)$/.test(t)).length === 2, 'inlet and outlet gauges on the plan');
+  const noPrv = sr.floorValves.find((f) => !f.prv);
+  if (noPrv) assert(!riserPlanOverlay(fresh, noPrv.levelId).some((o) => /^PRV-/.test(o.text ?? '')), 'no PRV tag where the floor valve has none');
+  console.log('✓ floor valve PRV trim on the plan');
+}
+
 unFloor();
 console.log('\nAll system riser tests passed.');

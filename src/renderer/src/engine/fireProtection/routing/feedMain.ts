@@ -9,7 +9,7 @@
  */
 import { designFireProtectionSystem } from '../fireProtectionEngine';
 import type { DesignCheck, FireDesignResult } from '../fpTypes';
-import { hazenWilliamsPsiPerFt } from '../hydraulics';
+import { fittingsEquivalentFt, hazenWilliamsPsiPerFt } from '../hydraulics';
 import { resolveLevel } from '../project/fireProjectModel';
 import { pumpRoomFrame, rectCorners } from '../project/pumpRoomPlacement';
 import type { FireProject, Id, StairArea } from '../project/fireProjectTypes';
@@ -141,25 +141,33 @@ const WARN_NO_ROUTE = (detail: string): FeedMainResult => ({
   ]
 });
 
-/** Shortest distances (m) from `root` along polylines joined at shared vertices; ties are inserted before the call. */
-function treeDistances(polys: number[][], root: V, mpu: number): Map<string, number> {
+/**
+ * Shortest distances (m) from `root` along polylines joined at shared vertices (ties are inserted before the call), and a
+ * walker that returns the fittings on the path to a node: bends are 90° elbows, nodes where three or more runs meet are tees.
+ */
+function treeDistances(polys: number[][], root: V, mpu: number): { dist: Map<string, number>; fittings: (k: string) => { elbows: number; tees: number } } {
   const adj = new Map<string, { to: string; w: number }[]>();
+  const at = new Map<string, V>();
   const add = (a: V, b: V): void => {
     const w = Math.hypot(b.x - a.x, b.y - a.y) * mpu;
     const ka = key(a.x, a.y), kb = key(b.x, b.y);
+    at.set(ka, a);
+    at.set(kb, b);
     if (!adj.has(ka)) adj.set(ka, []);
     if (!adj.has(kb)) adj.set(kb, []);
-    adj.get(ka)!.push({ to: kb, w });
-    adj.get(kb)!.push({ to: ka, w });
+    if (!adj.get(ka)!.some((e) => e.to === kb)) {
+      adj.get(ka)!.push({ to: kb, w });
+      adj.get(kb)!.push({ to: ka, w });
+    }
   };
   for (const pl of polys) {
     const q = pairsOf(pl);
     for (let i = 0; i + 1 < q.length; i++) add(q[i], q[i + 1]);
   }
   const dist = new Map<string, number>();
+  const prev = new Map<string, string>();
   const done = new Set<string>();
-  const k0 = key(root.x, root.y);
-  dist.set(k0, 0);
+  dist.set(key(root.x, root.y), 0);
   for (;;) {
     let best: string | null = null;
     for (const [k, d] of dist) if (!done.has(k) && (best === null || d < dist.get(best)!)) best = k;
@@ -167,10 +175,28 @@ function treeDistances(polys: number[][], root: V, mpu: number): Map<string, num
     done.add(best);
     for (const e of adj.get(best) ?? []) {
       const nd = dist.get(best)! + e.w;
-      if (nd < (dist.get(e.to) ?? Infinity)) dist.set(e.to, nd);
+      if (nd < (dist.get(e.to) ?? Infinity)) {
+        dist.set(e.to, nd);
+        prev.set(e.to, best);
+      }
     }
   }
-  return dist;
+  const fittings = (k: string): { elbows: number; tees: number } => {
+    const path: string[] = [k];
+    while (prev.has(path[path.length - 1])) path.push(prev.get(path[path.length - 1])!);
+    let elbows = 0, tees = 0;
+    for (let i = 1; i + 1 < path.length; i++) {
+      if ((adj.get(path[i])?.length ?? 0) >= 3) {
+        tees++;
+        continue;
+      }
+      const a = at.get(path[i - 1])!, b = at.get(path[i])!, c = at.get(path[i + 1])!;
+      const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      if (Math.abs(cross) > 1e-6 * Math.max(1, Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(c.x - b.x, c.y - b.y))) elbows++;
+    }
+    return { elbows, tees };
+  };
+  return { dist, fittings };
 }
 
 /** Insert `pt` (on a segment of `poly`, within tolerance) as a vertex; returns the new polyline or null. */
@@ -238,6 +264,41 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
   const zoneOfFeed = riser.zones.find((z) => z.levelIds.includes(levelId)) ?? riser.zones[0];
   const sizeIn = Math.max(4, ...stacks.map((s) => s.stack.sizeIn));
 
+  // fresh floor piping of the feed level: keep the feed main and the FDC line off the sprinkler pipes and heads
+  const fpAvoid = ((): { pipes: number[][]; heads: number[][] } => {
+    const fp = owner.generated.floorPiping && !owner.generated.stale ? owner.generated.floorPiping : null;
+    const pipes: number[][] = [];
+    const heads: number[][] = [];
+    if (!fp) return { pipes, heads };
+    const nearAnchor = (x: number, y: number): boolean => stacks.some((s) => {
+      const a = standpipeAnchor(owner, s.stair);
+      return Math.hypot(a.x - x, a.y - y) * mpu < 2;
+    });
+    for (const sys of fp.systems) {
+      const byId = new Map(sys.nodes.map((n) => [n.id, n]));
+      for (const sg of sys.segments) {
+        if (sg.role === 'drop') continue;
+        const a = byId.get(sg.from), b = byId.get(sg.to);
+        if (!a || !b || nearAnchor(a.x, a.y) || nearAnchor(b.x, b.y)) continue;
+        pipes.push([a.x, a.y, b.x, b.y]);
+      }
+      for (const n of sys.nodes) if (n.kind === 'head') heads.push([n.x, n.y, n.x, n.y]);
+    }
+    return { pipes, heads };
+  })();
+  /** Route avoiding (1) pipes, heads and `avoid`, else (2) heads and `avoid`, else (3) `avoid`, else (4) nothing. */
+  const routeClear = (from: V, tg: TargetSet, pass: string[] | undefined, avoid: number[][]): RouteResult | null => {
+    const tiers = [[...fpAvoid.pipes, ...fpAvoid.heads, ...avoid], [...fpAvoid.heads, ...avoid], avoid, []];
+    let last: number[][] | null = null;
+    for (const t of tiers) {
+      if (last && t.length === last.length) continue;
+      last = t;
+      const r = router.route(from, tg, { pass, keepClear: t.length > 0 ? t : undefined });
+      if (r) return r;
+    }
+    return null;
+  };
+
   interface Tree {
     polys: number[][];
     /** Connected terminals: stack tag → route polyline index in `polys`. */
@@ -256,8 +317,7 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
       for (let i = 0; i < remaining.length; i++) {
         const t = remaining[i];
         const pass = stairPass(t.stair);
-        const clear = [...avoid, ...tree.polys.slice(1)];
-        const r = router.route(t.at, tg, { pass, keepClear: avoid.length > 0 ? clear : undefined }) ?? (avoid.length > 0 ? router.route(t.at, tg, { pass }) : null);
+        const r = routeClear(t.at, tg, pass, avoid);
         if (r && (!res || r.cost < res.cost)) {
           res = r;
           bestI = i;
@@ -337,7 +397,7 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
     const tg = router.targets();
     for (const pl of tree1.polys) tg.addPolyline(pl);
     const tryAt = (at: V, manual: boolean): { at: V; manual: boolean; points: number[] } | null => {
-      const res = router.route(at, tg);
+      const res = routeClear(at, tg, undefined, []);
       if (!res) return null;
       const pts = res.points.length >= 4 ? res.points : [at.x, at.y, res.tie.x, res.tie.y];
       return { at, manual, points: pts };
@@ -399,13 +459,17 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
   }
 
   // ── lengths and friction ───────────────────────────────────────────────────────────────────────
-  const dist = treeDistances(tree1.polys, o1.out, mpu);
-  const riserDist = anchors.filter((a) => !failedTags.has(a.tag)).map((a) => dist.get(key(a.at.x, a.at.y)) ?? 0);
-  const farthest = riserDist.length > 0 ? Math.max(...riserDist) : 0;
+  const td = treeDistances(tree1.polys, o1.out, mpu);
+  const reached = anchors.filter((a) => !failedTags.has(a.tag)).map((a) => ({ k: key(a.at.x, a.at.y), d: td.dist.get(key(a.at.x, a.at.y)) ?? 0 }));
+  const far = reached.reduce<{ k: string; d: number } | null>((m, r) => (!m || r.d > m.d ? r : m), null);
+  const farthest = far?.d ?? 0;
+  const fit = far ? td.fittings(far.k) : { elbows: 0, tees: 0 };
 
   const z1 = riser.zones[0];
   const idIn = internalDiameterIn(sizeIn, 'sch40');
-  const frictionPsi = hazenWilliamsPsiPerFt(z1.demandFlowGpm, idIn, HW_C) * farthest * FT_PER_M;
+  const eq = fittingsEquivalentFt({ 'elbow-90': fit.elbows, 'tee-branch': fit.tees, 'gate-valve': 1 }, { nominalIn: sizeIn, schedule: 'sch40', c: HW_C });
+  const eqFt = farthest * FT_PER_M + eq.eqFt;
+  const frictionPsi = hazenWilliamsPsiPerFt(z1.demandFlowGpm, idIn, HW_C) * eqFt;
   const marginPsi = z1.pump.ratedNetPressurePsi + riser.suction.at100Psi - z1.demandPsiAtPump;
 
   const checks: DesignCheck[] = [];
@@ -445,9 +509,9 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
   checks.push({
     id: 'feed-friction',
     title: 'Feed main friction loss',
-    reference: 'NFPA 14-2019 §7.6; NFPA 13-2019 §28.2.2.1 (Hazen-Williams, C 120)',
+    reference: 'NFPA 14-2019 §7.6; NFPA 13-2019 §28.2.2.1 (Hazen-Williams, C 120); NFPA 13-2019 Table 28.2.3.1.1 (equivalent lengths)',
     status: frictionPsi <= marginPsi + 1e-9 ? 'pass' : 'warn',
-    detail: `${f1(frictionPsi)} psi over ${f1(farthest)} m of ${sizeIn}" at ${Math.round(z1.demandFlowGpm)} gpm to the farthest riser vs ${f1(marginPsi)} psi pressure margin (rated net ${z1.pump.ratedNetPressurePsi} psi + suction ${Math.round(riser.suction.at100Psi)} psi - demand ${f1(z1.demandPsiAtPump)} psi)${
+    detail: `${f1(frictionPsi)} psi over ${f1(farthest)} m of ${sizeIn}" pipe plus fittings (${fit.elbows} elbows, ${fit.tees} tee${fit.tees === 1 ? '' : 's'}, 1 riser isolation valve = ${f1(eq.eqFt)} ft equivalent, ${eq.desc}; total ${f1(eqFt)} ft) at ${Math.round(z1.demandFlowGpm)} gpm to the farthest riser vs ${f1(marginPsi)} psi pressure margin (rated net ${z1.pump.ratedNetPressurePsi} psi + suction ${Math.round(riser.suction.at100Psi)} psi - demand ${f1(z1.demandPsiAtPump)} psi)${
       frictionPsi <= marginPsi + 1e-9 ? '' : ': upsize the feed main'
     }`
   });
