@@ -193,13 +193,13 @@ export function generateSystemRiser(p: FireProject): SystemRiser {
       if (k === n) {
         ze = evalZone(start, L - 1, k, sumNet, sumChurn);
       } else {
+        // The tallest zone that passes. Passing is not monotone in the zone's size (a one-level zone flows the whole
+        // standpipe demand from one outlet), so scan every end up to the 275 ft limit instead of stopping at a failure.
         ze = evalZone(start, start, k, sumNet, sumChurn);
-        if (ze.passes) {
-          for (let end = start + 1; end < L; end++) {
-            const next = evalZone(start, end, k, sumNet, sumChurn);
-            if (!next.passes) break;
-            ze = next;
-          }
+        for (let end = start + 1; end < L; end++) {
+          const next = evalZone(start, end, k, sumNet, sumChurn);
+          if (next.heightFt > MAX_ZONE_HEIGHT_FT + EPS) break;
+          if (next.passes) ze = next;
         }
       }
       zones.push(ze);

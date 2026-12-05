@@ -151,8 +151,10 @@ function assertInvariants(p: FireProject, sr: SystemRiser, label: string): void 
 
 // 2. Six-storey tower: one zone would put 184 psi on the GF outlet → two zones with a series booster, no PRVs
 {
-  const { p, levelIds, roofId } = tower(6, 4);
-  const sr = generateSystemRiser(p);
+  const t = tower(6, 4);
+  const { levelIds, roofId } = t;
+  const sr = generateSystemRiser(t.p);
+  const p: FireProject = { ...t.p, generated: { riser: sr, stale: false } };
   assertInvariants(p, sr, 'tower6');
   assert(sr.strategy === 'zoned' && sr.zones.length === 2, `zoned in two (${sr.strategy}, ${sr.zones.length})`);
   assert(sr.steps[0].outcome === 'not-enough' && /175/.test(sr.steps[0].detail) && sr.steps[1].outcome === 'solved' && sr.steps[2].outcome === 'skipped', 'step 1 not enough, step 2 solved');
