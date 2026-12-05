@@ -26,6 +26,9 @@ import type {
 } from './fireProjectTypes';
 import type { HazardClass } from '../fpTypes';
 import { calibrationMetresPerUnit, findLabelInside, insUnitsToMetres, polygonsOverlap } from './levelGeometry';
+import { checkRoomHeads, headRulesFor, layoutRoomHeads } from '../floor/sprinklerLayout';
+import { riserInStair } from '../floor/riserPlacement';
+import type { SprinklerHead } from '../floor/floorTypes';
 import { CUSTOM_ROOM_TYPE_ID, findRoomType, matchRoomTypeByLabel } from './roomTypes';
 
 type P = FireProject;
@@ -153,6 +156,7 @@ export function addLevel(
     isRoof,
     typicalOf: null,
     ...emptyContent(),
+    riser: null,
     status: 'draft',
     generated: { floorPiping: null, stale: false }
   };
@@ -299,9 +303,19 @@ export function addRoom(p: P, levelId: Id, spec: { polygon: number[]; name?: str
     protectionOverridden: false,
     ceilingHeightM: type.ceilingHeightM,
     ceilingOverridden: false,
-    systemId: pickSystemId(l.systems, type.protection)
+    systemId: pickSystemId(l.systems, type.protection),
+    sprinklers: []
   };
-  return { project: mapLevel(p, levelId, (x) => ({ ...x, rooms: [...x.rooms, room] })), id: room.id };
+  const laid = room.protection === 'sprinkler' ? { ...room, sprinklers: layHeads(p, l, room) } : room;
+  return { project: mapLevel(p, levelId, (x) => ({ ...x, rooms: [...x.rooms, laid] })), id: room.id };
+}
+
+/** Auto head grid for a room (NFPA 13-2019 §10.2 / §10.3). Rules use the room's system type when it has one. */
+function layHeads(p: P, level: Level, room: Room): SprinklerHead[] {
+  const sys = room.systemId ? level.systems.find((s) => s.id === room.systemId) : undefined;
+  const systemType = sys && sys.kind === 'sprinkler' ? sys.systemType : null;
+  const mpu = level.drawing?.metresPerUnit ?? 0.001;
+  return layoutRoomHeads(room, mpu, headRulesFor(room, systemType, p.settings));
 }
 
 export type RoomPatch = {
@@ -367,7 +381,86 @@ export function updateRoom(p: P, levelId: Id, roomId: Id, patch: RoomPatch): P {
     }
     r.systemId = patch.systemId;
   }
+  if (r.protection !== 'sprinkler') {
+    r.sprinklers = [];
+    delete r.headsStale;
+  } else if (
+    r.polygon.length !== old.polygon.length ||
+    r.polygon.some((v, i) => v !== old.polygon[i]) ||
+    r.hazard !== old.hazard ||
+    r.roomTypeId !== old.roomTypeId ||
+    old.protection !== 'sprinkler'
+  ) {
+    if (!r.sprinklers.some((h) => h.manual)) {
+      r.sprinklers = layHeads(p, l, r);
+      delete r.headsStale;
+    } else {
+      r.headsStale = true;
+    }
+  }
   return mapLevel(p, levelId, (x) => ({ ...x, rooms: x.rooms.map((y) => (y.id === roomId ? r : y)) }));
+}
+
+function findRoomIn(l: Level, roomId: Id): Room {
+  const r = l.rooms.find((x) => x.id === roomId);
+  if (!r) throw new FireProjectError(`Unknown room "${roomId}" on level "${l.name}".`);
+  return r;
+}
+
+function mapRoom(p: P, levelId: Id, roomId: Id, fn: (r: Room) => Room): P {
+  return mapLevel(p, levelId, (x) => ({ ...x, rooms: x.rooms.map((y) => (y.id === roomId ? fn(y) : y)) }));
+}
+
+function requireHead(l: Level, room: Room, headId: Id): void {
+  if (!room.sprinklers.some((h) => h.id === headId)) throw new FireProjectError(`Unknown head "${headId}" in room "${room.name}" on level "${l.name}".`);
+}
+
+export function addHead(p: P, levelId: Id, roomId: Id, pt: { x: number; y: number }): { project: P; id: Id } {
+  const l = guardEdit(p, levelId);
+  findRoomIn(l, roomId);
+  const id = newId();
+  const head: SprinklerHead = { id, x: pt.x, y: pt.y, manual: true };
+  return { project: mapRoom(p, levelId, roomId, (r) => ({ ...r, sprinklers: [...r.sprinklers, head] })), id };
+}
+
+export function moveHead(p: P, levelId: Id, roomId: Id, headId: Id, pt: { x: number; y: number }): P {
+  const l = guardEdit(p, levelId);
+  requireHead(l, findRoomIn(l, roomId), headId);
+  return mapRoom(p, levelId, roomId, (r) => ({
+    ...r,
+    sprinklers: r.sprinklers.map((h) => (h.id === headId ? { ...h, x: pt.x, y: pt.y, manual: true } : h))
+  }));
+}
+
+export function removeHead(p: P, levelId: Id, roomId: Id, headId: Id): P {
+  const l = guardEdit(p, levelId);
+  requireHead(l, findRoomIn(l, roomId), headId);
+  return mapRoom(p, levelId, roomId, (r) => ({ ...r, sprinklers: r.sprinklers.filter((h) => h.id !== headId) }));
+}
+
+export function regenerateRoomHeads(p: P, levelId: Id, roomId: Id): P {
+  const l = guardEdit(p, levelId);
+  const room = findRoomIn(l, roomId);
+  return mapRoom(p, levelId, roomId, (r) => {
+    const { headsStale: _s, ...rest } = r;
+    return { ...rest, sprinklers: room.protection === 'sprinkler' ? layHeads(p, l, room) : [] };
+  });
+}
+
+/** Set (or clear with null) the manual riser point; it must lie inside a stair area of the level. */
+export function setRiserPoint(p: P, levelId: Id, pt: { x: number; y: number } | null): P {
+  const l = guardEdit(p, levelId);
+  let riser: Level['riser'] = null;
+  if (pt !== null) {
+    const stairId = riserInStair(l, pt);
+    if (stairId === null) throw new FireProjectError('The riser point must be inside a stair area.');
+    riser = { stairId, x: pt.x, y: pt.y, manual: true };
+  }
+  return mapLevel(p, levelId, (x) => ({
+    ...x,
+    riser,
+    generated: x.generated.floorPiping ? { ...x.generated, stale: true } : x.generated
+  }));
 }
 
 export function removeRoom(p: P, levelId: Id, roomId: Id): P {
@@ -618,6 +711,35 @@ export function validateLevelForFinish(p: P, levelId: Id): FinishIssue[] {
       message: `Rooms without a matching protecting system: ${unprotected.map((r) => r.name).join(', ')}.`,
       refs: unprotected.map((r) => r.id)
     });
+  }
+  if (level.rooms.some((r) => r.protection === 'sprinkler') && level.stairAreas.length === 0) {
+    issues.push({
+      code: 'no-stair-for-riser',
+      message: `Level "${level.name}" has sprinklered rooms but no stair area for the riser; draw a stair area.`,
+      refs: [level.id]
+    });
+  }
+  if (level.riser?.manual) {
+    const stillThere = level.stairAreas.some((s) => s.id === level.riser!.stairId);
+    if (!stillThere || riserInStair(level, level.riser) === null) {
+      issues.push({
+        code: 'riser-not-in-stair',
+        message: `The riser point of "${level.name}" is not inside a stair area; move it or clear it.`,
+        refs: [level.id]
+      });
+    }
+  }
+  const mpu = level.drawing.metresPerUnit;
+  const bad: { room: Room; text: string }[] = [];
+  for (const r of level.rooms) {
+    if (r.protection !== 'sprinkler') continue;
+    const sys = r.systemId ? level.systems.find((s) => s.id === r.systemId) : undefined;
+    const rules = headRulesFor(r, sys && sys.kind === 'sprinkler' ? sys.systemType : null, p.settings);
+    const v = checkRoomHeads(r, r.sprinklers, mpu, rules);
+    if (v.length > 0) bad.push({ room: r, text: `Room "${r.name}": ${v.map((x) => `${x.code} — ${x.detail} (${x.reference})`).join('; ')}` });
+  }
+  if (bad.length > 0) {
+    issues.push({ code: 'head-violations', message: bad.map((b) => b.text).join('; '), refs: bad.map((b) => b.room.id) });
   }
   return issues;
 }

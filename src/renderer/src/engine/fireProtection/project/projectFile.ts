@@ -44,5 +44,10 @@ function withDefaults(o: Record<string, unknown>): FireProject {
     ...prRest
   };
   const { schemaVersion, info, building, settings, pumpRoom: _pr, tank, levels, status, generated, ...rest } = o;
-  return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels, status, generated, ...rest } as unknown as FireProject;
+  const lv = (levels as Record<string, unknown>[]).map((l) => ({
+    ...l,
+    riser: l.riser ?? null,
+    rooms: ((l.rooms as Record<string, unknown>[] | undefined) ?? []).map((r) => ({ ...r, sprinklers: r.sprinklers ?? [] }))
+  }));
+  return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels: lv, status, generated, ...rest } as unknown as FireProject;
 }

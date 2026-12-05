@@ -53,6 +53,7 @@ const codes = (p: FireProject, id: Id): string => validateLevelForFinish(p, id).
   p = { ...p, levels: p.levels.map((l) => ({ ...l, rooms: l.rooms.filter((r) => r.id !== b.id) })) };
   p = addRoom(p, lv.id, { polygon: rect(1000, 0, 1000, 1000), roomTypeId: 'office' }).project; // shares an edge
   p = addSystem(p, lv.id, { kind: 'sprinkler', systemType: 'wet' }).project;
+  p = addStairArea(p, lv.id, { polygon: rect(3000, 0, 1000, 1000) }).project; // sub-project 3: riser stair
   assert(codes(p, lv.id) === '', `valid level → ${codes(p, lv.id)}`);
 
   // unknown room type (only possible from a hand-edited file)
@@ -156,7 +157,7 @@ const codes = (p: FireProject, id: Id): string => validateLevelForFinish(p, id).
   const lv = addLevel(q, { name: 'GF', elevationM: 0 });
   q = lv.project;
   q = setDrawing(q, lv.id, mmDrawing('x.dxf', [text(1, 1, 'OFFICE')]));
-  q = addRoom(q, lv.id, { polygon: rect(0, 0, 100, 100) }).project;
+  q = addRoom(q, lv.id, { polygon: rect(0, 0, 100, 100), roomTypeId: 'shaft' }).project; // unprotected: floor finish needs no riser stair
   q = addSystem(q, lv.id, { kind: 'sprinkler', systemType: 'wet' }).project;
   q = setFloorFinished(q, lv.id, true);
   assert(validateProjectForFinish(q).map((i) => i.code).join(',') === 'no-stairs', 'no stairs');

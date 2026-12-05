@@ -134,6 +134,8 @@ const TANK_REMOTE: RectPlacement = { origin: { x: -20000, y: 0 }, angleRad: 0, l
       f = addRoom(f, lv.id, { polygon: rect(30000, 10000, 5000, 5000), roomTypeId: 'office' }).project;
       f = addSystem(f, lv.id, { kind: 'sprinkler', systemType: 'wet' }).project;
     }
+    // sub-project 3: a sprinklered floor needs a stair for its riser
+    if (lv.stairAreas.length === 0) f = addStairArea(f, lv.id, { polygon: rect(40000, 0, 4000, 6000) }).project;
     f = setFloorFinished(f, lv.id, true);
   }
   f = setProjectFinished(f, true);
