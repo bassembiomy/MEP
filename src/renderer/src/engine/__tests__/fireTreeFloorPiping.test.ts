@@ -35,7 +35,7 @@ let p = setFloorFinished(project, ids.gf, true);
 {
   const input = treeToFireInput(p);
   assert(input.floorDemand?.partial === true && input.floorDemand.cases.length === 1, 'one fresh case, partial');
-  const c = input.floorDemand.cases[0];
+  const c = input.floorDemand!.cases[0];
   assert(c.levelName === 'Ground Floor' && near(c.fvElevationM, 0 + 2.7, 1e-9), 'GF case at FV elevation 2.7 m');
   const r = designFireProtectionSystem(input);
   const synthetic = designFireProtectionSystem({ ...input, floorDemand: undefined }).demand.sprinkler.pressureAtPumpDischargePsi;
