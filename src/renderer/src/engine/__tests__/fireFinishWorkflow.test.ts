@@ -22,6 +22,7 @@ import {
 } from '../fireProtection/project/fireProjectModel';
 import type { FireProject, Id } from '../fireProtection/project/fireProjectTypes';
 import { assert, assertThrows, rect, text, mmDrawing, buildFixture } from './fireProjectFixture';
+import type { FloorPiping } from '../fireProtection/floor/floorTypes';
 
 const codes = (p: FireProject, id: Id): string => validateLevelForFinish(p, id).map((i) => i.code).sort().join(',');
 
@@ -72,7 +73,7 @@ const codes = (p: FireProject, id: Id): string => validateLevelForFinish(p, id).
     calls.push(levelId);
     return {
       ...proj,
-      levels: proj.levels.map((l) => (l.id === levelId ? { ...l, generated: { floorPiping: { marker: levelId }, stale: false } } : l))
+      levels: proj.levels.map((l) => (l.id === levelId ? { ...l, generated: { floorPiping: { marker: levelId } as unknown as FloorPiping, stale: false } } : l))
     };
   });
 
@@ -81,7 +82,7 @@ const codes = (p: FireProject, id: Id): string => validateLevelForFinish(p, id).
   let gf = p.levels.find((l) => l.id === ids.gf)!;
   assert(gf.status === 'finished', 'GF finished');
   assert(calls.length === 1 && calls[0] === ids.gf, 'hook called once with the level id');
-  assert((gf.generated.floorPiping as { marker: Id }).marker === ids.gf, 'hook result applied');
+  assert((gf.generated.floorPiping as unknown as { marker: Id }).marker === ids.gf, 'hook result applied');
 
   p = setFloorFinished(p, ids.gf, true);
   assert(calls.length === 1, 'finishing a finished level is a no-op');

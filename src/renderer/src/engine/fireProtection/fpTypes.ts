@@ -255,6 +255,36 @@ export interface FireDesignInput {
   tankFloorAbovePumpRoomFloorM?: number;
   /** Extra suction piping between a remote tank and the pump room (added to the suction friction length). */
   suctionExtra?: { lengthFt: number; elbows90: number };
+  /**
+   * Floor valve target pressure, psi (sub-project 3): the floor piping is upsized until the demand at the floor
+   * control valve outlet is at or below this. Undefined = 60.
+   */
+  floorValveTargetPsi?: number;
+  /**
+   * Real floor demands from generated floor piping (sub-project 3). When present, calculateSprinklerDemand uses the
+   * governing case (highest pressure at the pump discharge) instead of the synthetic remote area. `partial` = some
+   * sprinklered levels have no fresh piping yet: then the larger of the synthetic and the governing case governs.
+   */
+  floorDemand?: { cases: FloorDemandCase[]; partial: boolean };
+}
+
+/** One floor / sprinkler-system demand at its floor control valve outlet (sub-project 3). */
+export interface FloorDemandCase {
+  levelName: string;
+  systemName: string;
+  /** Absolute elevation of the floor valve outlet = level elevation + pipe elevation, m (same datum as FloorLevel). */
+  fvElevationM: number;
+  flowGpm: number;
+  pressureAtFvPsi: number;
+  densityGpmFt2: number;
+  designAreaFt2: number;
+  /** Design coverage per sprinkler used for the area (largest Voronoi coverage of the hazard's heads), ft². */
+  coverageFt2: number;
+  flowingHeads: number;
+  minHeadFlowGpm: number;
+  remoteHeadPressurePsi: number;
+  /** Node-by-node rows from the remote head to the floor valve. */
+  rows: HydraulicNodeRow[];
 }
 
 // ─────────────────────────────── Hydraulic results ───────────────────────────────
@@ -314,6 +344,10 @@ export interface SprinklerDemandResult {
   /** Pressure required at the pump discharge flange for the sprinkler demand. */
   pressureAtPumpDischargePsi: number;
   rows: HydraulicNodeRow[];
+  /** 'floor-piping' when a generated floor case governs (sub-project 3); undefined/'synthetic' otherwise. */
+  source?: 'synthetic' | 'floor-piping';
+  /** "Level 3 / Sprinkler 1" when source = 'floor-piping'. */
+  governingCase?: string;
 }
 
 export interface StandpipeDemandResult {

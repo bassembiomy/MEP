@@ -11,6 +11,7 @@
  *
  * Do not change without updating the acceptance tests in engine/__tests__/fireProject*.test.ts.
  */
+import type { FloorPiping, HeadOverrides, RiserPoint, SprinklerHead } from '../floor/floorTypes';
 import type { DxfEntity, DxfLayerInfo } from '../../../store/projectStore';
 import type { FireDesignInput, HazardClass, StandpipeSystemType, TankMaterial, TankPlacement } from '../fpTypes';
 
@@ -73,6 +74,11 @@ export interface Room {
   ceilingOverridden: boolean;
   /** System on the same level that protects this room (kind must match `protection`), null when none. */
   systemId: Id | null;
+  /** Sprinkler heads (sub-project 3), drawing units. Auto-laid when protection is 'sprinkler'; [] otherwise. */
+  sprinklers: SprinklerHead[];
+  headOverrides?: HeadOverrides;
+  /** Set when the room changed while it had manual heads; the UI offers "Regenerate heads". */
+  headsStale?: boolean;
 }
 
 export interface StairArea {
@@ -97,8 +103,10 @@ export interface Level {
   stairAreas: StairArea[];
   systems: FireSystem[];
   status: LevelStatus;
+  /** Riser / floor control valve point (sub-project 3); null until generated or placed. Owner levels only. */
+  riser: RiserPoint | null;
   /** Filled by sub-project 3 (floor piping); stale when the level was reopened after finishing. */
-  generated: { floorPiping: unknown | null; stale: boolean };
+  generated: { floorPiping: FloorPiping | null; stale: boolean };
 }
 
 /**
@@ -208,7 +216,13 @@ export type FinishIssueCode =
   | 'rooms-overlap'
   | 'room-unknown-type'
   | 'room-unprotected'
-  | 'level-covered';
+  | 'level-covered'
+  /** Sub-project 3: sprinklered rooms but no stair area for the riser. */
+  | 'no-stair-for-riser'
+  /** Sub-project 3: a manual riser point outside every stair area. */
+  | 'riser-not-in-stair'
+  /** Sub-project 3: a room's heads break an NFPA 13 rule (checkRoomHeads). */
+  | 'head-violations';
 
 export interface FinishIssue {
   code: FinishIssueCode;
