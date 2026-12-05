@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { AlertTriangle, Cylinder } from 'lucide-react'
+import { AlertTriangle, Box, Cylinder } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useFireProjectStore } from '../../store/fireProjectStore'
 import {
@@ -7,6 +7,10 @@ import {
   validateProjectForFinish
 } from '../../engine/fireProtection/project/fireProjectModel'
 import type { Id } from '../../engine/fireProtection/project/fireProjectTypes'
+import { useFireProtectionStore } from '../../store/fireProtectionStore'
+import { writeIfc } from '../../engine/fireProtection/export/ifcWriter'
+import { cleanFileName } from '../../engine/fireProtection/export/exportPackage'
+import { downloadText } from '../download'
 import { FireInputPanel } from '../FireInputPanel'
 import { FireLevelCanvas } from './FireLevelCanvas'
 import { LevelToolbar } from './LevelToolbar'
@@ -94,6 +98,24 @@ export const ProjectNodeView: React.FC = () => {
           onChange={(v) => setProjectFinished(v)}
         />
         {!finished && <IssueList testId="project-issues" messages={issues.map((i) => i.message)} />}
+      </Card>
+
+      <Card title="Export">
+        <button
+          type="button"
+          data-testid="export-ifc"
+          onClick={() =>
+            downloadText(
+              `${cleanFileName(project.info.number || project.info.name || 'PROJECT')}.ifc`,
+              writeIfc(project, useFireProtectionStore.getState().result),
+              'application/x-step'
+            )
+          }
+          className="self-start flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-200 hover:text-red-400 cursor-pointer"
+        >
+          <Box size={13} /> Export IFC
+        </button>
+        <span className="text-[10px] text-neutral-500">IFC4 for Revit (Link IFC), ArchiCAD, Navisworks</span>
       </Card>
 
       <Card title="Project & building">

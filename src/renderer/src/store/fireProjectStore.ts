@@ -21,6 +21,7 @@ import { sprinklerPlanData } from '../engine/fireProtection/drawing/sheetSprinkl
 import { floorFinishedHook } from '../engine/fireProtection/floor/floorPiping'
 import { riserProjectFinishedHook } from '../engine/fireProtection/riser/systemRiser'
 import { agentFloorFinishedHook, projectAgentDesigns } from '../engine/fireProtection/agent/agentDesign'
+import type { DrawingExtras } from '../engine/fireProtection/drawing/sheets'
 import { systemRiserSheetData } from '../engine/fireProtection/drawing/sheetSystemRiser'
 import type { HeadOverrides } from '../engine/fireProtection/floor/floorTypes'
 import {
@@ -161,6 +162,19 @@ export function buildLayers(entities: DxfEntity[]): DxfLayerInfo[] {
   return [...layers.values()]
 }
 
+/** Project-derived sheet data (sprinkler plans, riser, agent schedule); the same for the Drawings tab and the export package. */
+export function projectDrawingExtras(proj: FireProject): DrawingExtras {
+  try {
+    return {
+      sprinklerPlans: sprinklerPlanData(proj),
+      systemRiser: systemRiserSheetData(proj),
+      agentSchedule: projectAgentDesigns(proj)
+    }
+  } catch {
+    return {}
+  }
+}
+
 /** Install / clear the tree → engine-input resolver and recompute the fire design. */
 function syncResolver(project: FireProject): void {
   const fire = useFireProtectionStore.getState()
@@ -168,18 +182,7 @@ function syncResolver(project: FireProject): void {
     fire.setInputResolver((input: FireDesignInput) =>
       treeToFireInput({ ...useFireProjectStore.getState().project, settings: input })
     )
-    fire.setDrawingExtras(() => {
-      try {
-        const proj = useFireProjectStore.getState().project
-        return {
-          sprinklerPlans: sprinklerPlanData(proj),
-          systemRiser: systemRiserSheetData(proj),
-          agentSchedule: projectAgentDesigns(proj)
-        }
-      } catch {
-        return {}
-      }
-    })
+    fire.setDrawingExtras(() => projectDrawingExtras(useFireProjectStore.getState().project))
   } else {
     fire.setInputResolver(null)
     fire.setDrawingExtras(null)

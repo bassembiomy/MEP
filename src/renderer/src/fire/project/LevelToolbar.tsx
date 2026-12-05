@@ -12,11 +12,19 @@ import {
   Stamp,
   Droplet,
   Warehouse,
-  Upload
+  Upload,
+  Download
 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useFireProjectStore, type FireTool } from '../../store/fireProjectStore'
 import type { Id } from '../../engine/fireProtection/project/fireProjectTypes'
+import { useFireProtectionStore } from '../../store/fireProtectionStore'
+import { writeDxf } from '../../engine/fireProtection/drawing/dxfWriter'
+import { levelModelDrawing } from '../../engine/fireProtection/export/levelModelDxf'
+import { cleanFileName } from '../../engine/fireProtection/export/exportPackage'
+import { resolveLevel } from '../../engine/fireProtection/project/fireProjectModel'
+import { downloadText } from '../download'
+import { exportDwgFromApp, type DwgExportStatus } from '../dwgExport'
 import { useLevelEditState } from './levelEditState'
 import { FLOOR_OVERLAY_LAYERS } from './floorLayers'
 
@@ -63,6 +71,24 @@ export const LevelToolbar: React.FC<{
   const edit = useLevelEditState(levelId)
   const fileRef = useRef<HTMLInputElement>(null)
   const [layersOpen, setLayersOpen] = useState(false)
+  const [exportBg, setExportBg] = useState(true)
+  const [dwg, setDwg] = useState<DwgExportStatus | null>(null)
+  const [dwgBusy, setDwgBusy] = useState(false)
+
+  /** Build the level DXF and its clean file name (NN_<level>, NN = order by ascending elevation). */
+  const buildLevelDxf = (): { dxf: string; base: string } => {
+    const project = useFireProjectStore.getState().project
+    const fireResult = useFireProtectionStore.getState().result
+    const levels = [...project.levels].sort((a, b) => a.elevationM - b.elevationM)
+    const idx = levels.findIndex((l) => l.id === levelId)
+    const level = levels[idx]
+    const mpu = resolveLevel(project, levelId).drawing?.metresPerUnit ?? 0.001
+    const d = levelModelDrawing(project, levelId, { background: exportBg, fireResult })
+    return {
+      dxf: writeDxf(d, { ltScale: 0.001 / mpu }),
+      base: `${String(idx + 1).padStart(2, '0')}_${cleanFileName(level?.name ?? 'level')}`
+    }
+  }
 
   const noDrawingReason = 'Import a DXF/DWG drawing for this level first.'
   const placementReason = (): string => {
@@ -160,6 +186,49 @@ export const LevelToolbar: React.FC<{
         >
           <Maximize size={13} /> Fit
         </button>
+        <span className="w-px h-5 bg-neutral-800" />
+        <label
+          className="flex items-center gap-1.5 text-[11px] text-neutral-300"
+          title="Include the architectural drawing as a grey background layer"
+        >
+          <input
+            type="checkbox"
+            data-testid="export-level-bg"
+            className="accent-red-600"
+            checked={exportBg}
+            onChange={(e) => setExportBg(e.target.checked)}
+          />
+          with background
+        </label>
+        <button
+          type="button"
+          data-testid="export-level-dxf"
+          disabled={!edit.hasDrawing}
+          title={edit.hasDrawing ? 'Export this level as a DXF model' : noDrawingReason}
+          onClick={() => {
+            const { dxf, base } = buildLevelDxf()
+            downloadText(`${base}.dxf`, dxf, 'application/dxf')
+          }}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+        >
+          <Download size={13} /> Export level DXF
+        </button>
+        <button
+          type="button"
+          data-testid="export-level-dwg"
+          disabled={!edit.hasDrawing || dwgBusy}
+          title={edit.hasDrawing ? 'Export this level as a DWG (desktop app)' : noDrawingReason}
+          onClick={async () => {
+            const { dxf, base } = buildLevelDxf()
+            setDwgBusy(true)
+            setDwg({ ok: true, message: 'Converting to DWG...' })
+            setDwg(await exportDwgFromApp(dxf, `${base}.dwg`))
+            setDwgBusy(false)
+          }}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+        >
+          <Download size={13} /> Export level DWG
+        </button>
         <div className="relative">
           <button
             type="button"
@@ -224,6 +293,14 @@ export const LevelToolbar: React.FC<{
           )}
         </div>
       </div>
+      {dwg && (
+        <div
+          data-testid="export-level-dwg-status"
+          className={`text-[11px] rounded-lg px-3 py-2 border ${dwg.ok ? 'border-emerald-800 text-emerald-300 bg-emerald-950/30' : 'border-amber-800 text-amber-200 bg-amber-950/30'}`}
+        >
+          {dwg.message}
+        </div>
+      )}
       {anyReason && (
         <div
           className="flex items-start gap-1.5 text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1"
