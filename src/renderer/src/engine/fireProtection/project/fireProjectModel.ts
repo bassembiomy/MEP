@@ -1,0 +1,607 @@
+/**
+ * Fire project tree model — pure, immutable operations over the FireProject contract
+ * (fireProjectTypes.ts): levels, typical ranges, drawings & scale, rooms, stair areas, systems and the
+ * Floor finished / Project finished checkpoints. Every refused operation throws FireProjectError.
+ */
+import { SIMPLE_FIRE_INPUT } from '../defaults';
+import type {
+  FinishIssue,
+  FireProject,
+  FireSystem,
+  FireSystemKind,
+  FloorFinishedHook,
+  Id,
+  Level,
+  LevelDrawing,
+  NewFireSystem,
+  ProjectFinishIssue,
+  ProjectFinishedHook,
+  ProtectionKind,
+  ResolvedLevel,
+  Room,
+  StairArea
+} from './fireProjectTypes';
+import type { HazardClass } from '../fpTypes';
+import { calibrationMetresPerUnit, findLabelInside, insUnitsToMetres, polygonsOverlap } from './levelGeometry';
+import { CUSTOM_ROOM_TYPE_ID, findRoomType, matchRoomTypeByLabel } from './roomTypes';
+
+type P = FireProject;
+
+export class FireProjectError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FireProjectError';
+    Object.setPrototypeOf(this, FireProjectError.prototype);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------------------------
+
+let idCounter = 0;
+function newId(): Id {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  idCounter += 1;
+  return `id-${idCounter}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function sortLevels(levels: Level[]): Level[] {
+  return [...levels].sort((a, b) => a.elevationM - b.elevationM);
+}
+
+function findLevel(p: P, levelId: Id): Level {
+  const l = p.levels.find((x) => x.id === levelId);
+  if (!l) throw new FireProjectError(`Unknown level "${levelId}".`);
+  return l;
+}
+
+function ownerOf(p: P, l: Level): Level {
+  return l.typicalOf ? (p.levels.find((x) => x.id === l.typicalOf) ?? l) : l;
+}
+
+/** Edit guard: unknown level → covered (typical) → finished. Returns the level. */
+function guardEdit(p: P, levelId: Id): Level {
+  const l = findLevel(p, levelId);
+  if (l.typicalOf !== null) {
+    throw new FireProjectError(`Level "${l.name}" is covered by a typical floor and is read-only; edit its typical owner instead.`);
+  }
+  if (l.status === 'finished') {
+    throw new FireProjectError(`Level "${l.name}" is finished; untick Floor finished to edit it.`);
+  }
+  return l;
+}
+
+function mapLevel(p: P, levelId: Id, fn: (l: Level) => Level): P {
+  return { ...p, levels: p.levels.map((l) => (l.id === levelId ? fn(l) : l)) };
+}
+
+function emptyContent(): Pick<Level, 'drawing' | 'rooms' | 'stairAreas' | 'systems'> {
+  return { drawing: null, rooms: [], stairAreas: [], systems: [] };
+}
+
+function validateRoofRules(levels: Level[]): void {
+  const roofs = levels.filter((l) => l.isRoof);
+  if (roofs.length > 1) throw new FireProjectError('A project can only have one roof level.');
+  if (roofs.length === 1) {
+    const roof = roofs[0];
+    const bad = levels.find((l) => !l.isRoof && l.elevationM >= roof.elevationM);
+    if (bad) {
+      throw new FireProjectError(`Level "${bad.name}" must be below the roof level "${roof.name}" (elevation ${roof.elevationM} m).`);
+    }
+  }
+}
+
+export function systemKindForProtection(p: ProtectionKind): FireSystemKind | null {
+  switch (p) {
+    case 'sprinkler':
+      return 'sprinkler';
+    case 'clean-agent-fm200':
+      return 'fm200';
+    case 'co2':
+      return 'co2';
+    default:
+      return null;
+  }
+}
+
+function pickSystemId(systems: FireSystem[], protection: ProtectionKind): Id | null {
+  const kind = systemKindForProtection(protection);
+  if (!kind) return null;
+  return systems.find((s) => s.kind === kind)?.id ?? null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// project & levels
+// ---------------------------------------------------------------------------------------------
+
+export function createFireProject(info?: Partial<P['info']>): P {
+  return {
+    schemaVersion: 1,
+    info: { name: 'New fire project', number: '', designer: '', units: 'SI', ...(info ?? {}) },
+    building: {
+      occupancy: 'Business',
+      heightM: 0,
+      highRise: false,
+      sprinklered: true,
+      roofSlopeLessThan4in12: true,
+      fireDeptAccessElevationM: 0
+    },
+    settings: structuredClone(SIMPLE_FIRE_INPUT),
+    pumpRoom: { levelId: null, systems: [] },
+    levels: [],
+    status: 'open',
+    generated: { riser: null, stale: false }
+  };
+}
+
+export function addLevel(
+  p: P,
+  spec: { name: string; elevationM: number; floorToFloorM?: number; isRoof?: boolean }
+): { project: P; id: Id } {
+  const isRoof = spec.isRoof ?? false;
+  const level: Level = {
+    id: newId(),
+    name: spec.name,
+    elevationM: spec.elevationM,
+    floorToFloorM: spec.floorToFloorM ?? (isRoof ? 0 : 3.5),
+    isRoof,
+    typicalOf: null,
+    ...emptyContent(),
+    status: 'draft',
+    generated: { floorPiping: null, stale: false }
+  };
+  const levels = sortLevels([...p.levels, level]);
+  validateRoofRules(levels);
+  return { project: { ...p, levels }, id: level.id };
+}
+
+export function updateLevel(
+  p: P,
+  levelId: Id,
+  patch: Partial<Pick<Level, 'name' | 'elevationM' | 'floorToFloorM' | 'isRoof'>>
+): P {
+  const defined = Object.entries(patch).filter(([, v]) => v !== undefined);
+  const onlyName = defined.length > 0 && defined.every(([k]) => k === 'name');
+  if (onlyName) findLevel(p, levelId);
+  else guardEdit(p, levelId);
+  const clean: Partial<Level> = Object.fromEntries(defined);
+  const levels = sortLevels(p.levels.map((l) => (l.id === levelId ? { ...l, ...clean } : l)));
+  validateRoofRules(levels);
+  return { ...p, levels };
+}
+
+export function removeLevel(p: P, levelId: Id): P {
+  guardEdit(p, levelId);
+  const levels = p.levels
+    .filter((l) => l.id !== levelId)
+    .map((l) => (l.typicalOf === levelId ? { ...l, typicalOf: null, status: 'draft' as const, ...emptyContent() } : l));
+  return {
+    ...p,
+    levels,
+    pumpRoom: p.pumpRoom.levelId === levelId ? { ...p.pumpRoom, levelId: null } : p.pumpRoom
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// typical floors
+// ---------------------------------------------------------------------------------------------
+
+export function makeTypical(p: P, ownerId: Id, coveredIds: Id[]): P {
+  const owner = guardEdit(p, ownerId);
+  for (const cid of coveredIds) {
+    const c = findLevel(p, cid);
+    if (c.id === owner.id) throw new FireProjectError('A level cannot be typical for itself.');
+    if (c.isRoof) throw new FireProjectError(`The roof level "${c.name}" cannot be covered by a typical floor.`);
+    if (c.drawing || c.rooms.length > 0 || c.stairAreas.length > 0 || c.systems.length > 0) {
+      throw new FireProjectError(`Level "${c.name}" is not empty; only empty levels can be covered by a typical floor.`);
+    }
+    if (c.typicalOf !== null && c.typicalOf !== owner.id) {
+      throw new FireProjectError(`Level "${c.name}" is already covered by another typical floor.`);
+    }
+  }
+  const covered = new Set(coveredIds);
+  return {
+    ...p,
+    levels: p.levels.map((l) => (covered.has(l.id) ? { ...l, typicalOf: owner.id, status: owner.status } : l))
+  };
+}
+
+export function removeFromTypical(p: P, levelId: Id): P {
+  const l = findLevel(p, levelId);
+  if (l.typicalOf === null) return p;
+  return mapLevel(p, levelId, (x) => ({ ...x, typicalOf: null, status: 'draft', ...emptyContent() }));
+}
+
+export function resolveLevel(p: P, levelId: Id): ResolvedLevel {
+  const level = findLevel(p, levelId);
+  const owner = ownerOf(p, level);
+  return {
+    level,
+    ownerId: owner.id,
+    drawing: owner.drawing,
+    rooms: owner.rooms,
+    stairAreas: owner.stairAreas,
+    systems: owner.systems,
+    status: owner.status,
+    readOnly: level.typicalOf !== null
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// drawing & scale
+// ---------------------------------------------------------------------------------------------
+
+export function setDrawing(p: P, levelId: Id, d: Omit<LevelDrawing, 'metresPerUnit' | 'scaleSource'>): P {
+  guardEdit(p, levelId);
+  const { metresPerUnit, scaleSource } = insUnitsToMetres(d.insUnits);
+  return mapLevel(p, levelId, (l) => ({ ...l, drawing: { ...d, metresPerUnit, scaleSource } }));
+}
+
+function requireDrawing(l: Level): LevelDrawing {
+  if (!l.drawing) throw new FireProjectError(`Level "${l.name}" has no drawing yet; import a DXF/DWG first.`);
+  return l.drawing;
+}
+
+export function calibrateLevel(p: P, levelId: Id, a: { x: number; y: number }, b: { x: number; y: number }, realLengthM: number): P {
+  const l = guardEdit(p, levelId);
+  const d = requireDrawing(l);
+  let metresPerUnit: number;
+  try {
+    metresPerUnit = calibrationMetresPerUnit(a, b, realLengthM);
+  } catch (e) {
+    throw new FireProjectError(e instanceof Error ? e.message : 'Invalid calibration.');
+  }
+  return mapLevel(p, levelId, (x) => ({ ...x, drawing: { ...d, metresPerUnit, scaleSource: 'calibrated' } }));
+}
+
+export function confirmScale(p: P, levelId: Id): P {
+  const l = guardEdit(p, levelId);
+  const d = requireDrawing(l);
+  if (d.scaleSource !== 'assumed') return p;
+  return mapLevel(p, levelId, (x) => ({ ...x, drawing: { ...d, scaleSource: 'confirmed' } }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// rooms
+// ---------------------------------------------------------------------------------------------
+
+export function addRoom(p: P, levelId: Id, spec: { polygon: number[]; name?: string; roomTypeId?: string }): { project: P; id: Id } {
+  const l = guardEdit(p, levelId);
+  let typeId: string;
+  let label: string | null = null;
+  if (spec.roomTypeId !== undefined) {
+    if (!findRoomType(spec.roomTypeId)) throw new FireProjectError(`Unknown room type "${spec.roomTypeId}".`);
+    typeId = spec.roomTypeId;
+  } else {
+    label = l.drawing ? findLabelInside(spec.polygon, l.drawing.entities) : null;
+    typeId = (label ? matchRoomTypeByLabel(label)?.id : undefined) ?? CUSTOM_ROOM_TYPE_ID;
+  }
+  const type = findRoomType(typeId)!;
+  if (label === null && spec.name === undefined && l.drawing) label = findLabelInside(spec.polygon, l.drawing.entities);
+  const room: Room = {
+    id: newId(),
+    name: spec.name ?? (label && label.length > 0 ? label : `Room ${l.rooms.length + 1}`),
+    polygon: [...spec.polygon],
+    roomTypeId: typeId,
+    hazard: type.hazard,
+    hazardOverridden: false,
+    protection: type.protection,
+    protectionOverridden: false,
+    ceilingHeightM: type.ceilingHeightM,
+    ceilingOverridden: false,
+    systemId: pickSystemId(l.systems, type.protection)
+  };
+  return { project: mapLevel(p, levelId, (x) => ({ ...x, rooms: [...x.rooms, room] })), id: room.id };
+}
+
+export type RoomPatch = {
+  name?: string;
+  polygon?: number[];
+  roomTypeId?: string;
+  hazard?: HazardClass;
+  protection?: ProtectionKind;
+  ceilingHeightM?: number;
+  systemId?: Id | null;
+  resetOverrides?: ('hazard' | 'protection' | 'ceiling')[];
+};
+
+export function updateRoom(p: P, levelId: Id, roomId: Id, patch: RoomPatch): P {
+  const l = guardEdit(p, levelId);
+  const old = l.rooms.find((r) => r.id === roomId);
+  if (!old) throw new FireProjectError(`Unknown room "${roomId}" on level "${l.name}".`);
+  let r: Room = { ...old };
+  if (patch.name !== undefined) r.name = patch.name;
+  if (patch.polygon !== undefined) r.polygon = [...patch.polygon];
+  if (patch.roomTypeId !== undefined) {
+    const t = findRoomType(patch.roomTypeId);
+    if (!t) throw new FireProjectError(`Unknown room type "${patch.roomTypeId}".`);
+    r.roomTypeId = t.id;
+    if (!r.hazardOverridden) r.hazard = t.hazard;
+    if (!r.protectionOverridden) r.protection = t.protection;
+    if (!r.ceilingOverridden) r.ceilingHeightM = t.ceilingHeightM;
+  }
+  if (patch.hazard !== undefined) {
+    r.hazard = patch.hazard;
+    r.hazardOverridden = true;
+  }
+  if (patch.protection !== undefined) {
+    r.protection = patch.protection;
+    r.protectionOverridden = true;
+  }
+  if (patch.ceilingHeightM !== undefined) {
+    r.ceilingHeightM = patch.ceilingHeightM;
+    r.ceilingOverridden = true;
+  }
+  if (patch.resetOverrides && patch.resetOverrides.length > 0) {
+    const t = findRoomType(r.roomTypeId) ?? findRoomType(CUSTOM_ROOM_TYPE_ID)!;
+    for (const k of patch.resetOverrides) {
+      if (k === 'hazard') {
+        r.hazard = t.hazard;
+        r.hazardOverridden = false;
+      } else if (k === 'protection') {
+        r.protection = t.protection;
+        r.protectionOverridden = false;
+      } else if (k === 'ceiling') {
+        r.ceilingHeightM = t.ceilingHeightM;
+        r.ceilingOverridden = false;
+      }
+    }
+  }
+  if (r.protection !== old.protection) r.systemId = pickSystemId(l.systems, r.protection);
+  if (patch.systemId !== undefined) {
+    if (patch.systemId !== null) {
+      const sys = l.systems.find((s) => s.id === patch.systemId);
+      if (!sys || sys.kind !== systemKindForProtection(r.protection)) {
+        throw new FireProjectError(`System does not exist on this level or does not match the room's protection (${r.protection}).`);
+      }
+    }
+    r.systemId = patch.systemId;
+  }
+  return mapLevel(p, levelId, (x) => ({ ...x, rooms: x.rooms.map((y) => (y.id === roomId ? r : y)) }));
+}
+
+export function removeRoom(p: P, levelId: Id, roomId: Id): P {
+  const l = guardEdit(p, levelId);
+  if (!l.rooms.some((r) => r.id === roomId)) throw new FireProjectError(`Unknown room "${roomId}" on level "${l.name}".`);
+  return mapLevel(p, levelId, (x) => ({ ...x, rooms: x.rooms.filter((r) => r.id !== roomId) }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// stair areas
+// ---------------------------------------------------------------------------------------------
+
+export function addStairArea(p: P, levelId: Id, spec: { polygon: number[]; tag?: string; servesRoof?: boolean }): { project: P; id: Id } {
+  const l = guardEdit(p, levelId);
+  let tag = spec.tag;
+  if (tag === undefined) {
+    const used = new Set(l.stairAreas.map((s) => s.tag));
+    let n = 1;
+    while (used.has(`ST-${n}`)) n++;
+    tag = `ST-${n}`;
+  }
+  const stair: StairArea = { id: newId(), tag, polygon: [...spec.polygon], servesRoof: spec.servesRoof ?? false };
+  return { project: mapLevel(p, levelId, (x) => ({ ...x, stairAreas: [...x.stairAreas, stair] })), id: stair.id };
+}
+
+export function updateStairArea(p: P, levelId: Id, stairId: Id, patch: Partial<Pick<StairArea, 'tag' | 'polygon' | 'servesRoof'>>): P {
+  const l = guardEdit(p, levelId);
+  if (!l.stairAreas.some((s) => s.id === stairId)) throw new FireProjectError(`Unknown stair area "${stairId}" on level "${l.name}".`);
+  const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<StairArea>;
+  return mapLevel(p, levelId, (x) => ({
+    ...x,
+    stairAreas: x.stairAreas.map((s) => (s.id === stairId ? { ...s, ...clean, polygon: clean.polygon ? [...clean.polygon] : s.polygon } : s))
+  }));
+}
+
+export function removeStairArea(p: P, levelId: Id, stairId: Id): P {
+  const l = guardEdit(p, levelId);
+  if (!l.stairAreas.some((s) => s.id === stairId)) throw new FireProjectError(`Unknown stair area "${stairId}" on level "${l.name}".`);
+  return mapLevel(p, levelId, (x) => ({ ...x, stairAreas: x.stairAreas.filter((s) => s.id !== stairId) }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// systems
+// ---------------------------------------------------------------------------------------------
+
+function buildSystem(spec: NewFireSystem): FireSystem {
+  const id = newId();
+  switch (spec.kind) {
+    case 'sprinkler':
+      return { id, kind: 'sprinkler', name: spec.name ?? `Sprinkler (${spec.systemType})`, systemType: spec.systemType };
+    case 'standpipe':
+      return {
+        id,
+        kind: 'standpipe',
+        name: spec.name ?? 'Standpipe',
+        standpipeClass: spec.standpipeClass ?? 'I',
+        systemType: spec.systemType ?? 'automatic-wet'
+      };
+    case 'extinguishers':
+      return { id, kind: 'extinguishers', name: spec.name ?? 'Extinguishers' };
+    case 'fm200':
+      return { id, kind: 'fm200', name: spec.name ?? 'FM-200' };
+    case 'co2':
+      return { id, kind: 'co2', name: spec.name ?? 'CO2' };
+  }
+}
+
+export function addSystem(p: P, target: Id | 'pumpRoom', spec: NewFireSystem): { project: P; id: Id } {
+  const sys = buildSystem(spec);
+  if (target === 'pumpRoom') {
+    return { project: { ...p, pumpRoom: { ...p.pumpRoom, systems: [...p.pumpRoom.systems, sys] } }, id: sys.id };
+  }
+  guardEdit(p, target);
+  return {
+    project: mapLevel(p, target, (l) => ({
+      ...l,
+      systems: [...l.systems, sys],
+      rooms: l.rooms.map((r) => (r.systemId === null && systemKindForProtection(r.protection) === sys.kind ? { ...r, systemId: sys.id } : r))
+    })),
+    id: sys.id
+  };
+}
+
+export function removeSystem(p: P, target: Id | 'pumpRoom', systemId: Id): P {
+  if (target === 'pumpRoom') {
+    if (!p.pumpRoom.systems.some((s) => s.id === systemId)) throw new FireProjectError(`Unknown system "${systemId}" in the pump room.`);
+    return { ...p, pumpRoom: { ...p.pumpRoom, systems: p.pumpRoom.systems.filter((s) => s.id !== systemId) } };
+  }
+  const l = guardEdit(p, target);
+  if (!l.systems.some((s) => s.id === systemId)) throw new FireProjectError(`Unknown system "${systemId}" on level "${l.name}".`);
+  return mapLevel(p, target, (x) => ({
+    ...x,
+    systems: x.systems.filter((s) => s.id !== systemId),
+    rooms: x.rooms.map((r) => (r.systemId === systemId ? { ...r, systemId: null } : r))
+  }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// finish checkpoints
+// ---------------------------------------------------------------------------------------------
+
+const floorHooks: FloorFinishedHook[] = [];
+const projectHooks: ProjectFinishedHook[] = [];
+
+export function registerFloorFinishedHook(fn: FloorFinishedHook): () => void {
+  floorHooks.push(fn);
+  return () => {
+    const i = floorHooks.indexOf(fn);
+    if (i >= 0) floorHooks.splice(i, 1);
+  };
+}
+
+export function registerProjectFinishedHook(fn: ProjectFinishedHook): () => void {
+  projectHooks.push(fn);
+  return () => {
+    const i = projectHooks.indexOf(fn);
+    if (i >= 0) projectHooks.splice(i, 1);
+  };
+}
+
+export function validateLevelForFinish(p: P, levelId: Id): FinishIssue[] {
+  const level = findLevel(p, levelId);
+  if (level.typicalOf !== null) {
+    return [
+      {
+        code: 'level-covered',
+        message: `Level "${level.name}" is covered by a typical floor; finish its typical owner instead.`,
+        refs: [level.id]
+      }
+    ];
+  }
+  if (!level.drawing) {
+    return [{ code: 'no-drawing', message: `Level "${level.name}" has no drawing; import a DXF or DWG first.`, refs: [level.id] }];
+  }
+  const issues: FinishIssue[] = [];
+  if (level.drawing.scaleSource === 'assumed') {
+    issues.push({
+      code: 'scale-unconfirmed',
+      message: `The drawing scale of "${level.name}" is assumed (millimetres); confirm or calibrate it.`,
+      refs: [level.id]
+    });
+  }
+  if (level.rooms.length === 0) {
+    issues.push({ code: 'no-rooms', message: `Level "${level.name}" has no rooms; draw at least one room.`, refs: [level.id] });
+  }
+  for (let i = 0; i < level.rooms.length; i++) {
+    for (let j = i + 1; j < level.rooms.length; j++) {
+      const a = level.rooms[i];
+      const b = level.rooms[j];
+      if (polygonsOverlap(a.polygon, b.polygon)) {
+        issues.push({ code: 'rooms-overlap', message: `Rooms "${a.name}" and "${b.name}" overlap.`, refs: [a.id, b.id] });
+      }
+    }
+  }
+  const unknown = level.rooms.filter((r) => !findRoomType(r.roomTypeId));
+  if (unknown.length > 0) {
+    issues.push({
+      code: 'room-unknown-type',
+      message: `Rooms with an unknown room type: ${unknown.map((r) => r.name).join(', ')}.`,
+      refs: unknown.map((r) => r.id)
+    });
+  }
+  const unprotected = level.rooms.filter((r) => {
+    if (r.protection === 'none') return false;
+    const kind = systemKindForProtection(r.protection);
+    const sys = r.systemId ? level.systems.find((s) => s.id === r.systemId) : undefined;
+    return !sys || sys.kind !== kind;
+  });
+  if (unprotected.length > 0) {
+    issues.push({
+      code: 'room-unprotected',
+      message: `Rooms without a matching protecting system: ${unprotected.map((r) => r.name).join(', ')}.`,
+      refs: unprotected.map((r) => r.id)
+    });
+  }
+  return issues;
+}
+
+function syncCovered(p: P, ownerId: Id, status: Level['status']): P {
+  return { ...p, levels: p.levels.map((l) => (l.typicalOf === ownerId ? { ...l, status } : l)) };
+}
+
+export function setFloorFinished(p: P, levelId: Id, finished: boolean): P {
+  const level = findLevel(p, levelId);
+  if (level.typicalOf !== null) {
+    throw new FireProjectError(`Level "${level.name}" is covered by a typical floor; change its typical owner instead.`);
+  }
+  if (finished) {
+    if (level.status === 'finished') return p;
+    const issues = validateLevelForFinish(p, levelId);
+    if (issues.length > 0) {
+      throw new FireProjectError(`Cannot finish level "${level.name}": ${issues.map((i) => i.message).join(' ')}`);
+    }
+    let next = mapLevel(p, levelId, (l) => ({ ...l, status: 'finished', generated: { ...l.generated, stale: false } }));
+    next = syncCovered(next, levelId, 'finished');
+    for (const hook of [...floorHooks]) {
+      const r = hook(next, levelId);
+      if (r) next = r;
+    }
+    return next;
+  }
+  if (level.status !== 'finished') return p;
+  let next = mapLevel(p, levelId, (l) => ({ ...l, status: 'stale', generated: { ...l.generated, stale: true } }));
+  next = syncCovered(next, levelId, 'stale');
+  if (next.status === 'finished') next = { ...next, status: 'stale', generated: { ...next.generated, stale: true } };
+  return next;
+}
+
+export function validateProjectForFinish(p: P): ProjectFinishIssue[] {
+  if (p.levels.length === 0) {
+    return [{ code: 'no-levels', message: 'The project has no levels; add at least one level.', refs: [] }];
+  }
+  const issues: ProjectFinishIssue[] = [];
+  const owners = p.levels.filter((l) => l.typicalOf === null);
+  const open = owners.filter((l) => l.status !== 'finished');
+  if (open.length > 0) {
+    issues.push({
+      code: 'level-not-finished',
+      message: `Levels not finished: ${open.map((l) => l.name).join(', ')}.`,
+      refs: open.map((l) => l.id)
+    });
+  }
+  if (!owners.some((l) => l.stairAreas.length > 0)) {
+    issues.push({ code: 'no-stairs', message: 'No stair area is drawn on any level; add at least one stair area.', refs: [] });
+  }
+  return issues;
+}
+
+export function setProjectFinished(p: P, finished: boolean): P {
+  if (finished) {
+    if (p.status === 'finished') return p;
+    const issues = validateProjectForFinish(p);
+    if (issues.length > 0) {
+      throw new FireProjectError(`Cannot finish the project: ${issues.map((i) => i.message).join(' ')}`);
+    }
+    let next: P = { ...p, status: 'finished', generated: { ...p.generated, stale: false } };
+    for (const hook of [...projectHooks]) {
+      const r = hook(next);
+      if (r) next = r;
+    }
+    return next;
+  }
+  if (p.status !== 'finished') return p;
+  return { ...p, status: 'stale', generated: { ...p.generated, stale: true } };
+}
