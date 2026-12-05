@@ -1,0 +1,13 @@
+import { floorFinishedHook } from '../fireProtection/floor/floorPiping';
+import { riserProjectFinishedHook } from '../fireProtection/riser/systemRiser';
+import { designFireProtectionSystem } from '../fireProtection/fireProtectionEngine';
+import { registerFloorFinishedHook, registerProjectFinishedHook, setProjectFinished } from '../fireProtection/project/fireProjectModel';
+import { treeToFireInput } from '../fireProtection/project/treeToFireInput';
+import { buildTower } from './fireProjectFixture';
+registerFloorFinishedHook(floorFinishedHook);
+registerProjectFinishedHook(riserProjectFinishedHook);
+const t = buildTower(6, 4);
+const p = setProjectFinished({ ...t.project, settings: { ...t.project.settings, arrangement: 'electric+electric' } }, true);
+const r = designFireProtectionSystem(treeToFireInput(p));
+console.log(r.room.valves.map(v=>v.tag+' '+v.kind+' '+v.service).join('; '));
+console.log(r.boosters[0].pumps[0].controller.tag, r.boosters[0].zoneName);

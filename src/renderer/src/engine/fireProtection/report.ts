@@ -259,6 +259,38 @@ function checkLines(checks: DesignCheck[]): string[] {
   return out;
 }
 
+function boosterSection(result: FireDesignResult): string[] {
+  const L: string[] = [...section('BOOSTER PUMP SETS')];
+  L.push('Series booster pump sets (NFPA 20-2019 series fire pump units; NFPA 14-2019 7.9): duty + standby pump, zone jockey, bypass and test loop per zone.');
+  for (const b of result.boosters) {
+    const sp = b.setpoints;
+    L.push('', `Zone ${b.zoneIndex} - ${b.zoneName}`);
+    for (const p of b.pumps) {
+      L.push(
+        `${p.tag} ${p.role.toUpperCase()} ${p.driver} ${p.pumpType}: ${p.ratedFlowGpm} gpm @ ${p.ratedNetPressurePsi} psi, ${p.speedRpm} rpm, churn ${num(p.churnPressurePsi, 1)} psi, 150 % point ${num(p.pressureAt150Psi, 1)} psi, driver ${p.driverHp} HP (${num(p.driverKw, 1)} kW)`,
+        `   suction ${formatPipeSize(p.sizes.suctionIn)}, discharge ${formatPipeSize(p.sizes.dischargeIn)}, circulation relief ${p.circulationReliefIn === null ? 'n/a' : `${p.circulationReliefIn}"`}, controller ${p.controller.tag}`
+      );
+    }
+    L.push(
+      `${b.jockey.tag}: ${b.jockey.ratedFlowGpm} gpm @ ${b.jockey.ratedNetPressurePsi} psi, ${b.jockey.motorHp} HP, ${b.jockey.pipeSizeIn}" pipe, controller ${b.jockey.controller.tag}`,
+      `Setpoints: ${b.jockey.tag} stop ${sp.jockeyStopPsi} psi | start ${sp.jockeyStartPsi} psi | ${b.pumps[0].tag} start ${sp.dutyStartPsi} psi | ${b.pumps[1].tag} start ${sp.standbyStartPsi} psi`,
+      `Suction pressure: ${num(b.suctionPressureAtRatedPsi, 1)} psi at rated flow, ${num(b.suctionPressureAt150Psi, 1)} psi at 150 % flow`,
+      `Maximum static: suction ${num(b.maxSuctionStaticPsi, 1)} psi, discharge ${num(b.maxDischargeStaticPsi, 1)} psi (component rating ${result.input.systemComponentRatingPsi} psi)`,
+      `Bypass BYP-Z${b.zoneIndex} ${formatPipeSize(b.bypassSizeIn)}, zone main HDR-Z${b.zoneIndex} ${formatPipeSize(b.zoneMainSizeIn)}`,
+      'Hookups:',
+      `   suction: OS&Y gate valve with tamper switch + suction gauge from the lower zone header`,
+      `   discharge: gauge, check valve and butterfly valve per pump, circulation relief valve`,
+      `   BYP-Z${b.zoneIndex}: bypass around the set with a check valve and two OS&Y valves (NFPA 20 4.14.4)`,
+      `   TST-Z${b.zoneIndex}: flow meter test loop returned to the tank`,
+      `   sensing line per controller (two check valves, 3/32" orifice); sequential start - ${b.pumps[0].tag} starts only when the supplying pump is running`,
+      `   HDR-Z${b.zoneIndex}: zone header to the express riser through its own north-wall sleeve`,
+      ''
+    );
+    L.push(...checkLines(b.checks));
+  }
+  return L;
+}
+
 function riserSection(r: SystemRiser): string[] {
   const L = section('System riser & pressure zones');
   L.push(`Strategy: ${r.strategy}`);
@@ -373,6 +405,7 @@ export function buildFireCalcReport(result: FireDesignResult, extras?: FireRepor
     L.push(pad('   P psi', 10) + p.curve.map((c) => lpad(num(c.netPressurePsi, 1), 9)).join(''));
     L.push(pad('   BHP', 10) + p.curve.map((c) => lpad(num(c.bhp, 1), 9)).join(''));
   }
+  if (result.boosters.length > 0) L.push(`Series booster pumps (${result.boosters.map((b) => `${b.pumps.map((q) => q.tag).join(' / ')} + ${b.jockey.tag}`).join('; ')}): see the booster section below.`);
   const rv = pumps.mainReliefValve;
   L.push(
     `Suction: v @150 % = ${num(pumps.suctionVelocityAt150Fps, 2)} fps, pressure @150 % LWL = ${num(pumps.suctionPressureMinPsi, 2)} psi, max static ${num(pumps.maxStaticSuctionPsi, 2)} psi`,
@@ -461,6 +494,7 @@ export function buildFireCalcReport(result: FireDesignResult, extras?: FireRepor
   );
   for (const c of ds.controls) L.push(`   - ${c}`);
 
+  if (result.boosters.length > 0) L.push(...boosterSection(result));
   if (result.standpipe) L.push(...standpipeSection(result));
   if (result.extinguishers) L.push(...extinguisherSection(result));
   if (extras?.riser) L.push(...riserSection(extras.riser));

@@ -431,7 +431,11 @@ export const PumpsPanel: React.FC<R> = ({ result }) => {
       <Card title="Controllers">
         <Table
           head={['Tag', 'Kind', 'Description', 'Starting', 'Listing', 'W x D x H (mm)', 'Mounting']}
-          rows={[...pumps.mainPumps.map((p) => p.controller), pumps.jockey.controller].map((c) => [
+          rows={[
+            ...pumps.mainPumps.map((p) => p.controller),
+            pumps.jockey.controller,
+            ...result.boosters.flatMap((b) => [...b.pumps.map((p) => p.controller), b.jockey.controller])
+          ].map((c) => [
             c.tag,
             c.kind,
             c.description,
@@ -442,6 +446,65 @@ export const PumpsPanel: React.FC<R> = ({ result }) => {
           ])}
         />
       </Card>
+      {result.boosters.map((b) => (
+        <div key={b.zoneIndex} data-testid={`booster-set-${b.zoneIndex}`} className="flex flex-col gap-5">
+          <Card title={`Booster pump set - zone ${b.zoneIndex} (${b.zoneName})`}>
+            <Table
+              head={['Tag', 'Role', 'Rated', 'Net psi', 'Churn psi', '150 % psi', 'Driver', 'Suction / Discharge', 'Controller', 'Start psi']}
+              rows={[
+                ...b.pumps.map((p, i) => [
+                  p.tag,
+                  p.role,
+                  `${f(p.ratedFlowGpm, 0)} gpm`,
+                  f(p.ratedNetPressurePsi, 0),
+                  f(p.churnPressurePsi, 1),
+                  f(p.pressureAt150Psi, 1),
+                  `${f(p.driverHp, 0)} HP / ${f(p.driverKw, 0)} kW`,
+                  `${formatPipeSize(p.sizes.suctionIn)} / ${formatPipeSize(p.sizes.dischargeIn)}`,
+                  p.controller.tag,
+                  f(i === 0 ? b.setpoints.dutyStartPsi : b.setpoints.standbyStartPsi, 0)
+                ]),
+                [
+                  b.jockey.tag,
+                  'zone jockey',
+                  `${f(b.jockey.ratedFlowGpm, 0)} gpm`,
+                  f(b.jockey.ratedNetPressurePsi, 0),
+                  '-',
+                  '-',
+                  `${f(b.jockey.motorHp, 1)} HP`,
+                  formatPipeSize(b.jockey.pipeSizeIn),
+                  b.jockey.controller.tag,
+                  `${f(b.setpoints.jockeyStartPsi, 0)} / stop ${f(b.setpoints.jockeyStopPsi, 0)}`
+                ]
+              ]}
+            />
+            <KV
+              rows={[
+                ['Suction at rated / 150 % flow', `${f(b.suctionPressureAtRatedPsi, 1)} / ${f(b.suctionPressureAt150Psi, 1)} psi`],
+                ['Max suction / discharge static', `${f(b.maxSuctionStaticPsi, 1)} / ${f(b.maxDischargeStaticPsi, 1)} psi`],
+                [`Bypass BYP-Z${b.zoneIndex} / zone main`, `${formatPipeSize(b.bypassSizeIn)} / ${formatPipeSize(b.zoneMainSizeIn)}`]
+              ]}
+            />
+            <div className="flex flex-col divide-y divide-neutral-850">
+              {b.checks.map((c) => (
+                <div key={c.id} className="py-2 flex gap-3 items-start">
+                  <div className="pt-0.5 w-16 shrink-0">
+                    <StatusChip status={c.status} />
+                  </div>
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
+                    <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
+                    <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+          {b.pumps.slice(0, 1).map((p) => (
+            <PumpCurveChart key={p.tag} pump={p} demandFlowGpm={p.ratedFlowGpm} demandPressurePsi={p.ratedNetPressurePsi} />
+          ))}
+        </div>
+      ))}
       {pumps.mainPumps.map((p) => (
         <PumpCurveChart
           key={p.tag}

@@ -69,6 +69,14 @@ export function drawScheduleSheet(c: Ctx): void {
   }
   const j = r.pumps.jockey;
   for (const jk of r.pumps.jockeys) ps.push([jk.tag, 'ELECTRIC', jk.tag === j.tag ? 'JOCKEY DUTY' : 'JOCKEY STBY', 'MULTISTAGE', `${jk.ratedFlowGpm} GPM`, String(jk.ratedNetPressurePsi), '-', '-', `${jk.motorHp} HP`, '-', jk.controller.tag, formatPipeSize(jk.pipeSizeIn)]);
+  // series booster sets: duty + standby pumps and the zone jockey, same columns
+  for (const bs of r.boosters) {
+    for (const p of bs.pumps) {
+      ps.push([p.tag, 'ELECTRIC', `BOOSTER ${p.role.toUpperCase()}`, p.pumpType.replace(/-/g, ' ').toUpperCase(), `${p.ratedFlowGpm} GPM`, String(p.ratedNetPressurePsi), `${f(p.churnPressurePsi, 0)} PSI`, `${f(p.pressureAt150Psi, 0)} PSI`, `${p.driverHp} / ${f(p.driverKw, 0)}`, String(p.speedRpm), p.controller.tag, `${formatPipeSize(p.sizes.suctionIn)} / ${formatPipeSize(p.sizes.dischargeIn)}`]);
+    }
+    const bj = bs.jockey;
+    ps.push([bj.tag, 'ELECTRIC', `ZONE ${bs.zoneIndex} JOCKEY`, 'MULTISTAGE', `${bj.ratedFlowGpm} GPM`, String(bj.ratedNetPressurePsi), '-', '-', `${bj.motorHp} HP`, '-', bj.controller.tag, formatPipeSize(bj.pipeSizeIn)]);
+  }
   const tPump = mk('PUMP SCHEDULE (NFPA 20)', ps, th);
 
   // ───────── setpoints ─────────
@@ -78,6 +86,23 @@ export function drawScheduleSheet(c: Ctx): void {
   r.pumps.jockeys.slice(1).forEach((jk) => spRows.push([jk.controller.tag, 'JOCKEY STBY START', `${sp.jockeyStartPsi} PSI`]));
   spRows.push(['TIMER', 'MIN RUN ELECTRIC', `${sp.minRunTimerElectricMin} MIN`], ['TIMER', 'MIN RUN DIESEL', `${sp.minRunTimerDieselMin} MIN`], ['SYSTEM', 'MAX PRESSURE', `${f(r.pumps.maxSystemPressurePsi, 0)} PSI`]);
   const tSet = mk('JOCKEY & PRESSURE SETPOINTS', spRows, th);
+
+  // ───────── booster sets: setpoints and statics ─────────
+  const tBoost: Tbl[] = [];
+  if (r.boosters.length > 0) {
+    const bRows: string[][] = [['SETPOINT / DATA', 'VALUE']];
+    for (const bs of r.boosters) {
+      const bp = bs.setpoints;
+      const [pa, pb] = bs.pumps;
+      bRows.push([`${bs.jockey.tag} STOP/START`, `${bp.jockeyStopPsi} / ${bp.jockeyStartPsi} PSI`]);
+      bRows.push([`${pa.tag} START ${bp.dutyStartPsi} PSI`, `${pa.controller.tag} - SEQUENTIAL`]);
+      bRows.push([`${pb.tag} START ${bp.standbyStartPsi} PSI`, `${pb.controller.tag} - STANDBY`]);
+      bRows.push([`ZONE ${bs.zoneIndex} SUCTION RATED / 150 %`, `${f(bs.suctionPressureAtRatedPsi, 0)} / ${f(bs.suctionPressureAt150Psi, 0)} PSI`]);
+      bRows.push([`ZONE ${bs.zoneIndex} MAX SUCTION / DISCH. STATIC`, `${f(bs.maxSuctionStaticPsi, 0)} / ${f(bs.maxDischargeStaticPsi, 0)} PSI`]);
+      bRows.push([`BYP-Z${bs.zoneIndex} BYPASS / ZONE MAIN`, `${formatPipeSize(bs.bypassSizeIn)} / ${formatPipeSize(bs.zoneMainSizeIn)}`]);
+    }
+    tBoost.push(mk('BOOSTER PUMP SET SETPOINTS (NFPA 20 SERIES UNITS)', bRows, th, [58, 40]));
+  }
 
   // ───────── valve schedule ─────────
   const vrows = r.room.valves.filter((v) => v.kind !== 'sensing-check').map((v) => [v.tag, valveKindName(v.kind), formatPipeSize(v.sizeIn), v.service.toUpperCase()]);
@@ -141,7 +166,7 @@ export function drawScheduleSheet(c: Ctx): void {
   const X0 = 28;
   const X1 = 829;
   const gap = 6;
-  const all: Tbl[] = [tHyd, tPump, tSet, tBasis, tV1, ...(tV2 ? [tV2] : []), tTank, tRoom, tC1, ...(tC2 ? [tC2] : []), ...(tC3 ? [tC3] : []), ...(tC4 ? [tC4] : []), tRef, tPl];
+  const all: Tbl[] = [tHyd, tPump, tSet, ...tBoost, tBasis, tV1, ...(tV2 ? [tV2] : []), tTank, tRoom, tC1, ...(tC2 ? [tC2] : []), ...(tC3 ? [tC3] : []), ...(tC4 ? [tC4] : []), tRef, tPl];
   const info = all.map((t) => ({ t, m: measureTable(t.cols, t.rows, { title: t.title, th: t.th }), xMin: Math.max(X0, tableMinX(t.cols, t.rows, t.th)) }));
   let y = 574;
   const placed: { t: Tbl; x: number; y: number }[] = [];
