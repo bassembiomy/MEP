@@ -1,0 +1,154 @@
+import React, { useRef, useState } from 'react'
+import {
+  Crosshair,
+  Hand,
+  Layers,
+  MousePointer2,
+  Maximize,
+  Ruler,
+  Square,
+  Stamp,
+  Upload
+} from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
+import { useFireProjectStore, type FireTool } from '../../store/fireProjectStore'
+import type { Id } from '../../engine/fireProtection/project/fireProjectTypes'
+import { useLevelEditState } from './levelEditState'
+
+const TOOLS: { id: FireTool; label: string; icon: React.ReactNode; needsEdit: boolean }[] = [
+  { id: 'select', label: 'Select', icon: <MousePointer2 size={13} />, needsEdit: false },
+  { id: 'pan', label: 'Pan', icon: <Hand size={13} />, needsEdit: false },
+  { id: 'room', label: 'Room', icon: <Square size={13} />, needsEdit: true },
+  { id: 'stair', label: 'Stair', icon: <Stamp size={13} />, needsEdit: true },
+  { id: 'calibrate', label: 'Calibrate', icon: <Ruler size={13} />, needsEdit: true }
+]
+
+export const LevelToolbar: React.FC<{
+  levelId: Id
+  hiddenLayers: Set<string>
+  onToggleLayer: (name: string) => void
+  onFit: () => void
+}> = ({ levelId, hiddenLayers, onToggleLayer, onFit }) => {
+  const { tool, setTool, importDrawing } = useFireProjectStore(
+    useShallow((s) => ({ tool: s.tool, setTool: s.setTool, importDrawing: s.importDrawing }))
+  )
+  const edit = useLevelEditState(levelId)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [layersOpen, setLayersOpen] = useState(false)
+
+  const noDrawingReason = 'Import a DXF/DWG drawing for this level first.'
+  const reasonFor = (needsEdit: boolean): string => {
+    if (!needsEdit) return ''
+    if (edit.locked) return edit.lockReason
+    if (!edit.hasDrawing) return noDrawingReason
+    return ''
+  }
+  const layers = edit.resolved?.drawing?.layers ?? []
+  const anyReason = edit.locked ? edit.lockReason : !edit.hasDrawing ? noDrawingReason : ''
+
+  return (
+    <div className="flex flex-col gap-2" data-testid="level-toolbar">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="import-drawing"
+          disabled={edit.locked}
+          title={edit.locked ? edit.lockReason : 'Import a DXF or DWG drawing for this level'}
+          onClick={() => fileRef.current?.click()}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-200 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+        >
+          <Upload size={13} /> Import DXF/DWG
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".dxf,.dwg"
+          className="hidden"
+          data-testid="drawing-file-input"
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) void importDrawing(levelId, f)
+            e.target.value = ''
+          }}
+        />
+        <span className="w-px h-5 bg-neutral-800" />
+        {TOOLS.map((t) => {
+          const reason = reasonFor(t.needsEdit)
+          const disabled = reason !== ''
+          return (
+            <button
+              key={t.id}
+              type="button"
+              data-testid={`tool-${t.id}`}
+              disabled={disabled}
+              title={disabled ? reason : t.label}
+              onClick={() => setTool(t.id)}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-default ${
+                tool === t.id && !disabled
+                  ? 'bg-gradient-to-r from-red-600 to-orange-500 text-white'
+                  : 'bg-neutral-950 border border-neutral-800 text-neutral-300 hover:text-red-400'
+              }`}
+            >
+              {t.icon}
+              {t.label}
+            </button>
+          )
+        })}
+        <span className="w-px h-5 bg-neutral-800" />
+        <button
+          type="button"
+          data-testid="fit-view"
+          title="Zoom to fit"
+          onClick={onFit}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+        >
+          <Maximize size={13} /> Fit
+        </button>
+        <div className="relative">
+          <button
+            type="button"
+            data-testid="layers-btn"
+            disabled={layers.length === 0}
+            title="Show / hide drawing layers"
+            onClick={() => setLayersOpen(!layersOpen)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+          >
+            <Layers size={13} /> Layers
+          </button>
+          {layersOpen && layers.length > 0 && (
+            <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-56 max-h-64 overflow-auto bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl p-2 flex flex-col gap-1">
+              {layers.map((l) => (
+                <label
+                  key={l.name}
+                  className="flex items-center gap-2 text-[11px] text-neutral-300"
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-red-600"
+                    checked={!hiddenLayers.has(l.name)}
+                    onChange={() => onToggleLayer(l.name)}
+                  />
+                  <span
+                    className="w-2.5 h-2.5 rounded-sm shrink-0"
+                    style={{ background: l.color ?? '#94a3b8' }}
+                  />
+                  <span className="truncate">{l.name}</span>
+                  <span className="flex-1" />
+                  <span className="text-neutral-600">{l.count}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      {anyReason && (
+        <div
+          className="flex items-start gap-1.5 text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1"
+          data-testid="toolbar-reason"
+        >
+          <Crosshair size={11} className="shrink-0 mt-0.5" /> {anyReason}
+        </div>
+      )}
+    </div>
+  )
+}

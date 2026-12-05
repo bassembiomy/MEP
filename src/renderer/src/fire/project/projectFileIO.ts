@@ -59,7 +59,8 @@ export function openProjectFile(): Promise<OpenResult> {
         return
       }
       const reader = new FileReader()
-      reader.onload = () => resolve({ ok: true, path: file.name, json: String(reader.result ?? '') })
+      reader.onload = () =>
+        resolve({ ok: true, path: file.name, json: String(reader.result ?? '') })
       reader.onerror = () => resolve({ ok: false, error: 'Could not read the file' })
       reader.readAsText(file)
     }

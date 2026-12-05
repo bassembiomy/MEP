@@ -11,12 +11,17 @@ import {
   Flame,
   Droplets,
   GraduationCap,
+  FolderTree,
+  X,
   Warehouse
 } from 'lucide-react'
 import { useFireProtectionStore, type FireView } from '../store/fireProtectionStore'
 import { useShallow } from 'zustand/react/shallow'
 import { ErrorBoundary } from '../components/ErrorBoundary'
-import { FireInputPanel } from './FireInputPanel'
+import { useFireProjectStore } from '../store/fireProjectStore'
+import { ProjectTree } from './project/ProjectTree'
+import { PropertiesPanel } from './project/PropertiesPanel'
+import { ProjectPane } from './project/ProjectNodeView'
 import { DrawingPreview } from './DrawingPreview'
 import { LearningPanel } from './LearningPanel'
 import {
@@ -33,6 +38,7 @@ import { ExtinguisherPanel } from './ExtinguisherPanel'
 import { gpmToLpm, psiToBar } from '../engine/fireProtection/hydraulics'
 
 const TABS: { id: FireView; label: string; icon: React.ReactNode }[] = [
+  { id: 'project', label: 'Project', icon: <FolderTree size={14} /> },
   { id: 'learning', label: 'Learning', icon: <GraduationCap size={14} /> },
   { id: 'drawings', label: 'Drawings', icon: <DraftingCompass size={14} /> },
   { id: 'calc', label: 'Hydraulic Calc', icon: <Droplets size={14} /> },
@@ -73,6 +79,10 @@ export const FireWorkspace: React.FC = () => {
       pending: s.pending,
       reset: s.reset
     }))
+  )
+
+  const { lastError, clearError } = useFireProjectStore(
+    useShallow((s) => ({ lastError: s.lastError, clearError: s.clearError }))
   )
 
   const header =
@@ -143,9 +153,9 @@ export const FireWorkspace: React.FC = () => {
     })()
 
   return (
-    <main className="relative z-10 flex-1 grid grid-cols-1 xl:grid-cols-[360px_minmax(0,1fr)] gap-6 p-6">
-      <aside className="flex flex-col gap-3">
-        <FireInputPanel />
+    <main className="relative z-10 flex-1 grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)_300px] gap-6 p-6">
+      <aside className="flex flex-col gap-3 min-w-0 xl:sticky xl:top-6 xl:self-start">
+        <ProjectTree />
       </aside>
       <div className="flex flex-col gap-5 min-w-0">
         <div className="flex items-center gap-2 text-xs text-neutral-400">
@@ -157,6 +167,24 @@ export const FireWorkspace: React.FC = () => {
             <span className="text-[10px] text-orange-400 animate-pulse">Recalculating...</span>
           )}
         </div>
+        {lastError && (
+          <div
+            data-testid="project-error"
+            className="flex items-start gap-2 bg-amber-950/40 border border-amber-800/60 text-amber-200 text-xs rounded-2xl px-4 py-3"
+          >
+            <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+            <span className="flex-1">{lastError}</span>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              data-testid="project-error-dismiss"
+              onClick={clearError}
+              className="text-amber-300 hover:text-white cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
         {error && (
           <div className="flex items-start gap-2 bg-red-950/40 border border-red-800/60 text-red-300 text-xs rounded-2xl px-4 py-3">
             <AlertTriangle size={16} className="shrink-0 mt-0.5" />
@@ -167,7 +195,7 @@ export const FireWorkspace: React.FC = () => {
           </div>
         )}
         {header}
-        {result && (
+        {(result || activeView === 'project') && (
           <>
             <div className="flex flex-wrap items-center gap-2 border-b border-neutral-850 pb-2">
               {TABS.map((t) => (
@@ -191,21 +219,27 @@ export const FireWorkspace: React.FC = () => {
               onReset={reset}
               resetLabel="Reset design to default"
             >
-              {activeView === 'learning' && <LearningPanel />}
-              {activeView === 'drawings' && <DrawingPreview />}
-              {activeView === 'calc' && <HydraulicCalcPanel result={result} />}
-              {activeView === 'standpipe' && <StandpipePanel result={result} />}
-              {activeView === 'extinguishers' && <ExtinguisherPanel result={result} />}
-              {activeView === 'pumps' && <PumpsPanel result={result} />}
-              {activeView === 'tank' && <TankPanel result={result} />}
-              {activeView === 'room' && <PumpRoomPanel result={result} />}
-              {activeView === 'checks' && <ChecksPanel result={result} />}
-              {activeView === 'report' && <ReportPanel result={result} />}
+              {activeView === 'project' && <ProjectPane />}
+              {result && activeView === 'learning' && <LearningPanel />}
+              {result && activeView === 'drawings' && <DrawingPreview />}
+              {result && activeView === 'calc' && <HydraulicCalcPanel result={result} />}
+              {result && activeView === 'standpipe' && <StandpipePanel result={result} />}
+              {result && activeView === 'extinguishers' && <ExtinguisherPanel result={result} />}
+              {result && activeView === 'pumps' && <PumpsPanel result={result} />}
+              {result && activeView === 'tank' && <TankPanel result={result} />}
+              {result && activeView === 'room' && <PumpRoomPanel result={result} />}
+              {result && activeView === 'checks' && <ChecksPanel result={result} />}
+              {result && activeView === 'report' && <ReportPanel result={result} />}
             </ErrorBoundary>
           </>
         )}
-        {!result && !error && <div className="text-xs text-neutral-500">Computing...</div>}
+        {!result && !error && activeView !== 'project' && (
+          <div className="text-xs text-neutral-500">Computing...</div>
+        )}
       </div>
+      <aside className="flex flex-col gap-3 min-w-0 xl:sticky xl:top-6 xl:self-start">
+        <PropertiesPanel />
+      </aside>
     </main>
   )
 }

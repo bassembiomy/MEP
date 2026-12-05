@@ -1,0 +1,921 @@
+/**
+ * Level drawing canvas (react-konva): renders the imported DXF/DWG entities with the y-axis flipped,
+ * the level's rooms (hazard colours) and stair areas (hatched), and the drawing tools
+ * (room / stair polygons, select + vertex editing, two-point calibration).
+ *
+ * All pointer / keyboard handling is done with DOM events on the container so tests and users get the
+ * same behaviour; the Konva layers are display-only.
+ */
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Circle, Layer, Line, Shape, Stage, Text } from 'react-konva'
+import { useShallow } from 'zustand/react/shallow'
+import { useFireProjectStore } from '../../store/fireProjectStore'
+import { findRoomType } from '../../engine/fireProtection/project/roomTypes'
+import {
+  pointInPolygon,
+  polygonArea,
+  polygonAreaM2,
+  polygonBounds
+} from '../../engine/fireProtection/project/levelGeometry'
+import type { DxfEntity } from '../../store/projectStore'
+import type { HazardClass } from '../../engine/fireProtection/fpTypes'
+import type { Id, Room, StairArea } from '../../engine/fireProtection/project/fireProjectTypes'
+import { useLevelEditState } from './levelEditState'
+import { ValueDialog } from './Dialogs'
+
+const SNAP_PX = 8
+const HAZARD_FILL: Record<HazardClass, string> = {
+  light: '#22c55e33',
+  'ordinary-1': '#eab30833',
+  'ordinary-2': '#f9731633',
+  'extra-1': '#ef444433',
+  'extra-2': '#ef444433'
+}
+const HAZARD_STROKE: Record<HazardClass, string> = {
+  light: '#22c55e',
+  'ordinary-1': '#eab308',
+  'ordinary-2': '#f97316',
+  'extra-1': '#ef4444',
+  'extra-2': '#ef4444'
+}
+
+interface Vec {
+  x: number
+  y: number
+}
+interface View {
+  zoom: number
+  /** Screen position of the world origin; screen y = y0 - worldY * zoom (y axis flipped). */
+  x: number
+  y: number
+}
+
+function entityBounds(
+  entities: DxfEntity[]
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  const add = (x: number, y: number): void => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (y < minY) minY = y
+    if (y > maxY) maxY = y
+  }
+  for (const e of entities) {
+    if (e.type === 'LINE') {
+      add(e.x ?? 0, e.y ?? 0)
+      add(e.points?.[0] ?? 0, e.points?.[1] ?? 0)
+    } else if ((e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') && e.points) {
+      for (let i = 0; i + 1 < e.points.length; i += 2) add(e.points[i], e.points[i + 1])
+    } else if ((e.type === 'CIRCLE' || e.type === 'ARC') && typeof e.radius === 'number') {
+      add((e.x ?? 0) - e.radius, (e.y ?? 0) - e.radius)
+      add((e.x ?? 0) + e.radius, (e.y ?? 0) + e.radius)
+    }
+  }
+  return minX <= maxX ? { minX, minY, maxX, maxY } : null
+}
+
+function polygonCentroid(poly: number[]): Vec {
+  let a = 0
+  let cx = 0
+  let cy = 0
+  const n = poly.length / 2
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n
+    const f = poly[2 * i] * poly[2 * j + 1] - poly[2 * j] * poly[2 * i + 1]
+    a += f
+    cx += (poly[2 * i] + poly[2 * j]) * f
+    cy += (poly[2 * i + 1] + poly[2 * j + 1]) * f
+  }
+  if (Math.abs(a) < 1e-12) {
+    const b = polygonBounds(poly)
+    return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }
+  }
+  const c = { x: cx / (3 * a), y: cy / (3 * a) }
+  return pointInPolygon(c.x, c.y, poly)
+    ? c
+    : (() => {
+        const b = polygonBounds(poly)
+        return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }
+      })()
+}
+
+function tracePath(
+  ctx: {
+    moveTo: (x: number, y: number) => void
+    lineTo: (x: number, y: number) => void
+    closePath: () => void
+  },
+  poly: number[]
+): void {
+  ctx.moveTo(poly[0], poly[1])
+  for (let i = 2; i + 1 < poly.length; i += 2) ctx.lineTo(poly[i], poly[i + 1])
+  ctx.closePath()
+}
+
+type Drag = { target: 'room' | 'stair'; id: Id; index: number; poly: number[]; moved: boolean }
+
+export const FireLevelCanvas: React.FC<{
+  levelId: Id
+  hiddenLayers: Set<string>
+  fitSignal: number
+}> = ({ levelId, hiddenLayers, fitSignal }) => {
+  const {
+    tool,
+    setTool,
+    selection,
+    select,
+    addRoom,
+    addStairArea,
+    updateRoom,
+    updateStairArea,
+    removeRoom,
+    removeStairArea,
+    calibrate
+  } = useFireProjectStore(
+    useShallow((s) => ({
+      tool: s.tool,
+      setTool: s.setTool,
+      selection: s.selection,
+      select: s.select,
+      addRoom: s.addRoom,
+      addStairArea: s.addStairArea,
+      updateRoom: s.updateRoom,
+      updateStairArea: s.updateStairArea,
+      removeRoom: s.removeRoom,
+      removeStairArea: s.removeStairArea,
+      calibrate: s.calibrate
+    }))
+  )
+  const edit = useLevelEditState(levelId)
+  const resolved = edit.resolved
+  const drawing = resolved?.drawing ?? null
+  const rooms = useMemo(() => resolved?.rooms ?? [], [resolved])
+  const stairs = useMemo(() => resolved?.stairAreas ?? [], [resolved])
+  const mpu = drawing?.metresPerUnit ?? 0.001
+  const canEdit = !edit.locked && !!drawing
+
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  const [view, setView] = useState<View>({ zoom: 1, x: 0, y: 0 })
+  const viewRef = useRef(view)
+  const [draft, setDraft] = useState<number[]>([])
+  const [cursor, setCursor] = useState<{ pt: Vec; snapped: boolean } | null>(null)
+  const [drag, setDrag] = useState<Drag | null>(null)
+  const dragRef = useRef<Drag | null>(null)
+  const [calPts, setCalPts] = useState<Vec[]>([])
+  const [pendingCal, setPendingCal] = useState<{ a: Vec; b: Vec } | null>(null)
+  const [spaceDown, setSpaceDown] = useState(false)
+  const panRef = useRef<{ sx: number; sy: number; view: View } | null>(null)
+  const [panning, setPanning] = useState(false)
+
+  // ------------------------------------------------------------------ sizing / view
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const update = (): void => setSize({ width: el.clientWidth, height: el.clientHeight })
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const bounds = useMemo(() => {
+    const b = drawing ? entityBounds(drawing.entities) : null
+    if (b) return b
+    const all = [...rooms.map((r) => r.polygon), ...stairs.map((s) => s.polygon)].filter(
+      (p) => p.length >= 6
+    )
+    if (all.length === 0) return null
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const p of all) {
+      const pb = polygonBounds(p)
+      minX = Math.min(minX, pb.minX)
+      minY = Math.min(minY, pb.minY)
+      maxX = Math.max(maxX, pb.maxX)
+      maxY = Math.max(maxY, pb.maxY)
+    }
+    return { minX, minY, maxX, maxY }
+  }, [drawing, rooms, stairs])
+  const boundsRef = useRef(bounds)
+  // Keep the refs read by event handlers current (set after commit, before any event can fire).
+  useLayoutEffect(() => {
+    viewRef.current = view
+    dragRef.current = drag
+    boundsRef.current = bounds
+  })
+
+  const fit = useCallback((): void => {
+    const b = boundsRef.current
+    const { width, height } = size
+    if (width <= 0 || height <= 0) return
+    if (!b) {
+      setView({ zoom: 1, x: width / 2, y: height / 2 })
+      return
+    }
+    const w = Math.max(b.maxX - b.minX, 1e-6)
+    const h = Math.max(b.maxY - b.minY, 1e-6)
+    const zoom = Math.min(width / w, height / h) * 0.9
+    const cx = (b.minX + b.maxX) / 2
+    const cy = (b.minY + b.maxY) / 2
+    setView({ zoom, x: width / 2 - cx * zoom, y: height / 2 + cy * zoom })
+  }, [size])
+
+  const ready = size.width > 0 && size.height > 0
+  // Zoom to fit when the level / drawing changes or the Fit button is pressed.
+  useEffect(() => {
+    if (ready) fit()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, levelId, drawing?.entities, fitSignal])
+
+  // Reset transient drawing state when the level or tool changes (adjusting state during render).
+  const scopeKey = `${levelId}|${tool}`
+  const [scope, setScope] = useState(scopeKey)
+  if (scope !== scopeKey) {
+    setScope(scopeKey)
+    setDraft([])
+    setCalPts([])
+    setDrag(null)
+    setCursor(null)
+  }
+
+  // ------------------------------------------------------------------ coordinates & snapping
+  const toWorld = useCallback((sx: number, sy: number): Vec => {
+    const v = viewRef.current
+    return { x: (sx - v.x) / v.zoom, y: (v.y - sy) / v.zoom }
+  }, [])
+  const toScreen = (wx: number, wy: number): Vec => ({
+    x: wx * view.zoom + view.x,
+    y: view.y - wy * view.zoom
+  })
+
+  const snapPts = useMemo(() => {
+    const out: number[] = []
+    if (!drawing) return out
+    for (const e of drawing.entities) {
+      if (hiddenLayers.has(e.layer || '0')) continue
+      if (e.type === 'LINE') {
+        out.push(e.x ?? 0, e.y ?? 0, e.points?.[0] ?? 0, e.points?.[1] ?? 0)
+      } else if ((e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') && e.points) {
+        for (let i = 0; i + 1 < e.points.length; i += 2) out.push(e.points[i], e.points[i + 1])
+      }
+    }
+    return out
+  }, [drawing, hiddenLayers])
+
+  const snap = useCallback(
+    (
+      w: Vec,
+      extra: number[][],
+      ignore?: { poly: number[]; index: number }
+    ): { pt: Vec; snapped: boolean } => {
+      const r = SNAP_PX / viewRef.current.zoom
+      const r2 = r * r
+      let best: Vec | null = null
+      let bestD = r2
+      const test = (x: number, y: number): void => {
+        const dx = x - w.x
+        if (dx > r || dx < -r) return
+        const dy = y - w.y
+        if (dy > r || dy < -r) return
+        const d = dx * dx + dy * dy
+        if (d <= bestD) {
+          bestD = d
+          best = { x, y }
+        }
+      }
+      for (let i = 0; i + 1 < snapPts.length; i += 2) test(snapPts[i], snapPts[i + 1])
+      for (const poly of extra) {
+        for (let i = 0; i + 1 < poly.length; i += 2) {
+          if (ignore && poly === ignore.poly && i / 2 === ignore.index) continue
+          test(poly[i], poly[i + 1])
+        }
+      }
+      return best ? { pt: best, snapped: true } : { pt: w, snapped: false }
+    },
+    [snapPts]
+  )
+
+  const otherPolys = useCallback(
+    (): number[][] => [...rooms.map((r) => r.polygon), ...stairs.map((s) => s.polygon)],
+    [rooms, stairs]
+  )
+
+  // ------------------------------------------------------------------ hit testing
+  const hitTest = useCallback(
+    (w: Vec): { kind: 'room' | 'stair'; id: Id } | null => {
+      let best: { kind: 'room' | 'stair'; id: Id; area: number } | null = null
+      for (const r of rooms) {
+        if (r.polygon.length >= 6 && pointInPolygon(w.x, w.y, r.polygon)) {
+          const a = polygonArea(r.polygon)
+          if (!best || a < best.area) best = { kind: 'room', id: r.id, area: a }
+        }
+      }
+      for (const s of stairs) {
+        if (s.polygon.length >= 6 && pointInPolygon(w.x, w.y, s.polygon)) {
+          const a = polygonArea(s.polygon)
+          if (!best || a < best.area) best = { kind: 'stair', id: s.id, area: a }
+        }
+      }
+      return best
+    },
+    [rooms, stairs]
+  )
+
+  const selectedPoly = useMemo((): { target: 'room' | 'stair'; id: Id; poly: number[] } | null => {
+    if (selection.levelId !== levelId) return null
+    if (selection.kind === 'room') {
+      const r = rooms.find((x) => x.id === selection.id)
+      return r ? { target: 'room', id: r.id, poly: r.polygon } : null
+    }
+    if (selection.kind === 'stair') {
+      const s = stairs.find((x) => x.id === selection.id)
+      return s ? { target: 'stair', id: s.id, poly: s.polygon } : null
+    }
+    return null
+  }, [selection, levelId, rooms, stairs])
+
+  // ------------------------------------------------------------------ finishing shapes
+  const closeDraft = useCallback(
+    (pts: number[]): void => {
+      if (pts.length < 6) return
+      if (tool === 'room') addRoom(levelId, { polygon: pts })
+      else if (tool === 'stair') addStairArea(levelId, { polygon: pts })
+      setDraft([])
+    },
+    [tool, levelId, addRoom, addStairArea]
+  )
+
+  // ------------------------------------------------------------------ pointer events
+  const local = (e: { clientX: number; clientY: number }): Vec => {
+    const r = containerRef.current?.getBoundingClientRect()
+    return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) }
+  }
+
+  // Wheel zoom around the cursor (native listener: must be non-passive to stop page scroll).
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent): void => {
+      e.preventDefault()
+      const r = el.getBoundingClientRect()
+      const sx = e.clientX - r.left
+      const sy = e.clientY - r.top
+      const v = viewRef.current
+      const factor = Math.exp(-e.deltaY * 0.0015)
+      const zoom = Math.min(Math.max(v.zoom * factor, 1e-6), 1e6)
+      const wx = (sx - v.x) / v.zoom
+      const wy = (v.y - sy) / v.zoom
+      setView({ zoom, x: sx - wx * zoom, y: sy + wy * zoom })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
+
+  const onMouseDown = (e: React.MouseEvent): void => {
+    containerRef.current?.focus()
+    const p = local(e)
+    if (e.button === 1 || (e.button === 0 && (spaceDown || tool === 'pan'))) {
+      e.preventDefault()
+      panRef.current = { sx: p.x, sy: p.y, view: viewRef.current }
+      setPanning(true)
+      return
+    }
+    if (e.button !== 0) return
+    const w = toWorld(p.x, p.y)
+
+    if (tool === 'room' || tool === 'stair') {
+      if (!canEdit) return
+      const { pt } = snap(w, otherPolys().concat([draft]))
+      if (draft.length >= 6) {
+        const first = toScreen(draft[0], draft[1])
+        if (Math.hypot(first.x - p.x, first.y - p.y) <= SNAP_PX) {
+          closeDraft(draft)
+          return
+        }
+      }
+      const lx = draft[draft.length - 2]
+      const ly = draft[draft.length - 1]
+      if (draft.length >= 2 && Math.hypot((lx - pt.x) * view.zoom, (ly - pt.y) * view.zoom) < 1)
+        return
+      setDraft([...draft, pt.x, pt.y])
+      return
+    }
+
+    if (tool === 'calibrate') {
+      if (!canEdit || pendingCal) return
+      const { pt } = snap(w, [])
+      const next = [...calPts, pt]
+      if (next.length >= 2) {
+        const a = next[0]
+        const b = next[1]
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-9) return
+        setCalPts([])
+        setPendingCal({ a, b })
+      } else {
+        setCalPts(next)
+      }
+      return
+    }
+
+    // select tool
+    if (canEdit && selectedPoly) {
+      const verts = selectedPoly.poly
+      for (let i = 0; i + 1 < verts.length; i += 2) {
+        const s = toScreen(verts[i], verts[i + 1])
+        if (Math.hypot(s.x - p.x, s.y - p.y) <= SNAP_PX) {
+          setDrag({
+            target: selectedPoly.target,
+            id: selectedPoly.id,
+            index: i / 2,
+            poly: [...verts],
+            moved: false
+          })
+          return
+        }
+      }
+    }
+    const hit = hitTest(w)
+    if (hit) select({ kind: hit.kind, levelId, id: hit.id })
+    else select({ kind: 'level', levelId })
+  }
+
+  const onMouseMove = (e: React.MouseEvent): void => {
+    const p = local(e)
+    if (panRef.current) {
+      const d = panRef.current
+      setView({ ...d.view, x: d.view.x + (p.x - d.sx), y: d.view.y + (p.y - d.sy) })
+      return
+    }
+    const w = toWorld(p.x, p.y)
+    const dg = dragRef.current
+    if (dg) {
+      const others = otherPolys().filter((q) => q !== selectedPoly?.poly)
+      const { pt } = snap(w, others, { poly: dg.poly, index: dg.index })
+      const poly = [...dg.poly]
+      poly[dg.index * 2] = pt.x
+      poly[dg.index * 2 + 1] = pt.y
+      setDrag({ ...dg, poly, moved: true })
+      return
+    }
+    if (tool === 'room' || tool === 'stair' || tool === 'calibrate') {
+      setCursor(snap(w, tool === 'calibrate' ? [] : otherPolys().concat([draft])))
+    } else if (cursor) {
+      setCursor(null)
+    }
+  }
+
+  const endPointer = (): void => {
+    if (panRef.current) {
+      panRef.current = null
+      setPanning(false)
+    }
+    const dg = dragRef.current
+    if (dg) {
+      setDrag(null)
+      if (dg.moved && dg.poly.length >= 6) {
+        if (dg.target === 'room') updateRoom(levelId, dg.id, { polygon: dg.poly })
+        else updateStairArea(levelId, dg.id, { polygon: dg.poly })
+      }
+    }
+  }
+
+  const onDoubleClick = (): void => {
+    if ((tool === 'room' || tool === 'stair') && canEdit) closeDraft(draft)
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.key === ' ') {
+      e.preventDefault()
+      setSpaceDown(true)
+      return
+    }
+    if (e.key === 'Enter') {
+      if ((tool === 'room' || tool === 'stair') && canEdit) {
+        e.preventDefault()
+        closeDraft(draft)
+      }
+      return
+    }
+    if (e.key === 'Escape') {
+      setDraft([])
+      setCalPts([])
+      setDrag(null)
+      if (tool !== 'select') setTool('select')
+      return
+    }
+    if (
+      (e.key === 'Delete' || e.key === 'Backspace') &&
+      tool === 'select' &&
+      canEdit &&
+      selectedPoly
+    ) {
+      e.preventDefault()
+      if (selectedPoly.target === 'room') removeRoom(levelId, selectedPoly.id)
+      else removeStairArea(levelId, selectedPoly.id)
+    }
+  }
+  const onKeyUp = (e: React.KeyboardEvent): void => {
+    if (e.key === ' ') setSpaceDown(false)
+  }
+
+  // ------------------------------------------------------------------ rendering
+  const lw = 1 / view.zoom
+  const layerColors = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const l of drawing?.layers ?? []) m.set(l.name, l.color ?? '#94a3b8')
+    return m
+  }, [drawing])
+
+  const geometryByLayer = useMemo(() => {
+    const m = new Map<string, DxfEntity[]>()
+    if (!drawing) return m
+    for (const e of drawing.entities) {
+      if (e.type === 'TEXT' || e.type === 'MTEXT') continue
+      const name = e.layer || '0'
+      if (hiddenLayers.has(name)) continue
+      const arr = m.get(name)
+      if (arr) arr.push(e)
+      else m.set(name, [e])
+    }
+    return m
+  }, [drawing, hiddenLayers])
+
+  const textEntities = useMemo(
+    () =>
+      drawing
+        ? drawing.entities.filter(
+            (e) =>
+              (e.type === 'TEXT' || e.type === 'MTEXT') &&
+              e.text &&
+              !hiddenLayers.has(e.layer || '0')
+          )
+        : [],
+    [drawing, hiddenLayers]
+  )
+
+  const roomShape = (r: Room, poly: number[], selected: boolean): React.ReactNode => {
+    const special = r.protection === 'clean-agent-fm200' || r.protection === 'co2'
+    return (
+      <Shape
+        key={r.id}
+        listening={false}
+        fill={HAZARD_FILL[r.hazard] ?? '#ffffff22'}
+        stroke={special ? '#a855f7' : (HAZARD_STROKE[r.hazard] ?? '#a3a3a3')}
+        strokeWidth={(selected ? 2.5 : 1.4) / view.zoom}
+        dash={special ? [6 / view.zoom, 4 / view.zoom] : undefined}
+        sceneFunc={(ctx, shape) => {
+          ctx.beginPath()
+          tracePath(ctx, poly)
+          ctx.fillStrokeShape(shape)
+        }}
+      />
+    )
+  }
+
+  const stairShape = (s: StairArea, poly: number[], selected: boolean): React.ReactNode => (
+    <Shape
+      key={s.id}
+      listening={false}
+      fill="#9ca3af26"
+      stroke={selected ? '#ef4444' : '#9ca3af'}
+      strokeWidth={(selected ? 2.5 : 1.4) / view.zoom}
+      sceneFunc={(ctx, shape) => {
+        const b = polygonBounds(poly)
+        const step = 7 / view.zoom
+        ctx.save()
+        ctx.beginPath()
+        tracePath(ctx, poly)
+        ctx.clip()
+        ctx.beginPath()
+        for (let k = b.minX - (b.maxY - b.minY); k < b.maxX; k += step) {
+          ctx.moveTo(k, b.minY)
+          ctx.lineTo(k + (b.maxY - b.minY), b.maxY)
+        }
+        ctx.setAttr('strokeStyle', '#9ca3af99')
+        ctx.setAttr('lineWidth', lw)
+        ctx.stroke()
+        ctx.restore()
+        ctx.beginPath()
+        tracePath(ctx, poly)
+        ctx.fillStrokeShape(shape)
+      }}
+    />
+  )
+
+  const labelFor = (r: Room): string => {
+    const t = findRoomType(r.roomTypeId)
+    return `${r.name} · ${t?.label ?? r.roomTypeId} · ${polygonAreaM2(r.polygon, mpu).toFixed(1)} m²`
+  }
+
+  const labelNode = (key: string, poly: number[], text: string): React.ReactNode => {
+    if (poly.length < 6) return null
+    const b = polygonBounds(poly)
+    const wpx = (b.maxX - b.minX) * view.zoom
+    if (wpx < 36) return null
+    const c = toScreen(polygonCentroid(poly).x, polygonCentroid(poly).y)
+    const width = Math.min(Math.max(wpx, 90), 260)
+    return (
+      <Text
+        key={key}
+        listening={false}
+        x={c.x - width / 2}
+        y={c.y - 7}
+        width={width}
+        align="center"
+        text={text}
+        fontSize={11}
+        fill="#e5e5e5"
+        shadowColor="#000"
+        shadowBlur={3}
+        shadowOpacity={0.9}
+      />
+    )
+  }
+
+  const draftScreen = draft.length > 0 ? chunkToScreen(draft, toScreen) : []
+  if (draft.length > 0 && cursor && (tool === 'room' || tool === 'stair')) {
+    const c = toScreen(cursor.pt.x, cursor.pt.y)
+    draftScreen.push(c.x, c.y)
+  }
+  const handlePoly = drag ? drag.poly : selectedPoly?.poly
+  const cursorStyle = panning
+    ? 'grabbing'
+    : spaceDown || tool === 'pan'
+      ? 'grab'
+      : tool === 'select'
+        ? 'default'
+        : 'crosshair'
+
+  const hint =
+    tool === 'room' || tool === 'stair'
+      ? draft.length === 0
+        ? `Click to place the first ${tool} vertex. Snaps to drawing endpoints.`
+        : 'Click more vertices - double-click, Enter or click the first point to close - Esc cancels.'
+      : tool === 'calibrate'
+        ? calPts.length === 0
+          ? 'Click the first point of a known distance.'
+          : 'Click the second point.'
+        : tool === 'select'
+          ? 'Click a room or stair to select it; drag its vertices; Delete removes it. Wheel zooms, middle-mouse / Space drags.'
+          : 'Drag to pan, wheel to zoom.'
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div
+        ref={containerRef}
+        data-testid="level-canvas"
+        data-zoom={view.zoom}
+        tabIndex={0}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={endPointer}
+        onMouseLeave={() => {
+          endPointer()
+          setCursor(null)
+        }}
+        onDoubleClick={onDoubleClick}
+        onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
+        onContextMenu={(e) => e.preventDefault()}
+        style={{ cursor: cursorStyle }}
+        className="relative w-full h-[58vh] min-h-[360px] bg-[#0c0c0c] border border-neutral-800 rounded-2xl overflow-hidden outline-none focus:border-neutral-600"
+      >
+        {ready && (
+          <Stage width={size.width} height={size.height} listening={false}>
+            <Layer listening={false} x={view.x} y={view.y} scaleX={view.zoom} scaleY={-view.zoom}>
+              {[...geometryByLayer.entries()].map(([name, ents]) => (
+                <Shape
+                  key={`g-${name}`}
+                  listening={false}
+                  stroke={layerColors.get(name) ?? '#94a3b8'}
+                  strokeWidth={lw}
+                  opacity={0.6}
+                  sceneFunc={(ctx, shape) => {
+                    ctx.beginPath()
+                    for (const ent of ents) {
+                      if (ent.type === 'LINE') {
+                        ctx.moveTo(ent.x ?? 0, ent.y ?? 0)
+                        ctx.lineTo(ent.points?.[0] ?? 0, ent.points?.[1] ?? 0)
+                      } else if (
+                        (ent.type === 'LWPOLYLINE' || ent.type === 'POLYLINE') &&
+                        ent.points &&
+                        ent.points.length >= 4
+                      ) {
+                        const pts = ent.points
+                        ctx.moveTo(pts[0], pts[1])
+                        for (let i = 2; i + 1 < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1])
+                      } else if (
+                        (ent.type === 'CIRCLE' || ent.type === 'ARC') &&
+                        typeof ent.radius === 'number'
+                      ) {
+                        ctx.moveTo((ent.x ?? 0) + ent.radius, ent.y ?? 0)
+                        ctx.arc(ent.x ?? 0, ent.y ?? 0, ent.radius, 0, Math.PI * 2)
+                      }
+                    }
+                    ctx.fillStrokeShape(shape)
+                  }}
+                />
+              ))}
+              {textEntities.length > 0 && (
+                <Shape
+                  listening={false}
+                  opacity={0.7}
+                  sceneFunc={(ctx) => {
+                    const minX = -view.x / view.zoom
+                    const maxX = (size.width - view.x) / view.zoom
+                    const minY = (view.y - size.height) / view.zoom
+                    const maxY = view.y / view.zoom
+                    ctx.save()
+                    ctx.setAttr('fillStyle', '#94a3b8')
+                    ctx.setAttr('font', `${10 / view.zoom}px sans-serif`)
+                    let drawn = 0
+                    for (const ent of textEntities) {
+                      const x = ent.x ?? 0
+                      const y = ent.y ?? 0
+                      if (x < minX || x > maxX || y < minY || y > maxY) continue
+                      if (++drawn > 1500) break
+                      ctx.save()
+                      ctx.translate(x, y)
+                      ctx.scale(1, -1)
+                      ctx.fillText(ent.text ?? '', 0, 0)
+                      ctx.restore()
+                    }
+                    ctx.restore()
+                  }}
+                />
+              )}
+              {stairs.map((s) =>
+                stairShape(
+                  s,
+                  drag && drag.target === 'stair' && drag.id === s.id ? drag.poly : s.polygon,
+                  !!selectedPoly && selectedPoly.id === s.id
+                )
+              )}
+              {rooms.map((r) =>
+                roomShape(
+                  r,
+                  drag && drag.target === 'room' && drag.id === r.id ? drag.poly : r.polygon,
+                  !!selectedPoly && selectedPoly.id === r.id
+                )
+              )}
+            </Layer>
+            <Layer listening={false}>
+              {rooms.map((r) =>
+                labelNode(
+                  `l-${r.id}`,
+                  drag && drag.target === 'room' && drag.id === r.id ? drag.poly : r.polygon,
+                  labelFor(r)
+                )
+              )}
+              {stairs.map((s) => labelNode(`l-${s.id}`, s.polygon, s.tag))}
+              {handlePoly &&
+                !edit.locked &&
+                handlePoly.length >= 6 &&
+                Array.from({ length: handlePoly.length / 2 }, (_, i) => {
+                  const s = toScreen(handlePoly[2 * i], handlePoly[2 * i + 1])
+                  return (
+                    <Circle
+                      key={`h-${i}`}
+                      x={s.x}
+                      y={s.y}
+                      radius={4}
+                      fill="#fff"
+                      stroke="#ef4444"
+                      strokeWidth={1.5}
+                      listening={false}
+                    />
+                  )
+                })}
+              {draftScreen.length >= 2 && (
+                <Line
+                  points={draftScreen}
+                  stroke="#f97316"
+                  strokeWidth={1.5}
+                  dash={[5, 4]}
+                  listening={false}
+                />
+              )}
+              {draft.length > 0 &&
+                Array.from({ length: draft.length / 2 }, (_, i) => {
+                  const s = toScreen(draft[2 * i], draft[2 * i + 1])
+                  return (
+                    <Circle
+                      key={`d-${i}`}
+                      x={s.x}
+                      y={s.y}
+                      radius={i === 0 ? 5 : 3}
+                      fill={i === 0 ? '#f97316' : '#fff'}
+                      listening={false}
+                    />
+                  )
+                })}
+              {calPts.length === 1 &&
+                cursor &&
+                (() => {
+                  const a = toScreen(calPts[0].x, calPts[0].y)
+                  const c = toScreen(cursor.pt.x, cursor.pt.y)
+                  return (
+                    <Line
+                      points={[a.x, a.y, c.x, c.y]}
+                      stroke="#38bdf8"
+                      strokeWidth={1.5}
+                      dash={[5, 4]}
+                      listening={false}
+                    />
+                  )
+                })()}
+              {(calPts.length > 0 || pendingCal) &&
+                [...calPts, ...(pendingCal ? [pendingCal.a, pendingCal.b] : [])].map((pt, i) => {
+                  const s = toScreen(pt.x, pt.y)
+                  return (
+                    <Circle
+                      key={`c-${i}`}
+                      x={s.x}
+                      y={s.y}
+                      radius={4}
+                      fill="#38bdf8"
+                      listening={false}
+                    />
+                  )
+                })}
+              {pendingCal &&
+                (() => {
+                  const a = toScreen(pendingCal.a.x, pendingCal.a.y)
+                  const b = toScreen(pendingCal.b.x, pendingCal.b.y)
+                  return (
+                    <Line
+                      points={[a.x, a.y, b.x, b.y]}
+                      stroke="#38bdf8"
+                      strokeWidth={2}
+                      listening={false}
+                    />
+                  )
+                })()}
+              {cursor?.snapped &&
+                (() => {
+                  const s = toScreen(cursor.pt.x, cursor.pt.y)
+                  return (
+                    <Circle
+                      x={s.x}
+                      y={s.y}
+                      radius={SNAP_PX}
+                      stroke="#22d3ee"
+                      strokeWidth={1.5}
+                      listening={false}
+                    />
+                  )
+                })()}
+            </Layer>
+          </Stage>
+        )}
+        {!drawing && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="text-xs text-neutral-500 text-center px-6 max-w-sm">
+              {edit.covered
+                ? 'This typical level has no drawing of its own.'
+                : 'No drawing imported for this level. Use "Import DXF/DWG" to load the floor plan, then draw its rooms and stair areas.'}
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="text-[10px] text-neutral-500 px-1" data-testid="canvas-hint">
+        {hint}
+      </div>
+      {pendingCal && (
+        <ValueDialog
+          title="Calibrate scale"
+          label="Real length of the picked distance"
+          unit="m"
+          numeric
+          initial=""
+          testIdPrefix="calibrate"
+          submitLabel="Set scale"
+          validate={(v) => (Number(v) > 0 ? null : 'Enter a length greater than zero.')}
+          onCancel={() => setPendingCal(null)}
+          onSubmit={(v) => {
+            const cal = pendingCal
+            setPendingCal(null)
+            calibrate(levelId, cal.a, cal.b, Number(v))
+            setTool('select')
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function chunkToScreen(poly: number[], toScreen: (x: number, y: number) => Vec): number[] {
+  const out: number[] = []
+  for (let i = 0; i + 1 < poly.length; i += 2) {
+    const s = toScreen(poly[i], poly[i + 1])
+    out.push(s.x, s.y)
+  }
+  return out
+}

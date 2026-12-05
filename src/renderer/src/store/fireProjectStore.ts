@@ -49,7 +49,12 @@ interface FireProjectState {
   updateInfo: (patch: Partial<FireProject['info']>) => void
   updateBuilding: (patch: Partial<BuildingInfo>) => void
 
-  addLevel: (spec: { name: string; elevationM: number; floorToFloorM?: number; isRoof?: boolean }) => Id | null
+  addLevel: (spec: {
+    name: string
+    elevationM: number
+    floorToFloorM?: number
+    isRoof?: boolean
+  }) => Id | null
   updateLevel: (levelId: Id, patch: Parameters<typeof M.updateLevel>[2]) => void
   removeLevel: (levelId: Id) => void
   makeTypical: (ownerId: Id, coveredIds: Id[]) => void
@@ -64,7 +69,10 @@ interface FireProjectState {
   ) => void
   confirmScale: (levelId: Id) => void
 
-  addRoom: (levelId: Id, spec: { polygon: number[]; name?: string; roomTypeId?: string }) => Id | null
+  addRoom: (
+    levelId: Id,
+    spec: { polygon: number[]; name?: string; roomTypeId?: string }
+  ) => Id | null
   updateRoom: (levelId: Id, roomId: Id, patch: M.RoomPatch) => void
   removeRoom: (levelId: Id, roomId: Id) => void
   addStairArea: (
@@ -237,7 +245,8 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
         const parsed = isDwg
           ? await parseDwgBuffer(new Uint8Array(await file.arrayBuffer()))
           : parseDxfText(await file.text())
-        if (parsed.entities.length === 0) throw new Error('The drawing contains no supported entities.')
+        if (parsed.entities.length === 0)
+          throw new Error('The drawing contains no supported entities.')
         apply((p) =>
           M.setDrawing(p, levelId, {
             fileName: file.name,
@@ -267,7 +276,8 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       apply((p) => M.updateRoom(p, levelId, roomId, patch))
     },
     removeRoom: (levelId, roomId) => {
-      if (apply((p) => M.removeRoom(p, levelId, roomId))) set({ selection: { kind: 'level', levelId } })
+      if (apply((p) => M.removeRoom(p, levelId, roomId)))
+        set({ selection: { kind: 'level', levelId } })
     },
     addStairArea: (levelId, spec) => {
       const id = applyWithId((p) => M.addStairArea(p, levelId, spec))
@@ -278,17 +288,24 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       apply((p) => M.updateStairArea(p, levelId, stairId, patch))
     },
     removeStairArea: (levelId, stairId) => {
-      if (apply((p) => M.removeStairArea(p, levelId, stairId))) set({ selection: { kind: 'level', levelId } })
+      if (apply((p) => M.removeStairArea(p, levelId, stairId)))
+        set({ selection: { kind: 'level', levelId } })
     },
 
     addSystem: (target, spec) => {
       const id = applyWithId((p) => M.addSystem(p, target, spec))
-      if (id) set({ selection: { kind: 'system', levelId: target === 'pumpRoom' ? undefined : target, id } })
+      if (id)
+        set({
+          selection: { kind: 'system', levelId: target === 'pumpRoom' ? undefined : target, id }
+        })
       return id
     },
     removeSystem: (target, systemId) => {
       if (apply((p) => M.removeSystem(p, target, systemId))) {
-        set({ selection: target === 'pumpRoom' ? { kind: 'pumpRoom' } : { kind: 'level', levelId: target } })
+        set({
+          selection:
+            target === 'pumpRoom' ? { kind: 'pumpRoom' } : { kind: 'level', levelId: target }
+        })
       }
     },
     renameSystem: (target, systemId, name) => {
@@ -301,12 +318,19 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
         const l = p.levels.find((x) => x.id === target)
         if (!l) throw new M.FireProjectError(`Unknown level "${target}".`)
         if (l.typicalOf !== null) {
-          throw new M.FireProjectError(`Level "${l.name}" is covered by a typical floor and is read-only.`)
+          throw new M.FireProjectError(
+            `Level "${l.name}" is covered by a typical floor and is read-only.`
+          )
         }
         if (l.status === 'finished') {
-          throw new M.FireProjectError(`Level "${l.name}" is finished; untick Floor finished to edit it.`)
+          throw new M.FireProjectError(
+            `Level "${l.name}" is finished; untick Floor finished to edit it.`
+          )
         }
-        return { ...p, levels: p.levels.map((x) => (x.id === target ? { ...x, systems: rename(x.systems) } : x)) }
+        return {
+          ...p,
+          levels: p.levels.map((x) => (x.id === target ? { ...x, systems: rename(x.systems) } : x))
+        }
       })
     },
 
@@ -348,7 +372,8 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       try {
         const res = await openProjectFile()
         if (!res.ok) {
-          if (res.error !== 'cancelled') set({ lastError: `Could not open the project: ${res.error ?? 'unknown error'}` })
+          if (res.error !== 'cancelled')
+            set({ lastError: `Could not open the project: ${res.error ?? 'unknown error'}` })
           return
         }
         const project = parseFireProjectFile(res.json ?? '')

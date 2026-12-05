@@ -271,8 +271,8 @@ app.whenReady().then(() => {
         }
         await fs.promises.writeFile(target, payload.json, 'utf-8')
         return { ok: true, path: target }
-      } catch (err: any) {
-        return { ok: false, error: err?.message ?? String(err) }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     }
   )
@@ -290,8 +290,8 @@ app.whenReady().then(() => {
       const path = res.filePaths[0]
       const json = await fs.promises.readFile(path, 'utf-8')
       return { ok: true, path, json }
-    } catch (err: any) {
-      return { ok: false, error: err?.message ?? String(err) }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
