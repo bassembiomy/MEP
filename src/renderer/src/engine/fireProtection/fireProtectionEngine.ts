@@ -3,15 +3,15 @@
  */
 import { DEFAULT_FIRE_INPUT, SIMPLE_FIRE_INPUT } from './defaults';
 import { FireDesignInput, FireDesignResult, StandpipeSystemDesign } from './fpTypes';
-import { calculateSprinklerDemand, calculateSystemDemand } from './hydraulics';
+import { calculateSprinklerDemand, calculateSystemDemand, galToM3 } from './hydraulics';
 import { designExtinguishers } from './extinguisherDesigner';
-import { designPumpRoom } from './pumpRoomDesigner';
+import { designPumpRoom, pumpCenterlineHeightM } from './pumpRoomDesigner';
 import { analyzeStandpipeOutlets, derivedSprinklerRiser, designStandpipeHydraulics, pumpCenterlineAbsM, standpipeApplicable } from './standpipeDesigner';
 import { selectRatedCapacity } from './standards/nfpa20';
 import { STANDPIPE_DURATION_MIN, standpipeFlowGpm } from './standards/nfpa14';
 import { selectPumpSet } from './pumpSelector';
 import { STANDARDS_REFERENCES } from './standards/codeReferences';
-import { designTank } from './tankDesigner';
+import { designTank, resolveGivenTank } from './tankDesigner';
 
 export { DEFAULT_FIRE_INPUT, SIMPLE_FIRE_INPUT };
 
@@ -39,6 +39,16 @@ export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesign
     });
   } else {
     demand = calculateSystemDemand(input);
+  }
+  // Drawn tank space: resolve material and effective depth (NFPA 22-2018 §4.1) before the pump suction is evaluated.
+  const tankPlan = resolveGivenTank(input, galToM3(Math.ceil(demand.requiredStorageGal)));
+  if (tankPlan) {
+    input = { ...input, tankMaterial: tankPlan.material, tankEffectiveDepthM: tankPlan.effectiveDepthM };
+  }
+  // Tank floor relative to the pump-room floor → relative to the pump centre-line (NFPA 20-2019 §4.14.1 / §7.1).
+  if (input.tankFloorAbovePumpRoomFloorM !== undefined) {
+    const cl = pumpCenterlineHeightM(selectRatedCapacity(demand.pumpDemandFlowGpm));
+    input = { ...input, tankFloorToPumpCLm: input.tankFloorAbovePumpRoomFloorM - cl };
   }
   const pumps = selectPumpSet(input, demand);
   const tank = designTank(input, demand, pumps);

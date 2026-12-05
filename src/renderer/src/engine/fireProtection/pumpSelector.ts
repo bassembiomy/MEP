@@ -103,8 +103,13 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
   const maxStatic = (input.tankFloorToPumpCLm + input.tankEffectiveDepthM + 0.2) * PSI_PER_M;
 
   // 4. Suction friction: 20 ft + gate valve + 90 deg elbow at suction size, Sch 40, C = 120
+  // Remote tank: extra suction run and elbows (NFPA 20-2019 §4.14.3 suction pipe friction loss).
+  const extra = input.suctionExtra;
   const eqFt =
-    20 + equivalentLengthFt('gate-valve', suctionIn, 120, 'sch40') + equivalentLengthFt('elbow-90', suctionIn, 120, 'sch40');
+    20 +
+    equivalentLengthFt('gate-valve', suctionIn, 120, 'sch40') +
+    equivalentLengthFt('elbow-90', suctionIn, 120, 'sch40') +
+    (extra ? extra.lengthFt + extra.elbows90 * equivalentLengthFt('elbow-90', suctionIn, 120, 'sch40') : 0);
   const pf = (q: number): number => hazenWilliamsPsiPerFt(q, suctionId, 120) * eqFt;
   const suctionAt100 = minStatic - pf(rated);
   const suctionAt150 = minStatic - pf(1.5 * rated);
@@ -133,8 +138,10 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
   const pumpType: FirePumpType =
     input.pumpTypePreference !== 'auto'
       ? input.pumpTypePreference
-      : minStatic <= 0
-        ? 'vertical-turbine'
+      : minStatic <= 0 && input.tankFloorAbovePumpRoomFloorM === undefined
+        ? // A drawn tank position is the user's decision: keep a horizontal pump and let the flooded-suction check
+          // (NFPA 20-2019 §4.14.1 / §7.1) fail and recommend a vertical turbine pump instead of silently switching.
+          'vertical-turbine'
         : rated <= 300
           ? 'end-suction'
           : 'horizontal-split-case';
@@ -279,7 +286,7 @@ export function selectPumpSet(input: FireDesignInput, demand: SystemDemand): Pum
     reference: 'NFPA 20-2019 §4.14.1 / §7.1 (suction lift only with vertical turbine pumps)',
     status: horizontal && minStatic <= 0 ? 'fail' : 'pass',
     detail: horizontal
-      ? `${pumpType} pump, tank floor ${f2(input.tankFloorToPumpCLm)} m relative to pump CL: minimum static ${f2(minStatic)} psi ${minStatic > 0 ? '(positive head, flooded)' : '(suction lift - not permitted)'}`
+      ? `${pumpType} pump, tank floor ${f2(input.tankFloorToPumpCLm)} m relative to pump CL: minimum static ${f2(minStatic)} psi ${minStatic > 0 ? '(positive head, flooded)' : '(suction lift - not permitted; use a vertical turbine pump (NFPA 20 Ch. 7))'}`
       : `Vertical turbine pump takes suction from the tank (static ${f2(minStatic)} psi at low water level)`
   });
   checks.push({

@@ -15,6 +15,7 @@ import {
   PipeSegment2D,
   PlacedEquipment,
   PlacedValve,
+  PumpRoomFit,
   PumpRoomLayout,
   PumpSetSelection,
   Rect,
@@ -179,7 +180,10 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   let headerX = ceilN(Math.max(...dischargeX) + dischargeChain, 10);
   if (hasDiesel) headerX = Math.max(headerX, ceilN(eastEdge + 200 + 300 * (nD - 1) + 400, 10));
   const maxPanelDepth = Math.max(...main.map((p) => p.controller.depthMm), ...jockeys.map((j) => j.controller.depthMm));
-  const L = ceilN(headerX + odD / 2 + 1000 + maxPanelDepth, 100);
+  const Lmin = ceilN(headerX + odD / 2 + 1000 + maxPanelDepth, 100);
+  // Drawn room (NFPA 20 §4.14 / NFPA 70 §110.26): never smaller than the computed minimum; L is final before anything keyed to the east wall is placed.
+  const given = input.givenPumpRoom;
+  const L = given ? Math.max(given.lengthMm, Lmin) : Lmin;
 
   // ── Controllers: flush against the east wall at their pump's nozzle / jockey y, shifted north on conflict ──
   const ctrlDefs: { c: ControlPanelSpec; cy: number; pumpTag: string; isJockey: boolean; idx: number }[] = [
@@ -193,7 +197,8 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     ctrlRects.push({ x: L - c.depthMm, y, w: c.depthMm, h: c.widthMm });
     prevEnd = y + c.widthMm;
   });
-  const W = ceilN(Math.max(cursor + 1000, prevEnd + 300), 100);
+  const Wmin = ceilN(Math.max(cursor + 1000, prevEnd + 300), 100);
+  const W = given ? Math.max(given.widthMm, Wmin) : Wmin;
 
   // ── Drainage sump pit (IPC §712) at the south end of the trench ──
   const trenchX = xPadW - 450;
@@ -432,7 +437,7 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   };
 
   // ── Doors & louvers ──
-  const doors: PumpRoomLayout['doors'] = [{ x: L - 1400, y: 0, widthMm: 1800, wall: 'south' }];
+  const doors: PumpRoomLayout['doors'] = [{ x: given && L > Lmin ? L - 1800 : L - 1400, y: 0, widthMm: 1800, wall: 'south' }];
   const louvers: PumpRoomLayout['louvers'] = [];
   if (hasDiesel) {
     louvers.push({ x: Math.max(900, xPadW - 900), y: 0, widthMm: 1200, wall: 'south', purpose: 'Diesel engine combustion / cooling air intake (NFPA 20 §11.3)' });
@@ -443,7 +448,9 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   const padTop = 0.15;
   const pumpCL = pumpCenterlineHeightM(rated);
   const highLevel = 2.4;
-  const roofSoffit = Math.max(3.5, r3(highLevel + 0.9));
+  const roofSoffitMin = Math.max(3.5, r3(highLevel + 0.9));
+  const Hmin = roofSoffitMin * 1000;
+  const roofSoffit = given ? Math.max(roofSoffitMin, r3(given.clearHeightMm / 1000)) : roofSoffitMin;
   const elevations: PumpRoomLayout['elevations'] = {
     roomFloorM: 0,
     padTopM: padTop,
@@ -599,6 +606,36 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     detail: `${drainCount} 3/4 in drain line(s) (one per pump: ${ctrlDefs.map((d) => d.pumpTag).join(', ')}) carry casing drain, packing-gland drip${main.some((p) => p.driver === 'electric') ? ' and circulation relief discharge' : ''} to the trench centre-line at x = ${trenchX} mm, then to ${sump.tag}`
   });
 
+  const governing: string[] = [];
+  if (given) {
+    if (given.lengthMm < Lmin) {
+      governing.push(
+        `Length ${given.lengthMm} mm < ${Lmin} mm: suction straight run ≥ 10 D (NFPA 20 §4.14.6.3.1) + pump skid + discharge check/isolation valves + header + 1.0 m controller working space (NFPA 70 §110.26)`
+      );
+    }
+    if (given.widthMm < Wmin) {
+      governing.push(
+        `Width ${given.widthMm} mm < ${Wmin} mm: 1.2 m access aisles between pump pads + jockey row${hasDiesel ? ' + fuel tank row' : ''} + 1.0 m north clearance`
+      );
+    }
+    if (given.clearHeightMm < Hmin) {
+      governing.push(`Height ${given.clearHeightMm} mm < ${Hmin} mm: clear height for overhead discharge piping, lifting and ventilation`);
+    }
+  }
+  const fits = governing.length === 0;
+  const fit: PumpRoomFit = { given: !!given, fits, minLengthMm: Lmin, minWidthMm: Wmin, minClearHeightMm: Hmin, governing };
+  if (given) {
+    checks.push({
+      id: 'room-fit',
+      title: 'Pump room fits the drawn area',
+      reference: 'NFPA 20-2019 §4.14.1 / NFPA 70-2020 §110.26',
+      status: fits ? 'pass' : 'fail',
+      detail: fits
+        ? `Drawn ${given.lengthMm} × ${given.widthMm} × ${given.clearHeightMm} mm holds the NFPA 20 layout (minimum ${Lmin} × ${Wmin} × ${Hmin} mm)`
+        : `Drawn ${given.lengthMm} × ${given.widthMm} × ${given.clearHeightMm} mm is too small; minimum ${Lmin} × ${Wmin} × ${Hmin} mm. ${governing.join('; ')}`
+    });
+  }
+
   return {
     lengthMm: L,
     widthMm: W,
@@ -618,6 +655,7 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     penetrations,
     sensingLines,
     drainageSump: sump,
+    fit,
     checks
   };
 }
