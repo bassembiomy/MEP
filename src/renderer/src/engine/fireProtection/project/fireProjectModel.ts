@@ -158,7 +158,7 @@ export function addLevel(
     ...emptyContent(),
     riser: null,
     status: 'draft',
-    generated: { floorPiping: null, stale: false }
+    generated: { floorPiping: null, agents: null, stale: false }
   };
   const levels = sortLevels([...p.levels, level]);
   validateRoofRules(levels);

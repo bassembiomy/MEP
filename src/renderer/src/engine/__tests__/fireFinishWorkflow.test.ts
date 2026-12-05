@@ -23,6 +23,7 @@ import {
 import type { FireProject, Id } from '../fireProtection/project/fireProjectTypes';
 import { assert, assertThrows, rect, text, mmDrawing, buildFixture } from './fireProjectFixture';
 import type { FloorPiping } from '../fireProtection/floor/floorTypes';
+import type { SystemRiser } from '../fireProtection/riser/riserTypes';
 
 const codes = (p: FireProject, id: Id): string => validateLevelForFinish(p, id).map((i) => i.code).sort().join(',');
 
@@ -74,7 +75,7 @@ const codes = (p: FireProject, id: Id): string => validateLevelForFinish(p, id).
     calls.push(levelId);
     return {
       ...proj,
-      levels: proj.levels.map((l) => (l.id === levelId ? { ...l, generated: { floorPiping: { marker: levelId } as unknown as FloorPiping, stale: false } } : l))
+      levels: proj.levels.map((l) => (l.id === levelId ? { ...l, generated: { floorPiping: { marker: levelId } as unknown as FloorPiping, agents: null, stale: false } } : l))
     };
   });
 
@@ -136,10 +137,10 @@ const codes = (p: FireProject, id: Id): string => validateLevelForFinish(p, id).
   let projectCalls = 0;
   const unreg = registerProjectFinishedHook((proj) => {
     projectCalls++;
-    return { ...proj, generated: { riser: { ok: true }, stale: false } };
+    return { ...proj, generated: { riser: { ok: true } as unknown as SystemRiser, stale: false } };
   });
   p = setProjectFinished(p, true);
-  assert(p.status === 'finished' && projectCalls === 1 && (p.generated.riser as { ok: boolean }).ok, 'project finished + hook');
+  assert(p.status === 'finished' && projectCalls === 1 && (p.generated.riser as unknown as { ok: boolean }).ok, 'project finished + hook');
   p = setProjectFinished(p, true);
   assert(projectCalls === 1, 'no-op when already finished');
 

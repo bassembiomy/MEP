@@ -12,6 +12,8 @@
  * Do not change without updating the acceptance tests in engine/__tests__/fireProject*.test.ts.
  */
 import type { FloorPiping, HeadOverrides, RiserPoint, SprinklerHead } from '../floor/floorTypes';
+import type { SystemRiser } from '../riser/riserTypes';
+import type { AgentOverrides, AgentRoomDesign } from '../agent/agentTypes';
 import type { DxfEntity, DxfLayerInfo } from '../../../store/projectStore';
 import type { FireDesignInput, HazardClass, StandpipeSystemType, TankMaterial, TankPlacement } from '../fpTypes';
 
@@ -79,6 +81,8 @@ export interface Room {
   headOverrides?: HeadOverrides;
   /** Set when the room changed while it had manual heads; the UI offers "Regenerate heads". */
   headsStale?: boolean;
+  /** FM-200 / CO2 design overrides (sub-project 5). */
+  agentOverrides?: AgentOverrides;
 }
 
 export interface StairArea {
@@ -106,7 +110,12 @@ export interface Level {
   /** Riser / floor control valve point (sub-project 3); null until generated or placed. Owner levels only. */
   riser: RiserPoint | null;
   /** Filled by sub-project 3 (floor piping); stale when the level was reopened after finishing. */
-  generated: { floorPiping: FloorPiping | null; stale: boolean };
+  generated: {
+    floorPiping: FloorPiping | null;
+    /** FM-200 / CO2 room designs (sub-project 5); null until the level is finished. */
+    agents: AgentRoomDesign[] | null;
+    stale: boolean;
+  };
 }
 
 /**
@@ -178,7 +187,7 @@ export interface FireProject {
   levels: Level[];
   status: ProjectStatus;
   /** Filled by sub-project 4 (main riser, zone valves, system check). */
-  generated: { riser: unknown | null; stale: boolean };
+  generated: { riser: SystemRiser | null; stale: boolean };
 }
 
 /** Content of a level as seen through a typical range: the owner's content, the level's own identity. */
@@ -207,6 +216,8 @@ export interface RoomTypeDef {
   /** Extinguisher zone flags (NFPA 10): energized electrical equipment, delicate electronics. */
   classC: boolean;
   sensitiveElectronics: boolean;
+  /** Persons normally present (NFPA 12-2018 §4.3 / NFPA 2001-2018 §1.5). Default for Room.agentOverrides.normallyOccupied. */
+  normallyOccupied: boolean;
 }
 
 export type FinishIssueCode =
@@ -272,7 +283,11 @@ export type OverlayLayer =
   | 'FP-PIPE-BRANCH'
   | 'FP-REMOTE'
   | 'FP-SIZE'
-  | 'FP-CHECK';
+  | 'FP-CHECK'
+  /** Sub-project 4: standpipes, hose valves, express and drain risers. */
+  | 'FP-STANDPIPE'
+  /** Sub-project 5: FM-200 / CO2 nozzles, cylinders, estimated pipes. */
+  | 'FP-AGENT';
 
 /** Pump room / tank overlay drawn on a level, in that level's drawing units. */
 export interface OverlayPrimitive {

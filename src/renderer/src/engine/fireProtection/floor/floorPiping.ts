@@ -94,5 +94,5 @@ export function generateFloorPiping(p: FireProject, levelId: Id): FloorPiping {
 
 export const floorFinishedHook: FloorFinishedHook = (p, levelId) => ({
   ...p,
-  levels: p.levels.map((l) => (l.id === levelId ? { ...l, generated: { floorPiping: generateFloorPiping(p, levelId), stale: false } } : l))
+  levels: p.levels.map((l) => (l.id === levelId ? { ...l, generated: { ...l.generated, floorPiping: generateFloorPiping(p, levelId), stale: false } } : l))
 });

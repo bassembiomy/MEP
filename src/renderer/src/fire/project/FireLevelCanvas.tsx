@@ -54,6 +54,8 @@ const OVERLAY_COLOR: Record<OverlayLayer, string> = {
   'FP-REMOTE': '#f43f5e',
   'FP-SIZE': '#fde68a',
   'FP-CHECK': '#ff2d2d',
+  'FP-STANDPIPE': '#ef4444',
+  'FP-AGENT': '#a3e635',
   ...FLOOR_OVERLAY_COLOR
 }
 const OVERLAY_FILL: Partial<Record<OverlayLayer, string>> = {
@@ -65,7 +67,8 @@ const OVERLAY_WIDTH: Partial<Record<OverlayLayer, number>> = {
   'FP-MIN': 1.8,
   'FP-PIPE-MAIN': 2.4,
   'FP-PIPE-BRANCH': 1.6,
-  'FP-CHECK': 2.2
+  'FP-CHECK': 2.2,
+  'FP-STANDPIPE': 2.0
 }
 const RISER_COLOR = '#e879f9'
 /** Smallest overlay text height: 150 mm in drawing units (× 1 / metresPerUnit). */

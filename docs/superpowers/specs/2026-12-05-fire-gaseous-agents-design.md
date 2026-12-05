@@ -59,10 +59,10 @@ The design is drawn on the level and on the plan sheet. It is listed in an **Age
 
 - **Fire class:** override, else C when the room type is `classC`, else A.
   - Extinguishing concentrations for HFC-227ea: EC_A = 5.2 %, EC_B (heptane) = 6.7 %.
-  - Minimum design concentrations, rounded to 0.1:
-    - A = 6.2 (6.24 → 6.2; the listing practice of 6.25 is noted);
-    - B = 8.7;
-    - C = 7.0.
+  - Minimum design concentrations (exact, never rounded down — they are minimums):
+    - A = 6.24 %;
+    - B = 8.71 %;
+    - C = 7.02 %.
 - **Quantity:** `W = CF × V / S(Tmin) × C/(100 − C)`, in kg, rounded up to 0.1.
 - **Maximum concentration** at `Tmax` with the supplied agent: `x = (Wsupplied / CF) × S(Tmax) / V`, `Cmax = 100 x / (1 + x)`.
 - **Cylinders.** Generic nominal sizes are 10, 20, 40, 80, 120 and 180 L, with fill between 0.5 and 1.15 kg/L. The smallest count n wins (a single bank of identical cylinders), then the smallest size whose fill per cylinder `W/n` is within that range. `Wsupplied = n × ceil0.1(W/n)`.
@@ -167,7 +167,7 @@ The design is drawn on the level and on the plan sheet. It is listed in an **Age
   - nozzles as circles (r 0.12 m) with an "N" text;
   - the cylinder bank as a rectangle (0.4 m × 0.4 m per cylinder, in a row);
   - pipes as lines with size tags;
-  - a label `FM-200 329.3 kg · 2 × 180 L · 7.0 %` (or `CO2 … kg · n × 45 kg`).
+  - a label `FM-200 330.3 kg · 2 × 180 L · 7.02 %` (or `CO2 … kg · n × 45 kg`).
   - Drawn while the owner level has fresh agents.
 - **Plan sheets FP-111…** also include levels that have agents but no piping, and draw the agent overlay.
 - **FP-109 "GASEOUS SUPPRESSION SCHEDULE"** (NTS): one row per room with level, room, agent, volume, concentration, quantity, cylinders, nozzles, discharge time and status. Below the table: notes and the listed-flow-calculation note.
