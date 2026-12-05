@@ -100,7 +100,7 @@ function assertInvariants(p: FireProject, sr: SystemRiser, label: string): void 
   }
   assert(sr.checks.every((c) => /NFPA/.test(c.reference) && c.detail.length > 10), `${label}: checks cite NFPA`);
   assert(sr.checks.find((c) => c.id === 'sys-zone-demand')!.status === 'pass', `${label}: every zone demand met`);
-  assert(ids.has('sys-booster-space') === sr.zones.length > 1, `${label}: booster-space warn only when zoned`);
+  assert(ids.has('sys-booster-space') === sr.zones.length > 1, `${label}: booster-space check only when zoned`);
   const anyOutletPrv = sr.zones.some((z) => z.elements.some((e) => e.kind !== 'floor-valve' && e.prv));
   assert(sr.drainRiser.sizeIn === (anyOutletPrv ? 3 : 2) && sr.mainDrainIn === 2, `${label}: drain riser ${sr.drainRiser.sizeIn}"`);
 }
@@ -167,7 +167,7 @@ function assertInvariants(p: FireProject, sr: SystemRiser, label: string): void 
   const nextLevel = sr.zones[1].levelIds[0];
   const nextElev = p.levels.find((l) => l.id === nextLevel)!.elevationM;
   assert(z1.topElevationM < nextElev, 'zones are stacked');
-  assert(sr.checks.find((c) => c.id === 'sys-booster-space')!.status === 'warn', 'booster pump space warning');
+  assert(sr.checks.find((c) => c.id === 'sys-booster-space')!.status === 'pass' && /BP-2A/.test(sr.checks.find((c) => c.id === 'sys-booster-space')!.detail), 'booster sets placed in the pump room');
   assert(sr.checks.find((c) => c.id === 'sys-strategy')!.status === 'pass' && /zone/i.test(sr.checks.find((c) => c.id === 'sys-strategy')!.detail), 'strategy explained');
   console.log(`✓ tower 6: ${sr.zones.map((z) => `${z.name} ${z.levelIds.length} levels ${z.pump.tag} ${z.pump.ratedNetPressurePsi} psi`).join(' / ')}`);
 

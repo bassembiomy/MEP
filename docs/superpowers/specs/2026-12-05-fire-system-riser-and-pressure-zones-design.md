@@ -164,3 +164,65 @@ The engine's own `sp-prv`, `sp-drain-riser` and `sp-zone-height` checks describe
 - Per-zone FDCs.
 - Fire department pumper pressure checks.
 - Separate pump sets per zone. The user chose series boosters.
+
+## Addendum: booster pump sets in the pump room (requested 2026-12-05)
+
+The user asked for boosters with a standby pump and the recommended hookups. This replaces the `sys-booster-space` warning.
+
+### Data flow
+
+- `treeToFireInput` passes `input.boosterZones` only when the riser is fresh (project finished, not stale) and has more than one zone. There is one entry per zone above the first: zone index and name, rated flow and rated net pressure (from the riser's zone pump), Σ net and Σ churn of the pumps below, and level names.
+- `generateSystemRiser` ignores `boosterZones`, because the boosters do not change any demand.
+- `designFireProtectionSystem` → `selectBoosterSets(input, pumps)` → `result.boosters`. `designPumpRoom(input, pumps, tank, boosters)` places them.
+
+### Selection (boosterSelector.ts), per zone i
+
+- **Booster pumps:**
+  - BP-iA is the duty pump and BP-iB the standby. Both are electric, with the same model as the main pumps: churn 120 %, 65–70 % at 150 % flow, NEMA motor, controller, and NFPA 20 Table 4.28 sizes. The suction is never 3½".
+  - The rated flow is the system rated flow. The rated net pressure is the riser zone's net.
+  - Controllers BPC-iA and BPC-iB, with a circulation relief valve on each.
+- **Suction:**
+  - at rated flow: `s100 + Σ net below`;
+  - at 150 % flow: `suctionPressureMinPsi + Σ 0.7 × net below`, which must be ≥ 0 psi (NFPA 20 §4.14.3.1);
+  - maximum suction static: `smax + Σ churn below`;
+  - maximum discharge static: that suction static plus the booster's churn.
+- **Jockey JP-Zi**, controller JPC-Zi. Flow as for the main jockey.
+  - **Pressure settings:**
+    - stop = round(Σ churn up to and including zone i + max(0, min static));
+    - start = stop − 10;
+    - BP-iA start = start − 5;
+    - BP-iB start = start − 15.
+  - **Jockey net pressure:** ceil5(stop − (Σ churn below + max(0, min static)) + 10).
+- **Hookups recommended for series units** (NFPA 20-2019 series fire pump units, §4.14; NFPA 14-2019 §7.9):
+  - suction from the lower zone's header through an OS&Y gate valve with a tamper switch, plus a suction gauge;
+  - discharge gauge, check valve and butterfly valve;
+  - a **bypass** around the booster set, sized to the discharge, with a check valve and two OS&Y valves (NFPA 20 §4.14.4). The lower zone's pressure has material value: with the booster off it still feeds the high zone, including from the FDC;
+  - a **flow meter test loop** per zone, returned to the tank;
+  - a ½" **sensing line** per controller with two check valves;
+  - **sequential start:** a booster controller starts only once the pump feeding it is running;
+  - the **zone header** leaves through its own north-wall sleeve to the zone's express riser.
+- **Checks** (`booster-*`, all citing NFPA):
+  - `booster-sets`: pass.
+  - `booster-suction`: pass or fail.
+  - `booster-bypass`: pass.
+  - `booster-sequence`: pass.
+  - `booster-test`: pass.
+  - `booster-pressure-rating`: warn when the maximum discharge static exceeds `systemComponentRatingPsi`.
+  - `booster-power`: warn when the main set relies on a diesel driver, because the booster motors then need a reliable alternate source (NFPA 20 Ch. 9); otherwise pass.
+
+### Layout (designPumpRoom)
+
+- **Pump rows:** after the jockey and fuel rows, one row per booster pump on the main pump x line, 1200 mm aisles, then the zone's jockey row.
+- **Zone headers:** vertical, east of the main header. Header i sits at the previous header's x + max(1500, 2 OS&Y + check + 600 mm).
+- **Piping per booster:**
+  - suction pipe from the source header (main header for zone 2, zone i − 1 header above that), running along the aisle south of the pad and dropping to the suction nozzle;
+  - discharge pipe east to its zone header;
+  - bypass pipe `BYP-Zi` between the two headers, north of the zone's rows;
+  - test pipe `TST-Zi` from the zone header to the tank wall, with a flow meter and a puddle flange.
+- **Controllers** on the east wall. Room length is set from the farthest header; width includes the booster rows.
+- **Outputs:** `PumpRoomLayout.zoneOutlets`, plus a north sleeve per zone header. The room checks (clearance, working space, sensing lines, pump drains, fit) include the boosters.
+
+### Drawings and UI
+
+- FP-101 plan, FP-104 schematic and FP-105 schedules (pump schedule and setpoints) show the boosters. So do the calculation report and the Pumps tab.
+- The riser check `sys-booster-space` becomes `pass`, naming the booster sets.

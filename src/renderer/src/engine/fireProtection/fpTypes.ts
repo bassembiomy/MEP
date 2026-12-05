@@ -266,6 +266,42 @@ export interface FireDesignInput {
    * sprinklered levels have no fresh piping yet: then the larger of the synthetic and the governing case governs.
    */
   floorDemand?: { cases: FloorDemandCase[]; partial: boolean };
+  /**
+   * Pressure zones above the first (sub-project 4 addendum): one series booster set (duty + standby) per entry, placed
+   * in the pump room. Set by treeToFireInput from a fresh SystemRiser; absent = no boosters.
+   */
+  boosterZones?: BoosterZoneInput[];
+}
+
+/** One zone served by a series booster set (zone index ≥ 2). */
+export interface BoosterZoneInput {
+  zoneIndex: number;
+  zoneName: string;
+  ratedFlowGpm: number;
+  /** The zone pump's rated net pressure from the system riser, psi. */
+  ratedNetPressurePsi: number;
+  /** Σ rated net / Σ churn of the pumps below (suction side), psi. */
+  netBelowPsi: number;
+  churnBelowPsi: number;
+  levelNames: string[];
+}
+
+/** Series booster set of one pressure zone (NFPA 14-2019 §7.9; NFPA 20-2019 series fire pump units). */
+export interface BoosterSetSelection {
+  zoneIndex: number;
+  zoneName: string;
+  /** [BP-iA duty, BP-iB standby], electric. Controllers BPC-iA / BPC-iB. */
+  pumps: FirePumpSelection[];
+  /** JP-Zi with controller JPC-Zi. */
+  jockey: JockeyPumpSelection;
+  setpoints: PressureSetpoints;
+  suctionPressureAtRatedPsi: number;
+  suctionPressureAt150Psi: number;
+  maxSuctionStaticPsi: number;
+  maxDischargeStaticPsi: number;
+  bypassSizeIn: number;
+  zoneMainSizeIn: number;
+  checks: DesignCheck[];
 }
 
 /** One floor / sprinkler-system demand at its floor control valve outlet (sub-project 3). */
@@ -844,6 +880,8 @@ export interface PumpRoomLayout {
   headerX: number;
   /** Point where the system discharge main leaves the room. */
   systemOutlet: { x: number; y: number; sizeIn: number };
+  /** Booster zone headers leaving the room (one per booster set, north wall). */
+  zoneOutlets: { zoneIndex: number; x: number; y: number; sizeIn: number }[];
   penetrations: WallPenetration[];
   sensingLines: SensingLine[];
   drainageSump: DrainageSumpDesign;
@@ -872,6 +910,8 @@ export interface FireDesignResult {
   standpipe: StandpipeSystemDesign | null;
   /** Present when input.extinguishers is given. */
   extinguishers: ExtinguisherSystemDesign | null;
+  /** Series booster sets, one per input.boosterZones entry ([] when none). */
+  boosters: BoosterSetSelection[];
   checks: DesignCheck[]; // all checks concatenated
   standardsReferences: { code: string; edition: string; scope: string }[];
 }

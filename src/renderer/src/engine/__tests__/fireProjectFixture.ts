@@ -14,7 +14,8 @@ import {
   addRoom,
   addStairArea,
   addSystem,
-  makeTypical
+  makeTypical,
+  setFloorFinished
 } from '../fireProtection/project/fireProjectModel';
 
 export function assert(condition: boolean, message: string): void {
@@ -154,4 +155,31 @@ export function buildFixture(): Fixture {
   sys(roof, { kind: 'standpipe' });
 
   return { project: p, ids: { b1, gf, l1, l2, l3, roof } };
+}
+
+/**
+ * n storeys of ftf m (Ground Floor, Level 1 typical for Level 2 … Level n−1), roof at n·ftf; office 20 × 20 m and
+ * stair ST-1 (serves the roof) on every level, one wet sprinkler system and a standpipe. Every level finished.
+ * Requires the floor-piping Floor finished hook to be registered by the caller.
+ */
+export function buildTower(n: number, ftf: number): { project: FireProject; levelIds: Id[]; roofId: Id } {
+  let p = createFireProject({ name: 'Tower', number: 'T-1', designer: 'QA' });
+  const levelIds: Id[] = [];
+  for (let i = 0; i < n; i++) {
+    const r = addLevel(p, { name: i === 0 ? 'Ground Floor' : `Level ${i}`, elevationM: i * ftf, floorToFloorM: ftf });
+    p = r.project;
+    levelIds.push(r.id);
+  }
+  const rf = addLevel(p, { name: 'Roof', elevationM: n * ftf, floorToFloorM: 0, isRoof: true });
+  p = rf.project;
+  for (const id of [levelIds[0], levelIds[1], rf.id]) {
+    p = setDrawing(p, id, mmDrawing('x.dxf', [wall(rect(0, 0, 30000, 24000)), text(1, 1, 'X')]));
+    p = addRoom(p, id, { polygon: rect(0, 0, 20000, 20000), roomTypeId: id === rf.id ? 'mechanical' : 'office' }).project;
+    p = addStairArea(p, id, { polygon: rect(25000, 0, 4000, 6000), tag: 'ST-1', servesRoof: true }).project;
+    p = addSystem(p, id, { kind: 'sprinkler', systemType: 'wet' }).project;
+    p = addSystem(p, id, { kind: 'standpipe' }).project;
+  }
+  if (n > 2) p = makeTypical(p, levelIds[1], levelIds.slice(2));
+  for (const id of [levelIds[0], levelIds[1], rf.id]) p = setFloorFinished(p, id, true);
+  return { project: p, levelIds: [...levelIds, rf.id], roofId: rf.id };
 }
