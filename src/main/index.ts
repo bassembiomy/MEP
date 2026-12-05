@@ -252,6 +252,49 @@ app.whenReady().then(() => {
     return await exportDwg(payload.dxf, res.filePath, converter)
   })
 
+  // Fire project file (.mepfire): save (with a dialog when no path is known yet) and open
+  ipcMain.handle(
+    'fire:save-project',
+    async (event, payload: { json: string; suggestedName: string; path?: string }) => {
+      try {
+        let target = payload.path
+        if (!target) {
+          const win = BrowserWindow.fromWebContents(event.sender)
+          const opts = {
+            title: 'Save fire project',
+            defaultPath: payload.suggestedName.replace(/\.mepfire$/i, '') + '.mepfire',
+            filters: [{ name: 'MEP fire project', extensions: ['mepfire'] }]
+          }
+          const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
+          if (res.canceled || !res.filePath) return { ok: false, error: 'cancelled' }
+          target = res.filePath
+        }
+        await fs.promises.writeFile(target, payload.json, 'utf-8')
+        return { ok: true, path: target }
+      } catch (err: any) {
+        return { ok: false, error: err?.message ?? String(err) }
+      }
+    }
+  )
+
+  ipcMain.handle('fire:open-project', async (event) => {
+    try {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const opts = {
+        title: 'Open fire project',
+        filters: [{ name: 'MEP fire project', extensions: ['mepfire'] }],
+        properties: ['openFile' as const]
+      }
+      const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+      if (res.canceled || res.filePaths.length === 0) return { ok: false, error: 'cancelled' }
+      const path = res.filePaths[0]
+      const json = await fs.promises.readFile(path, 'utf-8')
+      return { ok: true, path, json }
+    } catch (err: any) {
+      return { ok: false, error: err?.message ?? String(err) }
+    }
+  })
+
   ipcMain.handle('hvac:load-catalogs-custom', async (_, type: 'decorative' | 'ducted') => {
     const win = BrowserWindow.getFocusedWindow()
     if (!win) return null

@@ -1,0 +1,383 @@
+/**
+ * Fire project store: wraps the pure model functions (engine/fireProtection/project) for the UI.
+ * Every action catches model errors into `lastError`, so a refused operation never crashes the app.
+ */
+import { create } from 'zustand'
+import type { DxfEntity, DxfLayerInfo } from './projectStore'
+import { useFireProtectionStore } from './fireProtectionStore'
+import type { FireDesignInput } from '../engine/fireProtection/fpTypes'
+import type {
+  BuildingInfo,
+  FireProject,
+  FireSystem,
+  Id,
+  NewFireSystem,
+  StairArea
+} from '../engine/fireProtection/project/fireProjectTypes'
+import * as M from '../engine/fireProtection/project/fireProjectModel'
+import { treeToFireInput } from '../engine/fireProtection/project/treeToFireInput'
+import {
+  parseFireProjectFile,
+  serializeFireProject
+} from '../engine/fireProtection/project/projectFile'
+import { parseDxfText } from '../engine/dxfParser'
+import { parseDwgBuffer } from '../engine/dwgParser'
+import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO'
+
+export type SelectionKind = 'project' | 'pumpRoom' | 'level' | 'room' | 'stair' | 'system'
+export interface Selection {
+  kind: SelectionKind
+  levelId?: Id
+  id?: Id
+}
+export type FireTool = 'select' | 'pan' | 'room' | 'stair' | 'calibrate'
+
+interface FireProjectState {
+  project: FireProject
+  selection: Selection
+  tool: FireTool
+  filePath: string | null
+  dirty: boolean
+  lastError: string | null
+
+  select: (s: Selection) => void
+  setTool: (t: FireTool) => void
+  clearError: () => void
+  setError: (msg: string) => void
+
+  newProject: () => void
+  updateInfo: (patch: Partial<FireProject['info']>) => void
+  updateBuilding: (patch: Partial<BuildingInfo>) => void
+
+  addLevel: (spec: { name: string; elevationM: number; floorToFloorM?: number; isRoof?: boolean }) => Id | null
+  updateLevel: (levelId: Id, patch: Parameters<typeof M.updateLevel>[2]) => void
+  removeLevel: (levelId: Id) => void
+  makeTypical: (ownerId: Id, coveredIds: Id[]) => void
+  removeFromTypical: (levelId: Id) => void
+
+  importDrawing: (levelId: Id, file: File) => Promise<void>
+  calibrate: (
+    levelId: Id,
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    realLengthM: number
+  ) => void
+  confirmScale: (levelId: Id) => void
+
+  addRoom: (levelId: Id, spec: { polygon: number[]; name?: string; roomTypeId?: string }) => Id | null
+  updateRoom: (levelId: Id, roomId: Id, patch: M.RoomPatch) => void
+  removeRoom: (levelId: Id, roomId: Id) => void
+  addStairArea: (
+    levelId: Id,
+    spec: { polygon: number[]; tag?: string; servesRoof?: boolean }
+  ) => Id | null
+  updateStairArea: (
+    levelId: Id,
+    stairId: Id,
+    patch: Partial<Pick<StairArea, 'tag' | 'polygon' | 'servesRoof'>>
+  ) => void
+  removeStairArea: (levelId: Id, stairId: Id) => void
+
+  addSystem: (target: Id | 'pumpRoom', spec: NewFireSystem) => Id | null
+  removeSystem: (target: Id | 'pumpRoom', systemId: Id) => void
+  renameSystem: (target: Id | 'pumpRoom', systemId: Id, name: string) => void
+
+  setFloorFinished: (levelId: Id, finished: boolean) => void
+  setProjectFinished: (finished: boolean) => void
+
+  saveProject: (saveAs?: boolean) => Promise<void>
+  openProject: () => Promise<void>
+}
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+const AUTO_LAYER_COLORS = [
+  '#94a3b8',
+  '#38bdf8',
+  '#34d399',
+  '#fbbf24',
+  '#f87171',
+  '#c084fc',
+  '#f472b6',
+  '#a78bfa',
+  '#4ade80'
+]
+
+export function buildLayers(entities: DxfEntity[]): DxfLayerInfo[] {
+  const layers = new Map<string, DxfLayerInfo>()
+  let colorIdx = 0
+  for (const ent of entities) {
+    const name = ent.layer || '0'
+    let l = layers.get(name)
+    if (!l) {
+      l = {
+        name,
+        color: ent.color || AUTO_LAYER_COLORS[colorIdx % AUTO_LAYER_COLORS.length],
+        visible: true,
+        count: 0
+      }
+      layers.set(name, l)
+      colorIdx++
+    }
+    l.count++
+  }
+  return [...layers.values()]
+}
+
+/** Install / clear the tree → engine-input resolver and recompute the fire design. */
+function syncResolver(project: FireProject): void {
+  const fire = useFireProtectionStore.getState()
+  if (project.levels.length > 0) {
+    fire.setInputResolver((input: FireDesignInput) =>
+      treeToFireInput({ ...useFireProjectStore.getState().project, settings: input })
+    )
+  } else {
+    fire.setInputResolver(null)
+  }
+  fire.setInput({})
+}
+
+export const useFireProjectStore = create<FireProjectState>((set, get) => {
+  /** Run a model operation; on success commit the new project, on failure show the error. */
+  const apply = (fn: (p: FireProject) => FireProject): boolean => {
+    try {
+      const next = fn(get().project)
+      set({ project: next, dirty: true, lastError: null })
+      syncResolver(next)
+      return true
+    } catch (e) {
+      set({ lastError: errMsg(e) })
+      return false
+    }
+  }
+  /** Same, for operations that also return an id. */
+  const applyWithId = (fn: (p: FireProject) => { project: FireProject; id: Id }): Id | null => {
+    try {
+      const r = fn(get().project)
+      set({ project: r.project, dirty: true, lastError: null })
+      syncResolver(r.project)
+      return r.id
+    } catch (e) {
+      set({ lastError: errMsg(e) })
+      return null
+    }
+  }
+
+  return {
+    project: M.createFireProject(),
+    selection: { kind: 'project' },
+    tool: 'select',
+    filePath: null,
+    dirty: false,
+    lastError: null,
+
+    select: (selection) => set({ selection }),
+    setTool: (tool) => set({ tool }),
+    clearError: () => set({ lastError: null }),
+    setError: (lastError) => set({ lastError }),
+
+    newProject: () => {
+      const project = M.createFireProject()
+      set({
+        project,
+        selection: { kind: 'project' },
+        tool: 'select',
+        filePath: null,
+        lastError: null
+      })
+      syncResolver(project)
+      set({ dirty: false })
+    },
+
+    updateInfo: (patch) => {
+      const project = get().project
+      const next = { ...project, info: { ...project.info, ...patch } }
+      set({ project: next, dirty: true })
+      // The engine form mirrors the project identity fields.
+      const sync: Partial<FireDesignInput> = {}
+      if (patch.name !== undefined) sync.projectName = patch.name
+      if (patch.number !== undefined) sync.projectNumber = patch.number
+      if (patch.designer !== undefined) sync.designer = patch.designer
+      if (Object.keys(sync).length > 0) useFireProtectionStore.getState().setInput(sync)
+    },
+    updateBuilding: (patch) => {
+      const project = get().project
+      const next = { ...project, building: { ...project.building, ...patch } }
+      set({ project: next, dirty: true })
+      syncResolver(next)
+    },
+
+    addLevel: (spec) => {
+      const id = applyWithId((p) => M.addLevel(p, spec))
+      if (id) set({ selection: { kind: 'level', levelId: id } })
+      return id
+    },
+    updateLevel: (levelId, patch) => {
+      apply((p) => M.updateLevel(p, levelId, patch))
+    },
+    removeLevel: (levelId) => {
+      if (apply((p) => M.removeLevel(p, levelId))) set({ selection: { kind: 'project' } })
+    },
+    makeTypical: (ownerId, coveredIds) => {
+      apply((p) => M.makeTypical(p, ownerId, coveredIds))
+    },
+    removeFromTypical: (levelId) => {
+      apply((p) => M.removeFromTypical(p, levelId))
+    },
+
+    importDrawing: async (levelId, file) => {
+      try {
+        const lower = file.name.toLowerCase()
+        const isDwg = lower.endsWith('.dwg')
+        if (!isDwg && !lower.endsWith('.dxf')) {
+          throw new Error('Choose a .dxf or .dwg drawing file.')
+        }
+        const parsed = isDwg
+          ? await parseDwgBuffer(new Uint8Array(await file.arrayBuffer()))
+          : parseDxfText(await file.text())
+        if (parsed.entities.length === 0) throw new Error('The drawing contains no supported entities.')
+        apply((p) =>
+          M.setDrawing(p, levelId, {
+            fileName: file.name,
+            sourceFormat: isDwg ? 'dwg' : 'dxf',
+            entities: parsed.entities,
+            layers: buildLayers(parsed.entities),
+            insUnits: parsed.insUnits ?? null
+          })
+        )
+      } catch (e) {
+        set({ lastError: `Could not import the drawing: ${errMsg(e)}` })
+      }
+    },
+    calibrate: (levelId, a, b, realLengthM) => {
+      apply((p) => M.calibrateLevel(p, levelId, a, b, realLengthM))
+    },
+    confirmScale: (levelId) => {
+      apply((p) => M.confirmScale(p, levelId))
+    },
+
+    addRoom: (levelId, spec) => {
+      const id = applyWithId((p) => M.addRoom(p, levelId, spec))
+      if (id) set({ selection: { kind: 'room', levelId, id } })
+      return id
+    },
+    updateRoom: (levelId, roomId, patch) => {
+      apply((p) => M.updateRoom(p, levelId, roomId, patch))
+    },
+    removeRoom: (levelId, roomId) => {
+      if (apply((p) => M.removeRoom(p, levelId, roomId))) set({ selection: { kind: 'level', levelId } })
+    },
+    addStairArea: (levelId, spec) => {
+      const id = applyWithId((p) => M.addStairArea(p, levelId, spec))
+      if (id) set({ selection: { kind: 'stair', levelId, id } })
+      return id
+    },
+    updateStairArea: (levelId, stairId, patch) => {
+      apply((p) => M.updateStairArea(p, levelId, stairId, patch))
+    },
+    removeStairArea: (levelId, stairId) => {
+      if (apply((p) => M.removeStairArea(p, levelId, stairId))) set({ selection: { kind: 'level', levelId } })
+    },
+
+    addSystem: (target, spec) => {
+      const id = applyWithId((p) => M.addSystem(p, target, spec))
+      if (id) set({ selection: { kind: 'system', levelId: target === 'pumpRoom' ? undefined : target, id } })
+      return id
+    },
+    removeSystem: (target, systemId) => {
+      if (apply((p) => M.removeSystem(p, target, systemId))) {
+        set({ selection: target === 'pumpRoom' ? { kind: 'pumpRoom' } : { kind: 'level', levelId: target } })
+      }
+    },
+    renameSystem: (target, systemId, name) => {
+      apply((p) => {
+        const rename = (systems: FireSystem[]): FireSystem[] =>
+          systems.map((s) => (s.id === systemId ? ({ ...s, name } as FireSystem) : s))
+        if (target === 'pumpRoom') {
+          return { ...p, pumpRoom: { ...p.pumpRoom, systems: rename(p.pumpRoom.systems) } }
+        }
+        const l = p.levels.find((x) => x.id === target)
+        if (!l) throw new M.FireProjectError(`Unknown level "${target}".`)
+        if (l.typicalOf !== null) {
+          throw new M.FireProjectError(`Level "${l.name}" is covered by a typical floor and is read-only.`)
+        }
+        if (l.status === 'finished') {
+          throw new M.FireProjectError(`Level "${l.name}" is finished; untick Floor finished to edit it.`)
+        }
+        return { ...p, levels: p.levels.map((x) => (x.id === target ? { ...x, systems: rename(x.systems) } : x)) }
+      })
+    },
+
+    setFloorFinished: (levelId, finished) => {
+      apply((p) => M.setFloorFinished(p, levelId, finished))
+    },
+    setProjectFinished: (finished) => {
+      apply((p) => M.setProjectFinished(p, finished))
+    },
+
+    saveProject: async (saveAs) => {
+      try {
+        const st = get()
+        const settings = useFireProtectionStore.getState().input
+        const project: FireProject = {
+          ...st.project,
+          settings: {
+            ...settings,
+            projectName: st.project.info.name,
+            projectNumber: st.project.info.number,
+            designer: st.project.info.designer
+          }
+        }
+        const res = await saveProjectFile(
+          serializeFireProject(project),
+          project.info.name || 'fire-project',
+          saveAs ? null : st.filePath
+        )
+        if (res.ok) {
+          set({ project, filePath: res.path ?? st.filePath, dirty: false, lastError: null })
+        } else if (res.error !== 'cancelled') {
+          set({ lastError: `Could not save the project: ${res.error ?? 'unknown error'}` })
+        }
+      } catch (e) {
+        set({ lastError: `Could not save the project: ${errMsg(e)}` })
+      }
+    },
+    openProject: async () => {
+      try {
+        const res = await openProjectFile()
+        if (!res.ok) {
+          if (res.error !== 'cancelled') set({ lastError: `Could not open the project: ${res.error ?? 'unknown error'}` })
+          return
+        }
+        const project = parseFireProjectFile(res.json ?? '')
+        const settings: FireDesignInput = {
+          ...project.settings,
+          projectName: project.info.name,
+          projectNumber: project.info.number,
+          designer: project.info.designer
+        }
+        set({
+          project,
+          selection: { kind: 'project' },
+          tool: 'select',
+          filePath: res.path ?? null,
+          lastError: null
+        })
+        syncResolver(project)
+        useFireProtectionStore.getState().replaceProjectSettings(settings)
+        set({ dirty: false })
+      } catch (e) {
+        set({ lastError: errMsg(e) })
+      }
+    }
+  }
+})
+
+// Editing the engine form (hazard, pump set, tank, ...) makes the project dirty as well.
+useFireProtectionStore.subscribe((s, prev) => {
+  if (s.input !== prev.input && !useFireProjectStore.getState().dirty) {
+    useFireProjectStore.setState({ dirty: true })
+  }
+})

@@ -15,6 +15,12 @@ declare global {
         dxf: string,
         suggestedName: string
       ) => Promise<{ ok: boolean; converter?: string; converterPath?: string; outputPath?: string; error?: string }>
+      saveFireProject?: (payload: {
+        json: string
+        suggestedName: string
+        path?: string
+      }) => Promise<{ ok: boolean; path?: string; error?: string }>
+      openFireProject?: () => Promise<{ ok: boolean; path?: string; json?: string; error?: string }>
     }
   }
 }

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useFireProtectionStore, type FireView } from '../store/fireProtectionStore'
 import { useShallow } from 'zustand/react/shallow'
+import { useFireProjectStore } from '../store/fireProjectStore'
 import type { FireDesignInput, FireDesignResult } from '../engine/fireProtection/fpTypes'
 import { LEARNING_EXAMPLE_INPUT } from '../engine/fireProtection/learningExample'
 import { HAZARD_DESIGN } from '../engine/fireProtection/standards/nfpa13'
@@ -57,6 +58,7 @@ const open = (view: FireView): StepAction => ({
 })
 
 const VIEW_LABEL: Record<FireView, string> = {
+  project: 'Project',
   learning: 'Learning',
   drawings: 'Drawings',
   calc: 'Hydraulic Calc',
@@ -524,7 +526,7 @@ export const LearningPanel: React.FC = () => {
     setInput,
     setActiveView,
     setActiveSheet,
-    loadLearningExample
+    loadLearningExample: loadExampleRaw
   } = useFireProtectionStore(
     useShallow((s) => ({
       result: s.result,
@@ -538,6 +540,18 @@ export const LearningPanel: React.FC = () => {
     }))
   )
   const [visited, setVisited] = React.useState<Set<number>>(() => new Set([0]))
+  // The example replaces the form inputs; a project tree would override them, so start a new project first.
+  const loadLearningExample = (): void => {
+    const proj = useFireProjectStore.getState()
+    if (proj.project.levels.length > 0) {
+      const ok = window.confirm(
+        'Loading the learning example starts a new empty fire project and discards the current project tree. Continue?'
+      )
+      if (!ok) return
+      proj.newProject()
+    }
+    loadExampleRaw()
+  }
 
   const stepIndex = Math.min(Math.max(learningStep, 0), STEPS.length - 1)
   const step = STEPS[stepIndex]

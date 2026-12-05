@@ -8,6 +8,7 @@ import type { Drawing } from '../engine/fireProtection/drawing/drawingTypes'
 
 export type Discipline = 'hvac' | 'fire'
 export type FireView =
+  | 'project'
   | 'learning'
   | 'drawings'
   | 'calc'
@@ -25,8 +26,16 @@ interface Computed {
   error: string | null
 }
 
-function compute(input: FireDesignInput): Computed {
+/**
+ * Optional transform applied to the form input before every calculation. The fire project tree installs
+ * one so the NFPA engines are driven by the tree-derived input (treeToFireInput).
+ */
+type InputResolver = (input: FireDesignInput) => FireDesignInput
+let inputResolver: InputResolver | null = null
+
+function compute(rawInput: FireDesignInput): Computed {
   try {
+    const input = inputResolver ? inputResolver(rawInput) : rawInput
     const result = designFireProtectionSystem(input)
     const drawing = generateFireDrawings(result)
     return { result, drawing, error: null }
@@ -56,6 +65,10 @@ interface FireProtectionState extends Computed {
   setLearningStep: (i: number) => void
   /** Replace the current design with the learning example project. */
   loadLearningExample: () => void
+  /** Install (or clear with null) the resolver that derives the engine input from the project tree. */
+  setInputResolver: (fn: InputResolver | null) => void
+  /** Replace the form input with saved project settings (no learning example involved). */
+  replaceProjectSettings: (input: FireDesignInput) => void
 }
 
 export const useFireProtectionStore = create<FireProtectionState>((set, get) => {
@@ -87,7 +100,7 @@ export const useFireProtectionStore = create<FireProtectionState>((set, get) => 
     drawing: null,
     error: null,
     pending: false,
-    activeView: 'drawings',
+    activeView: 'project',
     activeSheet: 0,
     setDiscipline: (discipline) => {
       set({ discipline })
@@ -103,6 +116,10 @@ export const useFireProtectionStore = create<FireProtectionState>((set, get) => 
     reset: () => replaceInput(DEFAULT_FIRE_INPUT),
     learningStep: 0,
     setLearningStep: (learningStep) => set({ learningStep }),
-    loadLearningExample: () => replaceInput(LEARNING_EXAMPLE_INPUT)
+    loadLearningExample: () => replaceInput(LEARNING_EXAMPLE_INPUT),
+    setInputResolver: (fn) => {
+      inputResolver = fn
+    },
+    replaceProjectSettings: (input) => replaceInput(structuredClone(input))
   }
 })
