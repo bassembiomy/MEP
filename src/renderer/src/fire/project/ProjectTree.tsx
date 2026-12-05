@@ -5,6 +5,7 @@ import {
   Building2,
   Check,
   Circle,
+  Container,
   Cylinder,
   Flame,
   Layers,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useFireProjectStore } from '../../store/fireProjectStore'
+import { useFireProtectionStore } from '../../store/fireProtectionStore'
 import { resolveLevel } from '../../engine/fireProtection/project/fireProjectModel'
 import type {
   FireProject,
@@ -25,7 +27,8 @@ import type {
   Level,
   LevelStatus,
   NewFireSystem,
-  ProjectStatus
+  ProjectStatus,
+  RectPlacement
 } from '../../engine/fireProtection/project/fireProjectTypes'
 import { btnGhost, btnPrimary, ConfirmDialog, inputCls, Modal, ValueDialog } from './Dialogs'
 
@@ -367,8 +370,19 @@ export const ProjectTree: React.FC = () => {
     })
   }
 
+  const tankMaterial = useFireProtectionStore((s) =>
+    project.tank && s.result ? s.result.tank.material : null
+  )
+  const rectLabel = (levelId: Id | null, rect: RectPlacement | null): string =>
+    rect && levelId
+      ? `${levelById(levelId)?.name ?? '?'} · ${rect.lengthM.toFixed(1)} × ${rect.widthM.toFixed(1)} m`
+      : 'not drawn'
+
   const selectedTarget: MenuTarget | null =
-    selection.kind === 'pumpRoom' || (selection.kind === 'system' && !selection.levelId)
+    selection.kind === 'pumpRoom' ||
+    selection.kind === 'pumpRoomRect' ||
+    selection.kind === 'tank' ||
+    (selection.kind === 'system' && !selection.levelId)
       ? { kind: 'pumpRoom' }
       : selection.kind !== 'project' && selection.levelId
         ? { kind: 'level', levelId: selection.levelId }
@@ -607,8 +621,12 @@ export const ProjectTree: React.FC = () => {
         <NodeRow
           testId="tree-pumproom"
           depth={1}
-          selected={selection.kind === 'pumpRoom'}
-          onSelect={() => select({ kind: 'pumpRoom' })}
+          selected={selection.kind === 'pumpRoom' || selection.kind === 'pumpRoomRect'}
+          onSelect={() =>
+            project.pumpRoom.rect && project.pumpRoom.levelId
+              ? select({ kind: 'pumpRoomRect', levelId: project.pumpRoom.levelId })
+              : select({ kind: 'pumpRoom' })
+          }
           onMenu={(e) => openMenu(e, { kind: 'pumpRoom' })}
           onAdd={(e) => openAddMenu(e, { kind: 'pumpRoom' })}
           addTitle="Add system to the pump room"
@@ -616,7 +634,29 @@ export const ProjectTree: React.FC = () => {
         >
           <Cylinder size={12} className="text-neutral-400 shrink-0" />
           <span>Pump Room</span>
+          <span
+            className="text-[10px] text-neutral-500 font-mono truncate"
+            data-testid="tree-pumproom-dims"
+          >
+            {rectLabel(project.pumpRoom.levelId, project.pumpRoom.rect)}
+          </span>
         </NodeRow>
+        {project.tank && (
+          <NodeRow
+            testId="tree-tank"
+            depth={2}
+            selected={selection.kind === 'tank'}
+            onSelect={() => select({ kind: 'tank', levelId: project.tank!.levelId })}
+            onMenu={(e) => openMenu(e, { kind: 'pumpRoom' })}
+          >
+            <Container size={12} className="text-sky-400 shrink-0" />
+            <span className="truncate">Fire water tank</span>
+            <span className="text-[10px] text-neutral-500 font-mono truncate">
+              {rectLabel(project.tank.levelId, project.tank.rect)}
+              {tankMaterial ? ` · ${tankMaterial}` : ''}
+            </span>
+          </NodeRow>
+        )}
         {renderSystems(project.pumpRoom.systems, 'pumpRoom', 2)}
 
         {levelsDesc.length === 0 && (
@@ -645,6 +685,8 @@ export const ProjectTree: React.FC = () => {
                 selected={
                   selection.kind !== 'project' &&
                   selection.kind !== 'pumpRoom' &&
+                  selection.kind !== 'pumpRoomRect' &&
+                  selection.kind !== 'tank' &&
                   selection.levelId === l.id
                 }
                 onSelect={() => select({ kind: 'level', levelId: l.id })}

@@ -12,6 +12,7 @@ import type {
   FireSystem,
   Id,
   NewFireSystem,
+  RectPlacement,
   StairArea
 } from '../engine/fireProtection/project/fireProjectTypes'
 import * as M from '../engine/fireProtection/project/fireProjectModel'
@@ -24,13 +25,14 @@ import { parseDxfText } from '../engine/dxfParser'
 import { parseDwgBuffer } from '../engine/dwgParser'
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO'
 
-export type SelectionKind = 'project' | 'pumpRoom' | 'level' | 'room' | 'stair' | 'system'
+export type SelectionKind =
+  'project' | 'pumpRoom' | 'pumpRoomRect' | 'tank' | 'level' | 'room' | 'stair' | 'system'
 export interface Selection {
   kind: SelectionKind
   levelId?: Id
   id?: Id
 }
-export type FireTool = 'select' | 'pan' | 'room' | 'stair' | 'calibrate'
+export type FireTool = 'select' | 'pan' | 'room' | 'stair' | 'calibrate' | 'pumproom' | 'tank'
 
 interface FireProjectState {
   project: FireProject
@@ -89,6 +91,14 @@ interface FireProjectState {
   addSystem: (target: Id | 'pumpRoom', spec: NewFireSystem) => Id | null
   removeSystem: (target: Id | 'pumpRoom', systemId: Id) => void
   renameSystem: (target: Id | 'pumpRoom', systemId: Id, name: string) => void
+
+  /** Pump room / tank drawn on a level (one of each per project). */
+  setPumpRoom: (levelId: Id, rect: RectPlacement) => void
+  updatePumpRoom: (patch: Parameters<typeof M.updatePumpRoom>[1]) => void
+  removePumpRoom: () => void
+  setTank: (levelId: Id, rect: RectPlacement, opts?: Parameters<typeof M.setTank>[3]) => void
+  updateTank: (patch: Parameters<typeof M.updateTank>[1]) => void
+  removeTank: () => void
 
   setFloorFinished: (levelId: Id, finished: boolean) => void
   setProjectFinished: (finished: boolean) => void
@@ -332,6 +342,31 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
           levels: p.levels.map((x) => (x.id === target ? { ...x, systems: rename(x.systems) } : x))
         }
       })
+    },
+
+    setPumpRoom: (levelId, rect) => {
+      if (apply((p) => M.setPumpRoom(p, levelId, rect)))
+        set({ selection: { kind: 'pumpRoomRect', levelId } })
+    },
+    updatePumpRoom: (patch) => {
+      apply((p) => M.updatePumpRoom(p, patch))
+    },
+    removePumpRoom: () => {
+      const levelId = get().project.pumpRoom.levelId ?? undefined
+      if (apply((p) => M.removePumpRoom(p)))
+        set({ selection: levelId ? { kind: 'level', levelId } : { kind: 'pumpRoom' } })
+    },
+    setTank: (levelId, rect, opts) => {
+      if (apply((p) => M.setTank(p, levelId, rect, opts)))
+        set({ selection: { kind: 'tank', levelId } })
+    },
+    updateTank: (patch) => {
+      apply((p) => M.updateTank(p, patch))
+    },
+    removeTank: () => {
+      const levelId = get().project.tank?.levelId
+      if (apply((p) => M.removeTank(p)))
+        set({ selection: levelId ? { kind: 'level', levelId } : { kind: 'project' } })
     },
 
     setFloorFinished: (levelId, finished) => {

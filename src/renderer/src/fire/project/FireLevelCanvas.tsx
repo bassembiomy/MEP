@@ -10,6 +10,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Circle, Layer, Line, Shape, Stage, Text } from 'react-konva'
 import { useShallow } from 'zustand/react/shallow'
 import { useFireProjectStore } from '../../store/fireProjectStore'
+import { useFireProtectionStore } from '../../store/fireProtectionStore'
+import { pumpRoomOverlay, rectCorners } from '../../engine/fireProtection/project/pumpRoomPlacement'
 import { findRoomType } from '../../engine/fireProtection/project/roomTypes'
 import {
   pointInPolygon,
@@ -19,11 +21,56 @@ import {
 } from '../../engine/fireProtection/project/levelGeometry'
 import type { DxfEntity } from '../../store/projectStore'
 import type { HazardClass } from '../../engine/fireProtection/fpTypes'
-import type { Id, Room, StairArea } from '../../engine/fireProtection/project/fireProjectTypes'
+import type {
+  Id,
+  OverlayLayer,
+  OverlayPrimitive,
+  RectPlacement,
+  Room,
+  StairArea
+} from '../../engine/fireProtection/project/fireProjectTypes'
 import { useLevelEditState } from './levelEditState'
-import { ValueDialog } from './Dialogs'
+import { ConfirmDialog, ValueDialog } from './Dialogs'
 
 const SNAP_PX = 8
+const OVERLAY_COLOR: Record<OverlayLayer, string> = {
+  'FP-ROOM': '#f5f5f5',
+  'FP-EQUIP': '#fb923c',
+  'FP-PIPE-SUCTION': '#3b82f6',
+  'FP-PIPE-DISCHARGE': '#ef4444',
+  'FP-PIPE-TEST': '#22c55e',
+  'FP-PIPE-DRAIN': '#22d3ee',
+  'FP-PIPE-SENSING': '#facc15',
+  'FP-VALVE': '#e879f9',
+  'FP-TANK': '#38bdf8',
+  'FP-DIM': '#9ca3af',
+  'FP-MIN': '#ef4444'
+}
+/** Smallest overlay text height: 150 mm in drawing units (× 1 / metresPerUnit). */
+const MIN_TEXT_M = 0.15
+
+/** Rect from three clicks: c0, c1 (angle + length), then a point whose signed perpendicular distance is the width. */
+function rectFromClicks(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  c: { x: number; y: number },
+  mpu: number
+): RectPlacement | null {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy)
+  if (len * mpu < 0.05) return null
+  const ux = dx / len
+  const uy = dy / len
+  const vx = -uy
+  const vy = ux
+  const w = (c.x - a.x) * vx + (c.y - a.y) * vy
+  if (Math.abs(w) * mpu < 0.05) return null
+  // a negative width flips the origin so the stored rect stays anticlockwise
+  const origin = w < 0 ? { x: a.x + w * vx, y: a.y + w * vy } : { x: a.x, y: a.y }
+  return { origin, angleRad: Math.atan2(dy, dx), lengthM: len * mpu, widthM: Math.abs(w) * mpu }
+}
+
 const HAZARD_FILL: Record<HazardClass, string> = {
   light: '#22c55e33',
   'ordinary-1': '#eab30833',
@@ -122,7 +169,8 @@ export const FireLevelCanvas: React.FC<{
   levelId: Id
   hiddenLayers: Set<string>
   fitSignal: number
-}> = ({ levelId, hiddenLayers, fitSignal }) => {
+  showOverlay: boolean
+}> = ({ levelId, hiddenLayers, fitSignal, showOverlay }) => {
   const {
     tool,
     setTool,
@@ -134,7 +182,12 @@ export const FireLevelCanvas: React.FC<{
     updateStairArea,
     removeRoom,
     removeStairArea,
-    calibrate
+    calibrate,
+    setPumpRoom,
+    setTank,
+    removePumpRoom,
+    removeTank,
+    project
   } = useFireProjectStore(
     useShallow((s) => ({
       tool: s.tool,
@@ -147,9 +200,15 @@ export const FireLevelCanvas: React.FC<{
       updateStairArea: s.updateStairArea,
       removeRoom: s.removeRoom,
       removeStairArea: s.removeStairArea,
-      calibrate: s.calibrate
+      calibrate: s.calibrate,
+      setPumpRoom: s.setPumpRoom,
+      setTank: s.setTank,
+      removePumpRoom: s.removePumpRoom,
+      removeTank: s.removeTank,
+      project: s.project
     }))
   )
+  const fireResult = useFireProtectionStore((s) => s.result)
   const edit = useLevelEditState(levelId)
   const resolved = edit.resolved
   const drawing = resolved?.drawing ?? null
@@ -157,6 +216,39 @@ export const FireLevelCanvas: React.FC<{
   const stairs = useMemo(() => resolved?.stairAreas ?? [], [resolved])
   const mpu = drawing?.metresPerUnit ?? 0.001
   const canEdit = !edit.locked && !!drawing
+  /** Pump room / tank placement: owner level with a drawing, project not finished (a finished floor is fine). */
+  const canPlace = !edit.covered && !!drawing && project.status !== 'finished'
+  const roomRect = useMemo(
+    () =>
+      project.pumpRoom.rect && project.pumpRoom.levelId === levelId
+        ? rectCorners(project.pumpRoom.rect, mpu)
+        : null,
+    [project.pumpRoom, levelId, mpu]
+  )
+  const tankRect = useMemo(
+    () =>
+      project.tank && project.tank.levelId === levelId ? rectCorners(project.tank.rect, mpu) : null,
+    [project.tank, levelId, mpu]
+  )
+  const overlay = useMemo((): OverlayPrimitive[] => {
+    if (!showOverlay || !fireResult || (!project.pumpRoom.rect && !project.tank)) return []
+    try {
+      return pumpRoomOverlay(project, fireResult).filter((p) => p.levelId === levelId)
+    } catch {
+      return []
+    }
+  }, [showOverlay, fireResult, project, levelId])
+  const overlayShapes = useMemo(() => {
+    const m = new Map<string, { layer: OverlayLayer; dashed: boolean; prims: OverlayPrimitive[] }>()
+    for (const p of overlay) {
+      if (p.kind === 'text') continue
+      const key = `${p.layer}|${p.dashed ? 1 : 0}`
+      const g = m.get(key)
+      if (g) g.prims.push(p)
+      else m.set(key, { layer: p.layer, dashed: !!p.dashed, prims: [p] })
+    }
+    return [...m.entries()]
+  }, [overlay])
 
   const containerRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -168,6 +260,11 @@ export const FireLevelCanvas: React.FC<{
   const dragRef = useRef<Drag | null>(null)
   const [calPts, setCalPts] = useState<Vec[]>([])
   const [pendingCal, setPendingCal] = useState<{ a: Vec; b: Vec } | null>(null)
+  const [rectPts, setRectPts] = useState<Vec[]>([])
+  const [pendingRect, setPendingRect] = useState<{
+    kind: 'pumproom' | 'tank'
+    rect: RectPlacement
+  } | null>(null)
   const [spaceDown, setSpaceDown] = useState(false)
   const panRef = useRef<{ sx: number; sy: number; view: View } | null>(null)
   const [panning, setPanning] = useState(false)
@@ -241,6 +338,7 @@ export const FireLevelCanvas: React.FC<{
     setScope(scopeKey)
     setDraft([])
     setCalPts([])
+    setRectPts([])
     setDrag(null)
     setCursor(null)
   }
@@ -303,14 +401,32 @@ export const FireLevelCanvas: React.FC<{
   )
 
   const otherPolys = useCallback(
-    (): number[][] => [...rooms.map((r) => r.polygon), ...stairs.map((s) => s.polygon)],
-    [rooms, stairs]
+    (): number[][] => [
+      ...rooms.map((r) => r.polygon),
+      ...stairs.map((s) => s.polygon),
+      ...(roomRect ? [roomRect] : []),
+      ...(tankRect ? [tankRect] : [])
+    ],
+    [rooms, stairs, roomRect, tankRect]
   )
 
   // ------------------------------------------------------------------ hit testing
   const hitTest = useCallback(
-    (w: Vec): { kind: 'room' | 'stair'; id: Id } | null => {
-      let best: { kind: 'room' | 'stair'; id: Id; area: number } | null = null
+    (w: Vec): { kind: 'room' | 'stair' | 'pumpRoomRect' | 'tank'; id: Id } | null => {
+      let best: {
+        kind: 'room' | 'stair' | 'pumpRoomRect' | 'tank'
+        id: Id
+        area: number
+      } | null = null
+      for (const [kind, poly] of [
+        ['pumpRoomRect', roomRect],
+        ['tank', tankRect]
+      ] as const) {
+        if (poly && pointInPolygon(w.x, w.y, poly)) {
+          const a = polygonArea(poly)
+          if (!best || a < best.area) best = { kind, id: '', area: a }
+        }
+      }
       for (const r of rooms) {
         if (r.polygon.length >= 6 && pointInPolygon(w.x, w.y, r.polygon)) {
           const a = polygonArea(r.polygon)
@@ -325,7 +441,7 @@ export const FireLevelCanvas: React.FC<{
       }
       return best
     },
-    [rooms, stairs]
+    [rooms, stairs, roomRect, tankRect]
   )
 
   const selectedPoly = useMemo((): { target: 'room' | 'stair'; id: Id; poly: number[] } | null => {
@@ -378,6 +494,12 @@ export const FireLevelCanvas: React.FC<{
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
+  const commitRect = (kind: 'pumproom' | 'tank', rect: RectPlacement): void => {
+    if (kind === 'pumproom') setPumpRoom(levelId, rect)
+    else setTank(levelId, rect)
+    setTool('select')
+  }
+
   const onMouseDown = (e: React.MouseEvent): void => {
     containerRef.current?.focus()
     const p = local(e)
@@ -405,6 +527,28 @@ export const FireLevelCanvas: React.FC<{
       if (draft.length >= 2 && Math.hypot((lx - pt.x) * view.zoom, (ly - pt.y) * view.zoom) < 1)
         return
       setDraft([...draft, pt.x, pt.y])
+      return
+    }
+
+    if (tool === 'pumproom' || tool === 'tank') {
+      if (!canPlace) return
+      const { pt } = snap(w, otherPolys())
+      if (rectPts.length === 0) {
+        setRectPts([pt])
+        return
+      }
+      if (Math.hypot((rectPts[0].x - pt.x) * view.zoom, (rectPts[0].y - pt.y) * view.zoom) < 1)
+        return
+      if (rectPts.length === 1) {
+        setRectPts([rectPts[0], pt])
+        return
+      }
+      const rect = rectFromClicks(rectPts[0], rectPts[1], pt, mpu)
+      if (!rect) return
+      setRectPts([])
+      const exists = tool === 'pumproom' ? !!project.pumpRoom.rect : !!project.tank
+      if (exists) setPendingRect({ kind: tool, rect })
+      else commitRect(tool, rect)
       return
     }
 
@@ -464,7 +608,9 @@ export const FireLevelCanvas: React.FC<{
       setDrag({ ...dg, poly, moved: true })
       return
     }
-    if (tool === 'room' || tool === 'stair' || tool === 'calibrate') {
+    if (tool === 'pumproom' || tool === 'tank') {
+      setCursor(snap(w, otherPolys()))
+    } else if (tool === 'room' || tool === 'stair' || tool === 'calibrate') {
       setCursor(snap(w, tool === 'calibrate' ? [] : otherPolys().concat([draft])))
     } else if (cursor) {
       setCursor(null)
@@ -506,8 +652,21 @@ export const FireLevelCanvas: React.FC<{
     if (e.key === 'Escape') {
       setDraft([])
       setCalPts([])
+      setRectPts([])
       setDrag(null)
       if (tool !== 'select') setTool('select')
+      return
+    }
+    if (
+      (e.key === 'Delete' || e.key === 'Backspace') &&
+      tool === 'select' &&
+      canPlace &&
+      selection.levelId === levelId &&
+      (selection.kind === 'pumpRoomRect' || selection.kind === 'tank')
+    ) {
+      e.preventDefault()
+      if (selection.kind === 'pumpRoomRect') removePumpRoom()
+      else removeTank()
       return
     }
     if (
@@ -662,9 +821,15 @@ export const FireLevelCanvas: React.FC<{
         ? calPts.length === 0
           ? 'Click the first point of a known distance.'
           : 'Click the second point.'
-        : tool === 'select'
-          ? 'Click a room or stair to select it; drag its vertices; Delete removes it. Wheel zooms, middle-mouse / Space drags.'
-          : 'Drag to pan, wheel to zoom.'
+        : tool === 'pumproom' || tool === 'tank'
+          ? rectPts.length === 0
+            ? `Click the first corner of the ${tool === 'tank' ? 'tank' : 'pump room'}. Snaps to drawing endpoints.`
+            : rectPts.length === 1
+              ? 'Click along one wall (sets the angle and the length).'
+              : 'Click on the opposite side (sets the width) - Esc cancels.'
+          : tool === 'select'
+            ? 'Click a room, stair, the pump room or the tank to select it; drag its vertices; Delete removes it. Wheel zooms, middle-mouse / Space drags.'
+            : 'Drag to pan, wheel to zoom.'
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -765,6 +930,55 @@ export const FireLevelCanvas: React.FC<{
                   !!selectedPoly && selectedPoly.id === r.id
                 )
               )}
+              {(
+                [
+                  ['pumpRoomRect', roomRect, '#f5f5f5'],
+                  ['tank', tankRect, '#38bdf8']
+                ] as const
+              ).map(([kind, poly, color]) =>
+                poly ? (
+                  <Shape
+                    key={`rect-${kind}`}
+                    listening={false}
+                    fill={`${color}14`}
+                    stroke={color}
+                    strokeWidth={
+                      (selection.kind === kind && selection.levelId === levelId ? 3 : 1.6) /
+                      view.zoom
+                    }
+                    sceneFunc={(ctx, shape) => {
+                      ctx.beginPath()
+                      tracePath(ctx, poly)
+                      ctx.fillStrokeShape(shape)
+                    }}
+                  />
+                ) : null
+              )}
+              {overlayShapes.map(([key, g]) => (
+                <Shape
+                  key={`ov-${key}`}
+                  listening={false}
+                  stroke={OVERLAY_COLOR[g.layer]}
+                  strokeWidth={(g.layer === 'FP-MIN' ? 1.8 : 1.2) / view.zoom}
+                  dash={g.dashed ? [6 / view.zoom, 4 / view.zoom] : undefined}
+                  sceneFunc={(ctx, shape) => {
+                    ctx.beginPath()
+                    for (const p of g.prims) {
+                      if (p.kind === 'circle' && p.center) {
+                        const r = p.radius ?? 0
+                        ctx.moveTo(p.center.x + r, p.center.y)
+                        ctx.arc(p.center.x, p.center.y, r, 0, Math.PI * 2)
+                      } else if (p.points && p.points.length >= 4) {
+                        ctx.moveTo(p.points[0], p.points[1])
+                        for (let i = 2; i + 1 < p.points.length; i += 2)
+                          ctx.lineTo(p.points[i], p.points[i + 1])
+                        if (p.kind === 'polygon') ctx.closePath()
+                      }
+                    }
+                    ctx.fillStrokeShape(shape)
+                  }}
+                />
+              ))}
             </Layer>
             <Layer listening={false}>
               {rooms.map((r) =>
@@ -793,6 +1007,68 @@ export const FireLevelCanvas: React.FC<{
                     />
                   )
                 })}
+              {overlay.map((p, i) => {
+                if (p.kind !== 'text' || !p.center || !p.text) return null
+                const hu = Math.max(p.height ?? 0, MIN_TEXT_M / mpu)
+                const px = Math.min(hu * view.zoom, 48)
+                if (px < 5) return null
+                const c = toScreen(p.center.x, p.center.y)
+                const width = p.text.length * px * 0.62
+                return (
+                  <Text
+                    key={`ot-${i}`}
+                    listening={false}
+                    x={c.x - width / 2}
+                    y={c.y - px / 2}
+                    width={width}
+                    align="center"
+                    text={p.text}
+                    fontSize={px}
+                    fill={OVERLAY_COLOR[p.layer]}
+                    shadowColor="#000"
+                    shadowBlur={3}
+                    shadowOpacity={0.9}
+                  />
+                )
+              })}
+              {(tool === 'pumproom' || tool === 'tank') &&
+                rectPts.length > 0 &&
+                cursor &&
+                (() => {
+                  const a = rectPts[0]
+                  const pts =
+                    rectPts.length === 1
+                      ? [a.x, a.y, cursor.pt.x, cursor.pt.y]
+                      : (() => {
+                          const r = rectFromClicks(a, rectPts[1], cursor.pt, mpu)
+                          return r
+                            ? [...rectCorners(r, mpu), ...rectCorners(r, mpu).slice(0, 2)]
+                            : [a.x, a.y, rectPts[1].x, rectPts[1].y]
+                        })()
+                  const screen = chunkToScreen(pts, toScreen)
+                  return (
+                    <Line
+                      points={screen}
+                      stroke={tool === 'tank' ? '#38bdf8' : '#f5f5f5'}
+                      strokeWidth={1.5}
+                      dash={[5, 4]}
+                      listening={false}
+                    />
+                  )
+                })()}
+              {rectPts.map((pt, i) => {
+                const s = toScreen(pt.x, pt.y)
+                return (
+                  <Circle
+                    key={`rp-${i}`}
+                    x={s.x}
+                    y={s.y}
+                    radius={4}
+                    fill="#f97316"
+                    listening={false}
+                  />
+                )
+              })}
               {draftScreen.length >= 2 && (
                 <Line
                   points={draftScreen}
@@ -888,6 +1164,22 @@ export const FireLevelCanvas: React.FC<{
       <div className="text-[10px] text-neutral-500 px-1" data-testid="canvas-hint">
         {hint}
       </div>
+      {pendingRect && (
+        <ConfirmDialog
+          title={pendingRect.kind === 'tank' ? 'Replace tank' : 'Replace pump room'}
+          message={`Replace the existing ${pendingRect.kind === 'tank' ? 'tank' : 'pump room'}?`}
+          confirmLabel="Replace"
+          onCancel={() => {
+            setPendingRect(null)
+            setTool('select')
+          }}
+          onConfirm={() => {
+            const pr = pendingRect
+            setPendingRect(null)
+            commitRect(pr.kind, pr.rect)
+          }}
+        />
+      )}
       {pendingCal && (
         <ValueDialog
           title="Calibrate scale"

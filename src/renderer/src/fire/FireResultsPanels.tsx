@@ -453,10 +453,38 @@ export const PumpsPanel: React.FC<R> = ({ result }) => {
 
 // ───────────────────────── Tank ─────────────────────────
 
+const FitLine: React.FC<{ testId: string; fits: boolean; text: string }> = ({
+  testId,
+  fits,
+  text
+}) => (
+  <div
+    data-testid={testId}
+    className={`xl:col-span-2 text-xs rounded-xl border px-3 py-2 ${
+      fits
+        ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
+        : 'text-red-400 bg-red-500/10 border-red-500/30'
+    }`}
+  >
+    {text}
+  </div>
+)
+
 export const TankPanel: React.FC<R> = ({ result }) => {
   const t = result.tank
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      {t.fit.given && (
+        <FitLine
+          testId="tank-panel-fit"
+          fits={t.fit.fits}
+          text={
+            t.fit.fits
+              ? `Fits the drawn tank space (effective depth ${f(t.fit.requiredEffectiveDepthM, 2)} m of max ${f(t.fit.maxEffectiveDepthM, 2)} m). ${t.materialReason}`
+              : `Does not fit the drawn tank space: needs at least ${f(t.fit.minFootprintM2, 1)} m² at ${f(t.fit.maxEffectiveDepthM, 2)} m effective depth.`
+          }
+        />
+      )}
       <Card title="Tank dimensions">
         <KV
           rows={[
@@ -536,6 +564,17 @@ export const PumpRoomPanel: React.FC<R> = ({ result }) => {
   const e = r.elevations
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      {r.fit.given && (
+        <FitLine
+          testId="room-panel-fit"
+          fits={r.fit.fits}
+          text={
+            r.fit.fits
+              ? `Fits the drawn pump room (NFPA 20 minimum ${f(r.fit.minLengthMm / 1000, 2)} x ${f(r.fit.minWidthMm / 1000, 2)} m).`
+              : `Does not fit the drawn pump room: minimum ${f(r.fit.minLengthMm / 1000, 2)} x ${f(r.fit.minWidthMm / 1000, 2)} m. ${r.fit.governing.join('; ')}`
+          }
+        />
+      )}
       <Card title="Room dimensions">
         <KV
           rows={[

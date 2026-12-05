@@ -186,17 +186,38 @@ export const ProjectNodeView: React.FC = () => {
   )
 }
 
-export const PumpRoomView: React.FC = () => (
-  <div
-    className="bg-neutral-900 border border-neutral-850 rounded-2xl p-6 flex items-center gap-3"
-    data-testid="pumproom-view"
-  >
-    <Cylinder size={20} className="text-neutral-500 shrink-0" />
-    <span className="text-sm text-neutral-400">
-      Pump room layout on the drawing is designed in the next stage.
-    </span>
-  </div>
-)
+export const PumpRoomView: React.FC = () => {
+  const systems = useFireProjectStore((s) => s.project.pumpRoom.systems)
+  return (
+    <div
+      className="bg-neutral-900 border border-neutral-850 rounded-2xl p-6 flex flex-col gap-3"
+      data-testid="pumproom-view"
+    >
+      <div className="flex items-center gap-3">
+        <Cylinder size={20} className="text-neutral-500 shrink-0" />
+        <span className="text-sm text-neutral-400">
+          Select a level and use the Pump room tool to draw the pump room; the NFPA 20 layout is
+          fitted inside it.
+        </span>
+      </div>
+      {systems.length > 0 && (
+        <ul
+          className="text-[11px] text-neutral-400 flex flex-col gap-1"
+          data-testid="pumproom-systems"
+        >
+          {systems.map((s) => (
+            <li key={s.id}>
+              {s.name}
+              {s.kind === 'sprinkler' && s.autoAdded
+                ? ' (added automatically, NFPA 20 pump room protection)'
+                : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
 
 export const LevelView: React.FC<{ levelId: Id }> = ({ levelId }) => {
   const { setFloorFinished, project } = useFireProjectStore(
@@ -205,6 +226,7 @@ export const LevelView: React.FC<{ levelId: Id }> = ({ levelId }) => {
   const edit = useLevelEditState(levelId)
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const [fitSignal, setFitSignal] = useState(0)
+  const [showOverlay, setShowOverlay] = useState(true)
   const [confirmReopen, setConfirmReopen] = useState(false)
   if (!edit.level || !edit.resolved) return null
   const issues = edit.covered ? [] : validateLevelForFinish(project, levelId)
@@ -229,8 +251,15 @@ export const LevelView: React.FC<{ levelId: Id }> = ({ levelId }) => {
           })
         }
         onFit={() => setFitSignal((n) => n + 1)}
+        showOverlay={showOverlay}
+        onToggleOverlay={() => setShowOverlay((v) => !v)}
       />
-      <FireLevelCanvas levelId={levelId} hiddenLayers={hidden} fitSignal={fitSignal} />
+      <FireLevelCanvas
+        levelId={levelId}
+        hiddenLayers={hidden}
+        fitSignal={fitSignal}
+        showOverlay={showOverlay}
+      />
       <div className="bg-neutral-900 border border-neutral-850 rounded-2xl p-4 flex flex-col gap-2">
         {edit.covered ? (
           <div className="text-[11px] text-neutral-400" data-testid="floor-covered-note">

@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react'
 import {
+  Container,
   Crosshair,
+  Eye,
   Hand,
   Layers,
   MousePointer2,
@@ -8,6 +10,7 @@ import {
   Ruler,
   Square,
   Stamp,
+  Warehouse,
   Upload
 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
@@ -15,12 +18,27 @@ import { useFireProjectStore, type FireTool } from '../../store/fireProjectStore
 import type { Id } from '../../engine/fireProtection/project/fireProjectTypes'
 import { useLevelEditState } from './levelEditState'
 
-const TOOLS: { id: FireTool; label: string; icon: React.ReactNode; needsEdit: boolean }[] = [
+const TOOLS: {
+  id: FireTool
+  label: string
+  icon: React.ReactNode
+  needsEdit: boolean
+  /** Pump room / tank tools: need an owner level with a drawing and an open project (a finished floor is fine). */
+  placement?: boolean
+}[] = [
   { id: 'select', label: 'Select', icon: <MousePointer2 size={13} />, needsEdit: false },
   { id: 'pan', label: 'Pan', icon: <Hand size={13} />, needsEdit: false },
   { id: 'room', label: 'Room', icon: <Square size={13} />, needsEdit: true },
   { id: 'stair', label: 'Stair', icon: <Stamp size={13} />, needsEdit: true },
-  { id: 'calibrate', label: 'Calibrate', icon: <Ruler size={13} />, needsEdit: true }
+  { id: 'calibrate', label: 'Calibrate', icon: <Ruler size={13} />, needsEdit: true },
+  {
+    id: 'pumproom',
+    label: 'Pump room',
+    icon: <Warehouse size={13} />,
+    needsEdit: false,
+    placement: true
+  },
+  { id: 'tank', label: 'Tank', icon: <Container size={13} />, needsEdit: false, placement: true }
 ]
 
 export const LevelToolbar: React.FC<{
@@ -28,23 +46,44 @@ export const LevelToolbar: React.FC<{
   hiddenLayers: Set<string>
   onToggleLayer: (name: string) => void
   onFit: () => void
-}> = ({ levelId, hiddenLayers, onToggleLayer, onFit }) => {
-  const { tool, setTool, importDrawing } = useFireProjectStore(
-    useShallow((s) => ({ tool: s.tool, setTool: s.setTool, importDrawing: s.importDrawing }))
+  showOverlay: boolean
+  onToggleOverlay: () => void
+}> = ({ levelId, hiddenLayers, onToggleLayer, onFit, showOverlay, onToggleOverlay }) => {
+  const { tool, setTool, importDrawing, projectFinished } = useFireProjectStore(
+    useShallow((s) => ({
+      tool: s.tool,
+      setTool: s.setTool,
+      importDrawing: s.importDrawing,
+      projectFinished: s.project.status === 'finished'
+    }))
   )
   const edit = useLevelEditState(levelId)
   const fileRef = useRef<HTMLInputElement>(null)
   const [layersOpen, setLayersOpen] = useState(false)
 
   const noDrawingReason = 'Import a DXF/DWG drawing for this level first.'
-  const reasonFor = (needsEdit: boolean): string => {
+  const placementReason = (): string => {
+    if (edit.covered) return edit.lockReason
+    if (projectFinished)
+      return 'Project finished: untick Project finished to place the pump room or tank.'
+    if (!edit.hasDrawing) return noDrawingReason
+    return ''
+  }
+  const reasonFor = (needsEdit: boolean, placement?: boolean): string => {
+    if (placement) return placementReason()
     if (!needsEdit) return ''
     if (edit.locked) return edit.lockReason
     if (!edit.hasDrawing) return noDrawingReason
     return ''
   }
   const layers = edit.resolved?.drawing?.layers ?? []
-  const anyReason = edit.locked ? edit.lockReason : !edit.hasDrawing ? noDrawingReason : ''
+  const anyReason = edit.locked
+    ? edit.lockReason
+    : !edit.hasDrawing
+      ? noDrawingReason
+      : projectFinished
+        ? 'Project finished: untick Project finished to place the pump room or tank.'
+        : ''
 
   return (
     <div className="flex flex-col gap-2" data-testid="level-toolbar">
@@ -73,7 +112,7 @@ export const LevelToolbar: React.FC<{
         />
         <span className="w-px h-5 bg-neutral-800" />
         {TOOLS.map((t) => {
-          const reason = reasonFor(t.needsEdit)
+          const reason = reasonFor(t.needsEdit, t.placement)
           const disabled = reason !== ''
           return (
             <button
@@ -95,6 +134,20 @@ export const LevelToolbar: React.FC<{
           )
         })}
         <span className="w-px h-5 bg-neutral-800" />
+        <button
+          type="button"
+          data-testid="toggle-overlay"
+          aria-pressed={showOverlay}
+          title="Show / hide the pump room and tank overlay"
+          onClick={onToggleOverlay}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            showOverlay
+              ? 'bg-neutral-800 border border-neutral-600 text-neutral-100'
+              : 'bg-neutral-950 border border-neutral-800 text-neutral-500'
+          }`}
+        >
+          <Eye size={13} /> Pump room overlay
+        </button>
         <button
           type="button"
           data-testid="fit-view"

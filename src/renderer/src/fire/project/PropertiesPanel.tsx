@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React from 'react'
 import { Lock, SlidersHorizontal } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useFireProjectStore } from '../../store/fireProjectStore'
@@ -16,6 +16,8 @@ import type {
   ResolvedLevel
 } from '../../engine/fireProtection/project/fireProjectTypes'
 import { btnGhost, inputCls } from './Dialogs'
+import { CommitInput, Field } from './propFields'
+import { PumpRoomRectProps, TankProps } from './PumpRoomTankProps'
 
 const HAZARD_OPTIONS: { value: HazardClass; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -30,47 +32,6 @@ const PROTECTION_OPTIONS: { value: ProtectionKind; label: string }[] = [
   { value: 'co2', label: 'CO2' },
   { value: 'none', label: 'None' }
 ]
-
-const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <label className="flex flex-col gap-1 text-[10px] font-bold text-neutral-500 uppercase">
-    {label}
-    {children}
-  </label>
-)
-
-/** Text / number input that commits on blur or Enter (so half-typed numbers are never sent to the model). */
-const CommitInput: React.FC<{
-  value: string | number
-  numeric?: boolean
-  disabled?: boolean
-  testId?: string
-  onCommit: (v: string) => void
-}> = ({ value, numeric, disabled, testId, onCommit }) => {
-  const [v, setV] = useState(String(value))
-  const [prev, setPrev] = useState(value)
-  if (prev !== value) {
-    setPrev(value)
-    setV(String(value))
-  }
-  const commit = (): void => {
-    if (v !== String(value)) onCommit(v)
-  }
-  return (
-    <input
-      type={numeric ? 'number' : 'text'}
-      step={numeric ? 'any' : undefined}
-      data-testid={testId}
-      className={inputCls}
-      value={v}
-      disabled={disabled}
-      onChange={(e) => setV(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') commit()
-      }}
-    />
-  )
-}
 
 const OverrideRow: React.FC<{
   label: string
@@ -122,6 +83,8 @@ export const PropertiesPanel: React.FC = () => {
     selection.kind === 'level' ||
     selection.kind === 'room' ||
     selection.kind === 'stair' ||
+    selection.kind === 'pumpRoomRect' ||
+    selection.kind === 'tank' ||
     selection.kind === 'system'
       ? selection.levelId
       : undefined
@@ -174,6 +137,10 @@ export const PropertiesPanel: React.FC = () => {
         stage.
       </div>
     )
+  } else if (selection.kind === 'pumpRoomRect') {
+    body = <PumpRoomRectProps />
+  } else if (selection.kind === 'tank') {
+    body = <TankProps />
   } else if (level && resolved && selection.kind === 'level') {
     const r = resolved
     body = (
@@ -476,9 +443,11 @@ export const PropertiesPanel: React.FC = () => {
           ? 'Stair area'
           : selection.kind === 'system'
             ? 'System'
-            : selection.kind === 'pumpRoom'
+            : selection.kind === 'pumpRoom' || selection.kind === 'pumpRoomRect'
               ? 'Pump room'
-              : 'Properties'
+              : selection.kind === 'tank'
+                ? 'Fire water tank'
+                : 'Properties'
 
   return (
     <div
