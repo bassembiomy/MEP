@@ -58,8 +58,8 @@ assert(!!fp && fp.systems.length > 0, 'L1 has floor piping');
   // Heads at their drawing-unit coordinates (no scaling or shift)
   const head = fp.systems[0].nodes.find((n) => n.kind === 'head')!;
   assert(
-    d.entities.some((e) => e.kind === 'circle' && e.layer === 'FP-SPKR' && near(e.cx, head.x, 1e-6) && near(e.cy, head.y, 1e-6)),
-    'sprinkler circle at the head position in drawing units'
+    d.entities.some((e) => e.kind === 'insert' && e.layer === 'FP-SPKR' && /^FP-SPK-/.test(e.block) && near(e.x, head.x, 1e-6) && near(e.y, head.y, 1e-6)),
+    'sprinkler block insert at the head position in drawing units'
   );
   // Room outline: closed polyline equal to the room polygon
   const room = l1.rooms[0];

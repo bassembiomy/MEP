@@ -1,17 +1,17 @@
 /**
- * FP-201 — Fire protection system riser diagram (NTS): level lines with name and FFL, the pump room at the bottom with
- * FP-1 and the series booster pumps, a band per pressure zone, one vertical riser per stair tag (express risers dashed),
- * hose valves with PRV tags, a floor control valve assembly per floor valve with its test-and-drain line to the drain
- * riser, the main drain and FDC at the base, and a per-level pressure table.
+ * FP-201 — Fire protection system riser diagram (NTS), a symbol schematic: level markers with name and FFL, the pump room
+ * at the bottom with FP-1 and the series booster pumps, a band per pressure zone, one vertical riser per stair tag (express
+ * risers dashed) with an OS&Y isolation valve at its base, 2-1/2" hose valves per outlet, a floor control valve assembly in
+ * elevation per floor valve (OS&Y + tamper switch, waterflow switch, gauge, inspector's test and drain to the drain riser;
+ * gauge, PRV, gauge and relief valve only where that floor valve has a PRV), the FDC branch (FDC, ball drip, check valve)
+ * and the main drain at the base, and a per-level pressure table.
  * NFPA 14-2019 §7.2, §7.9, §7.11; NFPA 13-2019 §16.9–§16.11; NFPA 20-2019.
  */
 import type { FireProject, Id } from '../project/fireProjectTypes';
 import type { SystemRiser } from '../riser/riserTypes';
 import { levelTag } from '../floor/valveTrim';
 import { fractionTag } from '../riser/systemRiser';
-import { hoseValve } from './symbols';
 import { type Ctx, FRAME, PX, PY, drawNotes, drawTable, notesHeight, sheetTitle } from './sheetKit';
-import { prvSymbol } from './sheetStandpipe';
 
 /** Everything the sheet needs: the fresh riser plus the project levels (name, FFL) bottom-up. */
 export interface SystemRiserSheetData {
@@ -86,7 +86,8 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
   levels.forEach((l, i) => {
     const y = yOf(i);
     ln('FP-LEVL', X_LEVEL0, y, X_LEVEL1 - 40, y);
-    tx(22, y, th, `${l.name}  ${l.elevationM >= 0 ? '+' : '-'}${Math.abs(l.elevationM).toFixed(3)}`, 'left', 'FP-LEVL');
+    tx(22, y, th, l.name, 'left', 'FP-LEVL');
+    b.insert('FP-LEVEL', X(X_LEVEL0 - 2), Y(y), 0, { TAG: levelTag(l.name), REMARKS: `${l.elevationM >= 0 ? '+' : '-'}${Math.abs(l.elevationM).toFixed(3)}` }, S * (pitch >= 7 ? 1 : 0.8));
   });
 
   // zone bands
@@ -114,17 +115,10 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
   });
   tx(X_LEVEL0 + 3, 28, 1.9, `PUMP CENTRE LINE ${sr.pumpCLElevationM.toFixed(2)} M  SUCTION ${psi(sr.suction.at100Psi)} PSI @ RATED, MAX STATIC ${psi(sr.suction.maxStaticPsi)} PSI`);
 
-  // main drain and FDC at the base
+  // main drain at the base; the FDC branch (FDC, ball drip, check valve to the header) is drawn with the header below
   const xDrainOut = X_LEVEL0 + 214;
   ln('FP-PIPE-DRAN', xDrainOut, yHdr - 6, xDrainOut + 24, yHdr - 6);
   tx(xDrainOut + 26, yHdr - 6, 2.0, `${sr.mainDrainIn}" MAIN DRAIN`);
-  if (sr.fdc) {
-    const fx = X_LEVEL1 - 28;
-    b.rect('FP-EQPM', X(fx), Y(yHdr + 6), 10 * S, 7 * S);
-    tx(fx + 5, yHdr + 9.5, 1.7, 'FDC', 'center');
-    tx(fx + 5, yHdr + 3.3, 1.6, `${sr.fdc.inlets} x ${sr.fdc.inletSizeIn}" INLETS`, 'center');
-    ln('FP-PIPE-DISC', fx, yHdr + 9.5, fx - 4, yHdr + 9.5);
-  }
 
   // ── risers ─────────────────────────────────────────────────────────────────────────────────
   const stacks = sr.standpipes;
@@ -132,13 +126,30 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
   const zoneOfLevel = new Map<Id, number>();
   sr.zones.forEach((z, zi) => z.levelIds.forEach((id) => zoneOfLevel.set(id, zi)));
   const xStart = 250;
-  const stackW = Math.max(14, Math.min(5 * nZ + 26, (X_LEVEL1 - 52 - xStart) / Math.max(stacks.length, 1)));
+  const stackW = Math.max(14, Math.min(5 * nZ + 26, (X_LEVEL1 - 100 - xStart) / Math.max(stacks.length, 1)));
   const xr = (k: number, zi: number): number => xStart + k * stackW + zi * 5;
   const xDrain = 128;
 
+  // FDC branch at the right end of the header: FDC, then the ball drip, then the check valve whose arrow points to the riser;
+  // no valve between the FDC and the check valve (NFPA 14-2019 §6.4)
+  const xHdrEnd = stacks.length > 0 ? xr(stacks.length - 1, nZ - 1) : xStart;
+  const xFdc = X_LEVEL1 - 16;
+  const xChk = xFdc - 30;
+  const xBd = xFdc - 15;
+  const sz = (inch: number): string => fractionTag(inch);
   if (stacks.length > 0) {
     ln('FP-PIPE-DISC', X_LEVEL0 + 190, yHdr, xr(stacks.length - 1, nZ - 1) + 0, yHdr);
     ln('FP-PIPE-DISC', X_LEVEL0 + 190, yHdr, X_LEVEL0 + 190, 56);
+  }
+  if (sr.fdc) {
+    const fsz = sz(sr.fdc.inletSizeIn);
+    ln('FP-PIPE-DISC', xHdrEnd, yHdr, xChk - 2.5, yHdr);
+    b.insert('FP-VLV-CHK', X(xChk), Y(yHdr), 180, { TAG: 'CV-FDC', SIZE: fsz }, S);
+    ln('FP-PIPE-DISC', xChk + 2.5, yHdr, xBd - 1.5, yHdr);
+    b.insert('FP-VLV-BALLDRIP', X(xBd), Y(yHdr), 180, { TAG: 'BD-FDC', SIZE: '3/4"' }, S);
+    ln('FP-PIPE-DISC', xBd + 1.5, yHdr, xFdc - 5, yHdr);
+    b.insert('FP-DEV-FDC-WALL', X(xFdc), Y(yHdr), 180, { TAG: 'FDC', SIZE: fsz, REMARKS: `${sr.fdc.inlets} x ${fractionTag(2.5)} INLETS` }, S);
+    tx(xFdc + 1, yHdr - 11, 1.6, `${sr.fdc.inlets} x ${fractionTag(2.5)} INLETS`, 'center');
   }
   stacks.forEach((st, k) => {
     sr.zones.forEach((z, zi) => {
@@ -152,16 +163,26 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
       }
       if (levelsY.length > 0) {
         const lo = zi === 0 ? yHdr : zoneBottomY(zi);
-        ln('FP-PIPE-DISC', x, lo, x, Math.max(...levelsY));
+        const top = Math.max(...levelsY);
+        if (zi === 0) {
+          // OS&Y riser isolation valve at the base of the stack (NFPA 14-2019 §6.3.5.1): the riser is broken between its ports
+          const yv = yHdr + 8;
+          ln('FP-PIPE-DISC', x, lo, x, yv - 2.5);
+          ln('FP-PIPE-DISC', x, yv + 2.5, x, top);
+          b.insert('FP-VLV-OSY', X(x), Y(yv), 90, { TAG: `RIV-${st.tag}`, SIZE: fractionTag(st.sizeIn), REMARKS: 'SUPERVISED OPEN' }, S);
+        } else ln('FP-PIPE-DISC', x, lo, x, top);
       }
       for (const e of mine) {
         const y = yOf(liOf.get(e.levelId) ?? 0);
-        hoseValve(b, X(x + 3), Y(y), 180, 3.2 * S);
+        const hk = pitch >= 9 ? 1 : 0.7;
+        b.insert('FP-VLV-HOSE25', X(x + 2.5 * hk), Y(y), 0, { TAG: pitch >= 9 ? `HV-${st.tag}-${levelTag(levels[liOf.get(e.levelId) ?? 0].name)}` : '', SIZE: pitch >= 9 ? '2-1/2"' : '' }, S * hk);
         if (e.prv) {
-          prvSymbol(b, X(x), Y(y - pitch * 0.25), 3 * S);
-          tx(x + 6, y - pitch * 0.25, 1.7, `PRV ${e.prv.setPsi}`);
+          // outlet pressure-reducing valve required by NFPA 14-2019 §7.2.1 (step 3 only), on the riser below the hose valve
+          const yp = y - Math.min(pitch * 0.3, 8);
+          b.insert('FP-VLV-PRV', X(x), Y(yp), 90, { TAG: `PRV-${st.tag}`, SIZE: fractionTag(2.5), REMARKS: `SET ${e.prv.setPsi} PSI` }, S * 0.8);
+          tx(x + 6, yp - 3, 1.7, `PRV ${e.prv.setPsi}`);
         }
-        if (e.kind === 'roof-outlet') tx(x + 6, y + 1.8, 1.7, 'ROOF OUTLET');
+        if (e.kind === 'roof-outlet') tx(x + 6, y + 1.8 + 3.5, 1.7, 'ROOF OUTLET');
       }
     });
     const topY = Math.max(...st.levelIds.map((id) => yOf(liOf.get(id) ?? 0)), yHdr);
@@ -169,26 +190,86 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
   });
   if (stacks.length === 0) tx(260, 300, 2.6, 'NO STANDPIPE IN THE PROJECT: SPRINKLER FLOOR VALVES ONLY', 'left');
 
-  // ── floor control valve assemblies and the drain riser ────────────────────────────────────────────
+  // ── floor control valve assemblies in elevation, and the drain riser ─────────────────────────────────
+  // Flow runs left from the riser: [gauge, PRV, gauge + relief valve on PRV floors,] OS&Y + tamper switch, waterflow switch,
+  // gauge on a stub, inspector's test and drain on a branch whose drain runs to the drain riser (NFPA 13-2019 §16.9-§16.14).
+  const nAt = new Map<Id, number>();
+  for (const f of sr.floorValves) nAt.set(f.levelId, (nAt.get(f.levelId) ?? 0) + 1);
   const countAt = new Map<Id, number>();
-  const xFcva = 152;
+  const kF = Math.max(0.5, Math.min(1, pitch / 18));
   let drainTop = -Infinity;
   for (const f of sr.floorValves) {
     const li = liOf.get(f.levelId) ?? 0;
     const j = countAt.get(f.levelId) ?? 0;
     countAt.set(f.levelId, j + 1);
-    const y = yOf(li) + 0.9 + j * 2.2;
+    const k = kF / Math.max(1, nAt.get(f.levelId) ?? 1);
+    const y = yOf(li) + 10 * k + 1 + j * 16 * k;
     const zi = f.zoneIndex - 1;
     const xFeed = stacks.length > 0 ? xr(0, zi) : xStart + zi * 5;
-    ln('FP-PIPE-DISC', xFeed, y, xFcva + 10, y);
-    b.rect('FP-VALV', X(xFcva), Y(y - 1.1), 10 * S, 2.2 * S);
-    tx(xFcva + 5, y, 1.3, 'FCVA', 'center', 'FP-VALV');
-    if (f.prv) {
-      prvSymbol(b, X(xFcva + 22), Y(y), 2.6 * S);
-      tx(xFcva + 22, y + 2.4, 1.5, `PRV ${f.prv.setPsi}`, 'center');
+    const row = data.trimRows.find((q) => q.levelId === f.levelId && q.systemName === f.systemName);
+    const tagOf = (kind: string, fallback: string): string => row?.trim.find((t) => t.kind === kind)?.tag ?? `${fallback}-${levelTag(f.levelName)}`;
+    const feed = fractionTag(f.feedSizeIn);
+    const showTags = pitch >= 9;
+    const at = (kind: string, fb: string): string => (showTags ? tagOf(kind, fb) : '');
+    const items: { key: string; block: string; half: number }[] = [
+      ...(f.prv
+        ? [{ key: 'PG-IN', block: 'FP-DEV-PG', half: 0 }, { key: 'PRV', block: 'FP-VLV-PRV', half: 2.5 }, { key: 'PG-OUT', block: 'FP-DEV-PG', half: 0 }]
+        : []),
+      { key: 'ZCV', block: 'FP-VLV-OSY-TS', half: 2.5 },
+      { key: 'FS', block: 'FP-DEV-FS', half: 2 },
+      { key: 'PG', block: 'FP-DEV-PG', half: 0 },
+      { key: 'ITD', block: 'FP-VLV-ITD', half: 0 }
+    ];
+    const gap = 14 * k;
+    let x = xFeed - 14 * k;
+    let pipeFrom = xFeed;
+    const lt = levelTag(f.levelName);
+    for (const it of items) {
+      const hk = it.half * k;
+      if (it.half > 0) {
+        ln('FP-PIPE-DISC', pipeFrom, y, x + hk, y);
+        pipeFrom = x - hk;
+      }
+      switch (it.key) {
+        case 'PG-IN':
+        case 'PG-OUT':
+        case 'PG':
+          b.insert('FP-DEV-PG', X(x), Y(y), 0, { TAG: it.key === 'PG' ? at('pressure-gauge', 'PG') : showTags ? `PG-${lt}-${it.key === 'PG-IN' ? 'IN' : 'OUT'}` : '', SIZE: '1/4"' }, S * k);
+          if (it.key === 'PG-OUT') {
+            // relief valve on a branch below the pipe, discharge to drain
+            const yb = y - 4 * k;
+            ln('FP-PIPE-DISC', x, y, x, yb);
+            const yr = yb - 3.75 * k;
+            b.insert('FP-VLV-RLF', X(x), Y(yr), -90, { TAG: showTags ? `RV-${lt}` : '', SIZE: '1/2"', REMARKS: 'SET 175 PSI' }, S * k);
+            const xd = x - 4.25 * k;
+            ln('FP-PIPE-DRAN', xd, yr, xd - 5 * k, yr);
+            b.insert('FP-RISER-DN', X(xd - 5 * k), Y(yr), 0, { TAG: showTags ? 'TO DRAIN' : '' }, S * 0.6 * k);
+          }
+          break;
+        case 'PRV':
+          b.insert('FP-VLV-PRV', X(x), Y(y), 180, { TAG: showTags ? `PRV-${lt}` : '', SIZE: feed, REMARKS: `SET ${f.prv?.setPsi ?? ''} PSI` }, S * k);
+          break;
+        case 'ZCV':
+          b.insert('FP-VLV-OSY-TS', X(x), Y(y), 0, { TAG: at('control-valve', 'ZCV'), SIZE: feed, REMARKS: 'SUPERVISED OPEN' }, S * k);
+          break;
+        case 'FS':
+          b.insert('FP-DEV-FS', X(x), Y(y), 0, { TAG: at('flow-switch', 'FS'), SIZE: feed }, S * k);
+          break;
+        case 'ITD': {
+          // inlet axis pointing down: branch below the pipe, drain run to the left, to the drain riser
+          const yb = y - 4 * k;
+          ln('FP-PIPE-DISC', x, y, x, yb);
+          const yo = yb - 2.5 * k;
+          b.insert('FP-VLV-ITD', X(x), Y(yo), -90, { TAG: at('test-drain', 'TD'), SIZE: fractionTag(f.testAndDrainIn), REMARKS: `ORIFICE K ${f.testOrificeK}` }, S * k);
+          ln('FP-PIPE-DRAN', x - 7 * k, yo, xDrain, yo);
+          ln('FP-PIPE-DISC', pipeFrom, y, x, y);
+          pipeFrom = x;
+          break;
+        }
+      }
+      x -= gap;
     }
-    ln('FP-PIPE-DRAN', xFcva, y, xDrain, y);
-    tx(xFcva - 2, y + 1.2, 1.4, `T&D ${fractionTag(f.testAndDrainIn)}`, 'right');
+    b.insert('FP-PIPE-BREAK', X(pipeFrom - 2.5 * k), Y(y), 0, { TAG: '' }, S * k);
     drainTop = Math.max(drainTop, y);
   }
   const prvOutlets = sr.zones.flatMap((z) => z.elements.filter((e) => e.kind !== 'floor-valve' && e.prv));

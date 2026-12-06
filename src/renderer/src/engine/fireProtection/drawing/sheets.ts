@@ -19,6 +19,7 @@ import type { AgentRoomDesign } from '../agent/agentTypes';
 import { drawSprinklerPlanSheet, pickSprinklerPlanScale, type SprinklerPlanData } from './sheetSprinklerPlan';
 import { drawSystemRiserSheet, type SystemRiserSheetData } from './sheetSystemRiser';
 import { drawValveDetailsSheet } from './sheetValveDetails';
+import { drawLegendSheet } from './sheetLegend';
 import { drawExtinguisherDetailSheet, drawExtinguisherLayoutSheet, extinguisherSheetNumber, planExtinguisherLayout } from './sheetExtinguishers';
 
 const GAP = 5000;
@@ -107,5 +108,12 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
     const sh = add(`FP-${111 + i}`, `SPRINKLER PLAN — ${plan.levelName.toUpperCase()}`, spScale);
     drawSprinklerPlanSheet(frame(sh, `1:${spScale}`, 'NFPA 13-2019 / NFPA 25 / IBC 714'), plan);
   });
+  // FP-001 legend: first sheet of the set, built last so that it lists every block the other sheets use. Its frame is
+  // laid out to the left of the first sheet (model space) so that no sheet frames collide.
+  const leg: SheetInfo = { number: 'FP-001', title: 'LEGEND, SYMBOLS, ABBREVIATIONS & GENERAL NOTES', scale: 10, paper: 'A1', paperWidthMm: 841, paperHeightMm: 594, originX: -(841 * 10 + GAP), originY: 0 };
+  const usedBlocks = [...new Set(b.entities.filter((e) => e.kind === 'insert').map((e) => (e as { block: string }).block))];
+  const usedLayers = [...new Set(b.entities.map((e) => e.layer))];
+  drawLegendSheet(frame(leg, 'NTS', 'NFPA 170-2021 / NFPA 13-2019 / NFPA 14-2019 / NFPA 20-2019'), usedBlocks, usedLayers);
+  sheets.unshift(leg);
   return b.build(sheets);
 }

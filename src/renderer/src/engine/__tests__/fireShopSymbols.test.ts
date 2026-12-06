@@ -227,6 +227,12 @@ const mpuOf = (levelId: Id): number => p.levels.find((l) => l.id === levelId)!.d
   const osy = ofBlock(ov, 'FP-VLV-OSY');
   assert(iso.every((v) => osy.some((o) => dist(o.center!, v) <= 1)), 'OS&Y riser isolation valve at each standpipe base');
   assert(cv[0].sizeM !== undefined && symLenU(cv[0], mpu) > 0, 'symbols carry their plotted size');
+  // Room for the hookup on a shop drawing: FDC through the wall, ball drip, check valve, then the tie-in
+  let fdcLen = 0;
+  for (let i = 0; i + 1 < pts.length; i++) fdcLen += dist(pts[i], pts[i + 1]);
+  assert(fm.fdc.manual || fdcLen * mpu >= 2.5, `automatic FDC line at least 2.5 m long (${(fdcLen * mpu).toFixed(2)} m)`);
+  assert(dist(bd[0].center!, cv[0].center!) >= (symLenU(bd[0], mpu) + symLenU(cv[0], mpu)) / 2 + 0.3 / mpu, 'ball drip and check valve clear of each other');
+  assert(dist(fdc[0].center!, bd[0].center!) >= 0.5 / mpu, 'ball drip clear of the FDC');
   console.log('✓ feed main: FDC, ball drip, check valve to the system, OS&Y at each riser');
 }
 
@@ -323,7 +329,7 @@ out = {
   'inserts': len(ins),
   'attribs': sum(len(i.attribs) for i in ins),
   'layouts': [l.name for l in doc.layouts],
-  'lw': doc.layers.get('FP-PIPE-MAIN').dxf.lineweight if doc.layers.has('FP-PIPE-MAIN') else None,
+  'lw': doc.layers.get('FP-PIPE-MAIN').dxf.lineweight if 'FP-PIPE-MAIN' in doc.layers else None,
   'blocks': [b.name for b in doc.blocks if not b.name.startswith('*')],
   'vports': sum(len(doc.layouts.get(n).query('VIEWPORT')) for n in doc.layouts.names() if n != 'Model'),
 }

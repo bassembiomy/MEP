@@ -115,7 +115,7 @@ export function floorPrvOf(p: FireProject, levelId: Id, systemName: string): { s
  * gauge on a side stub and the inspector's test and drain on a side branch; on PRV floors (strategy step 3 only) the
  * assembly starts with gauge, PRV, gauge and a relief valve to drain before the ZCV. NFPA 13-2019 §16.9-§16.11.
  */
-export function layoutTrim(p: FireProject, levelId: Id, sys: FloorSystemPiping, mpu: number, prv: { setPsi: number } | null): TrimLayout {
+export function layoutTrim(levelId: Id, sys: FloorSystemPiping, mpu: number, prv: { setPsi: number } | null): TrimLayout {
   const out: TrimLayout = { trim: [], prv: [], cuts: [], legs: feedWalk(sys, mpu), drainAt: null };
   const legs = out.legs;
   const zcvT = sys.trim.find((t) => t.kind === 'control-valve');
@@ -137,6 +137,7 @@ export function layoutTrim(p: FireProject, levelId: Id, sys: FloorSystemPiping, 
   });
   const line = (layer: OverlayPrimitive['layer'], a: P2, b: P2): OverlayPrimitive => ({ kind: 'line', levelId, layer, points: [a.x, a.y, b.x, b.y] });
   const total = legs[legs.length - 1].s1;
+  out.cuts.push({ segId: legs[0].segId, s0: 0, s1: 0.22 }); // the pipe ends at the floor valve riser symbol
 
   type Slot = { key: string; half: number };
   const slots: Slot[] = [
@@ -220,7 +221,8 @@ export function layoutTrim(p: FireProject, levelId: Id, sys: FloorSystemPiping, 
     const d0 = { x: o.x + dd.x * u(0.425), y: o.y + dd.y * u(0.425) };
     const d1 = { x: d0.x + dd.x * u(0.3), y: d0.y + dd.y * u(0.3) };
     out.prv.push(line('FP-PIPE-DRAIN', d0, d1));
-    out.prv.push(sym('FP-PIPE-DRAIN', 'FP-RISER-DN', d1, 0, { TAG: 'TO DRAIN' }));
+    out.prv.push(sym('FP-PIPE-DRAIN', 'FP-RISER-DN', d1, 0, { TAG: '' }));
+    out.prv.push({ kind: 'text', levelId, layer: 'FP-PIPE-DRAIN', center: { x: d1.x + dd.x * u(1.0), y: d1.y + dd.y * u(1.0) }, text: 'TO DRAIN', height: u(0.14) });
   }
 
   inline('ZCV', add('ZCV'), 'FP-VLV-OSY-TS', false, { TAG: zcvT.tag, SIZE: feedSize, REMARKS: 'SUPERVISED OPEN' }, out.trim);
@@ -242,7 +244,8 @@ export function layoutTrim(p: FireProject, levelId: Id, sys: FloorSystemPiping, 
     const d0 = { x: o.x + dd.x * u(0.7), y: o.y + dd.y * u(0.7) };
     const d1 = { x: d0.x + dd.x * u(DRAIN_RUN_M), y: d0.y + dd.y * u(DRAIN_RUN_M) };
     out.trim.push(line('FP-PIPE-DRAIN', d0, d1));
-    out.trim.push(sym('FP-PIPE-DRAIN', 'FP-RISER-DN', d1, 0, { TAG: 'TO DRAIN RISER' }));
+    out.trim.push(sym('FP-PIPE-DRAIN', 'FP-RISER-DN', d1, 0, { TAG: '' }));
+    out.trim.push({ kind: 'text', levelId, layer: 'FP-PIPE-DRAIN', center: { x: d1.x + dd.x * u(1.2), y: d1.y + dd.y * u(1.2) }, text: 'TO DRAIN RISER', height: u(0.14) });
     out.drainAt = d1;
   }
   return out;
@@ -300,7 +303,7 @@ export function floorPipingOverlay(p: FireProject, levelId: Id): OverlayPrimitiv
   for (const sys of fp.systems) {
     const byId = new Map<Id, PipeNode>(sys.nodes.map((n) => [n.id, n]));
     const systemName = own.systems.find((x) => x.id === sys.systemId)?.name ?? sys.systemId;
-    const lay = layoutTrim(p, levelId, sys, mpu, floorPrvOf(p, levelId, systemName));
+    const lay = layoutTrim(levelId, sys, mpu, floorPrvOf(p, levelId, systemName));
     const cutsOf = (segId: Id): { s0: number; s1: number }[] => lay.cuts.filter((c) => c.segId === segId);
     for (const seg of sys.segments) {
       if (seg.role === 'drop') continue;

@@ -161,7 +161,7 @@ function level(rooms: { poly: number[]; type: string; patch?: RoomPatch }[], sys
   assert(all.length === 3 && new Set(all.map((d) => d.levelId)).size === 3 && all.every((d) => d.agentMassKg === all[0].agentMassKg), 'one design per level incl. covered L2, L3');
 
   const ov = agentOverlay(p, lv.l2);
-  assert(ov.filter((o) => o.layer === 'FP-AGENT' && o.kind === 'circle').length === 6, 'six nozzles drawn on covered L2');
+  assert(ov.filter((o) => o.layer === 'FP-AGENT' && o.kind === 'symbol' && o.block === 'FP-EQ-AGENT-NOZ').length === 6, 'six nozzle symbols drawn on covered L2');
   assert(ov.some((o) => o.kind === 'text' && /FM-200/.test(o.text ?? '') && /180 L/.test(o.text ?? '')), 'label with agent and cylinders');
   assert(ov.some((o) => o.layer === 'FP-AGENT' && o.kind === 'line'), 'estimated pipes drawn');
   const plan = sprinklerPlanData(p).find((d) => d.levelId === lv.l1)!;

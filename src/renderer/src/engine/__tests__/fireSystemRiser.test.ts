@@ -174,9 +174,9 @@ function assertInvariants(p: FireProject, sr: SystemRiser, label: string): void 
   // Plan overlay: low-zone level shows the high zone's express riser; a high-zone level shows its own zone
   const lo = riserPlanOverlay(p, levelIds[1]);
   const loText = lo.filter((o) => o.kind === 'text').map((o) => o.text ?? '');
-  assert(lo.some((o) => o.layer === 'FP-STANDPIPE' && o.kind === 'circle' && !o.dashed), 'standpipe riser circle');
+  assert(lo.some((o) => o.layer === 'FP-STANDPIPE' && o.kind === 'symbol' && /^FP-RISER-/.test(o.block ?? '') && !o.dashed) && lo.some((o) => o.block === 'FP-VLV-HOSE25'), 'standpipe riser symbol and hose valve');
   assert(loText.some((t) => /SP ST-1/.test(t) && /Low zone/.test(t)), `riser tag names the low zone: ${loText.join(' | ')}`);
-  assert(lo.some((o) => o.layer === 'FP-STANDPIPE' && o.kind === 'circle' && o.dashed) && loText.some((t) => /XR BP-2/.test(t)), 'express riser of the high zone');
+  assert(lo.some((o) => o.layer === 'FP-STANDPIPE' && o.kind === 'symbol' && o.dashed) && loText.some((t) => /XR BP-2/.test(t)), 'express riser of the high zone');
   const hiLevel = sr.zones[1].levelIds.find((id) => id !== roofId)!;
   const hi = riserPlanOverlay(p, hiLevel);
   const hiText = hi.filter((o) => o.kind === 'text').map((o) => o.text ?? '');
@@ -235,12 +235,13 @@ function assertInvariants(p: FireProject, sr: SystemRiser, label: string): void 
   const fresh: FireProject = { ...p, status: 'finished', generated: { riser: sr, stale: false } };
   const fv = sr.floorValves.find((f) => f.prv);
   assert(!!fv, 'tower 30 has a floor valve with a PRV');
-  const texts = riserPlanOverlay(fresh, fv!.levelId).filter((o) => o.kind === 'text').map((o) => o.text ?? '');
-  assert(texts.some((t) => /^PRV-\S+ 165 psi$/.test(t)), `PRV tag with set pressure on the plan (${texts.join(' | ')})`);
-  assert(texts.some((t) => /^RV-\S+ /.test(t)), 'relief valve tag on the plan');
-  assert(texts.filter((t) => /^PG-\S+ (IN|OUT)$/.test(t)).length === 2, 'inlet and outlet gauges on the plan');
+  const syms = riserPlanOverlay(fresh, fv!.levelId).filter((o) => o.kind === 'symbol');
+  const prvSym = syms.find((o) => o.block === 'FP-VLV-PRV');
+  assert(!!prvSym && /^PRV-\S+$/.test(prvSym.attrs?.TAG ?? '') && /165/.test(prvSym.attrs?.REMARKS ?? ''), `PRV symbol with its tag and set pressure on the plan (${syms.map((o) => o.block).join(' | ')})`);
+  assert(syms.some((o) => o.block === 'FP-VLV-RLF' && /^RV-\S+$/.test(o.attrs?.TAG ?? '')), 'relief valve symbol on the plan');
+  assert(syms.filter((o) => o.block === 'FP-DEV-PG' && /^PG-\S+-(IN|OUT)$/.test(o.attrs?.TAG ?? '')).length === 2, 'inlet and outlet gauges on the plan');
   const noPrv = sr.floorValves.find((f) => !f.prv);
-  if (noPrv) assert(!riserPlanOverlay(fresh, noPrv.levelId).some((o) => /^PRV-/.test(o.text ?? '')), 'no PRV tag where the floor valve has none');
+  if (noPrv) assert(!riserPlanOverlay(fresh, noPrv.levelId).some((o) => o.block === 'FP-VLV-PRV'), 'no PRV symbol where the floor valve has none');
   console.log('✓ floor valve PRV trim on the plan');
 }
 

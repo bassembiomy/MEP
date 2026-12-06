@@ -9,6 +9,7 @@
  */
 import { agentOverlay } from '../agent/agentOverlay';
 import { cleanName } from '../drawing/dxfWriter';
+import { usedBlocks } from '../drawing/drawingBuilder';
 import type { DrawEntity, Drawing, LayerDef } from '../drawing/drawingTypes';
 import type { FireDesignResult } from '../fpTypes';
 import { floorPipingOverlay } from '../floor/floorPipingOverlay';
@@ -39,7 +40,8 @@ const FP_COLOURS: Record<string, number> = {
   'FP-OBST': 8,
   'FP-ROOM': 3,
   'FP-PIPE-DRAIN': 4,
-  'FP-EQUIP': 2
+  'FP-EQUIP': 2,
+  'FP-VALVE': 2
 };
 
 function layerDef(name: string): LayerDef {
@@ -85,7 +87,7 @@ function pairs(flat: number[]): [number, number][] {
 }
 
 /** Overlay primitive → drawing entities (spec "Primitive mapping"). */
-function overlayEntities(o: OverlayPrimitive, textHeightU: number): DrawEntity[] {
+function overlayEntities(o: OverlayPrimitive, textHeightU: number, mpu: number): DrawEntity[] {
   const layer = o.layer;
   const linetype = o.dashed ? ('DASHED' as const) : undefined;
   const lt = linetype ? { linetype } : {};
@@ -101,8 +103,10 @@ function overlayEntities(o: OverlayPrimitive, textHeightU: number): DrawEntity[]
     }
     case 'circle':
       return o.center && (o.radius ?? 0) > 0 ? [{ kind: 'circle', layer, cx: o.center.x, cy: o.center.y, r: o.radius as number, ...lt }] : [];
-    case 'symbol': // Task C: symbol primitives become block inserts (needs metresPerUnit)
-      return [];
+    case 'symbol': // library block at its real size: block unit = sizeM metres = sizeM / mpu drawing units
+      return o.center && o.block && (o.sizeM ?? 0) > 0
+        ? [{ kind: 'insert', layer, block: o.block, x: o.center.x, y: o.center.y, rotationDeg: o.rotationDeg ?? 0, scale: (o.sizeM as number) / mpu, attrs: { ...(o.attrs ?? {}) } }]
+        : [];
     case 'text':
       return o.center && o.text
         ? [{ kind: 'text', layer, x: o.center.x, y: o.center.y, height: o.height && o.height > 0 ? o.height : textHeightU, text: o.text, rotationDeg: 0, align: 'center', vAlign: 'middle' }]
@@ -198,7 +202,7 @@ export function levelModelDrawing(
     const result = opts.fireResult;
     safe(() => pumpRoomOverlay(p, result).filter((o) => o.levelId === levelId));
   }
-  for (const o of prims) entities.push(...overlayEntities(o, textU));
+  for (const o of prims) entities.push(...overlayEntities(o, textU, mpu));
 
   // ── layers actually used (cleaned names, in first-use order)
   const layers: LayerDef[] = [];
@@ -212,5 +216,5 @@ export function levelModelDrawing(
   for (const e of entities) e.layer = cleanName(e.layer);
 
   const title = rl.level.typicalOf !== null ? `${rl.level.name} (typical of ${owner.name})` : rl.level.name;
-  return { title, layers, entities, sheets: [] };
+  return { title, layers, entities, sheets: [], blocks: usedBlocks(entities) };
 }

@@ -9,7 +9,7 @@ import { freshOwnerAgents } from '../agent/agentDesign';
 import { floorPipingOverlay } from '../floor/floorPipingOverlay';
 import { feedMainOverlay } from '../routing/feedMainOverlay';
 import type { FireProject, Id, OverlayPrimitive } from '../project/fireProjectTypes';
-import { type Box, type Ctx, FRAME, Placer, PX, PY, drawNotes, sheetTitle, textBox } from './sheetKit';
+import { type Box, type Ctx, FRAME, Placer, PX, PY, drawNotes, drawSymbolLegend, sheetTitle, textBox } from './sheetKit';
 
 type Pt = [number, number];
 
@@ -149,12 +149,16 @@ function hatch(c: Ctx, poly: Pt[], spacing: number, layer: string): void {
   }
 }
 
-/** Sprinkler symbol: circle with a cross, `r` model mm. */
-function headSymbol(c: Ctx, x: number, y: number, r: number): void {
-  const { b } = c;
-  b.circle('FP-SPKR', x, y, r);
-  b.line('FP-SPKR', x - r, y, x + r, y);
-  b.line('FP-SPKR', x, y - r, x, y + r);
+/** Sheet layer of an overlay layer (symbols and drain lines). */
+const SHEET_LAYER: Record<string, string> = { 'FP-SPKR': 'FP-SPKR', 'FP-VALVE': 'FP-VALV', 'FP-AGENT': 'FP-AGENT', 'FP-PIPE-DRAIN': 'FP-PIPE-DRAN', 'FP-STANDPIPE': 'FP-VALV' };
+
+/**
+ * Insert scale (model mm per block unit) of an overlay symbol: its real size (sizeM) enlarged by at most 1.5 so that it
+ * plots 4-6 mm at 1:100 and stays legible at smaller plan scales, never more than the sheet scale (5 mm plotted).
+ */
+export function planSymbolScale(sizeM: number, sheetScale: number): number {
+  const real = sizeM * 1000;
+  return Math.max(real, Math.min(sheetScale, 1.5 * real));
 }
 
 export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData): void {
@@ -203,15 +207,15 @@ export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData): void {
     b.polyline('FP-FEED', flatPts(o.points), false);
   }
 
-  // heads
-  const headR = 1.2 * s;
+  // library symbols (heads, trim, FDC, valves, riser symbols, agent nozzles and cylinders) as block inserts
   for (const o of d.overlay) {
-    if (o.layer !== 'FP-SPKR' || !o.center) continue;
+    if (o.kind !== 'symbol' || !o.center || !o.block) continue;
     const [x, y] = P(o.center.x, o.center.y);
-    headSymbol(c, x, y, headR);
-    placer.addHard({ x0: x - headR, y0: y - headR, x1: x + headR, y1: y + headR });
+    const scale = planSymbolScale(o.sizeM ?? 0.1, s);
+    const attrs = o.attrs ?? {};
+    b.insert(o.block, x, y, o.rotationDeg ?? 0, attrs, scale, SHEET_LAYER[o.layer] ?? 'FP-VALV');
+    placer.addInsert(o.block, x, y, o.rotationDeg ?? 0, attrs, scale);
   }
-
   // FM-200 / CO2: estimated pipes, nozzles, cylinder banks, labels
   for (const o of d.overlay) {
     if (o.layer !== 'FP-AGENT') continue;
@@ -221,18 +225,11 @@ export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData): void {
       if (Math.hypot(a[0] - z[0], a[1] - z[1]) > 1e-6) b.line('FP-AGENT', a[0], a[1], z[0], z[1]);
     } else if (o.kind === 'polygon' && o.points && o.points.length >= 6) {
       b.polyline('FP-AGENT', flatPts(o.points), true);
-    } else if (o.kind === 'circle' && o.center && o.radius !== undefined) {
-      const [x, y] = P(o.center.x, o.center.y);
-      const r = Math.max(o.radius * k * s, 0.8 * s);
-      b.circle('FP-AGENT', x, y, r);
-      placer.addHard({ x0: x - r, y0: y - r, x1: x + r, y1: y + r });
     }
   }
   for (const o of d.overlay) {
     if (o.layer !== 'FP-AGENT' || o.kind !== 'text' || !o.center || !o.text) continue;
     const [mx, my] = P(o.center.x, o.center.y);
-    const isTag = o.text === 'N';
-    if (isTag) continue;
     const label = /^(FM-200|CO2) /.test(o.text);
     const th = label ? 2.2 : 1.8;
     const spots: [number, number][] = label ? [[0, 0], [0, 3], [0, -3], [0, 6], [0, -6]] : [[0, 2], [0, -2], [3, 0], [-3, 0], [2, 2], [-2, 2], [2, -2], [-2, -2], [0, 0]];
@@ -246,29 +243,16 @@ export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData): void {
     }
   }
 
-  // floor valve(s) (large circle), trim / feed valve symbols (small circle) and the FDC symbol
+  // drain lines of the test and drain assemblies
   for (const o of d.overlay) {
-    if (o.layer !== 'FP-VALVE') continue;
-    if (o.kind === 'circle' && o.center && o.radius !== undefined && o.radius * d.mpu >= 0.15) {
-      const [x, y] = P(o.center.x, o.center.y);
-      const r = 2.6 * s;
-      b.circle('FP-VALV', x, y, r);
-      placer.addHard({ x0: x - r, y0: y - r, x1: x + r, y1: y + r });
-      placer.text('FP-ANNO', x + r + 1 * s, y, 2.4, 'FV', { vAlign: 'middle' });
-    } else if (o.kind === 'circle' && o.center) {
-      const [x, y] = P(o.center.x, o.center.y);
-      const r = 1.0 * s;
-      b.circle('FP-VALV', x, y, r);
-      placer.addHard({ x0: x - r, y0: y - r, x1: x + r, y1: y + r });
-    } else if ((o.kind === 'polygon' || o.kind === 'line') && o.points && o.points.length >= 4) {
-      const q = flatPts(o.points);
-      b.polyline('FP-VALV', q, o.kind === 'polygon');
-      for (const [x, y] of q) placer.addHard({ x0: x - 0.3 * s, y0: y - 0.3 * s, x1: x + 0.3 * s, y1: y + 0.3 * s });
-    }
+    if (o.layer !== 'FP-PIPE-DRAIN' || o.kind !== 'line' || !o.points || o.points.length < 4) continue;
+    const a = P(o.points[0], o.points[1]);
+    const z = P(o.points[2], o.points[3]);
+    if (Math.hypot(a[0] - z[0], a[1] - z[1]) > 1e-6) b.line('FP-PIPE-DRAN', a[0], a[1], z[0], z[1]);
   }
   // valve and trim tags, FDC label (first free spot around the symbol)
   for (const o of d.overlay) {
-    if (o.layer !== 'FP-VALVE' || o.kind !== 'text' || !o.center || !o.text) continue;
+    if ((o.layer !== 'FP-VALVE' && o.layer !== 'FP-PIPE-DRAIN') || o.kind !== 'text' || !o.center || !o.text) continue;
     const [mx, my] = P(o.center.x, o.center.y);
     const spots: [number, number][] = [[0, 0], [0, 2.4], [0, -2.4], [0, 4.8], [0, -4.8], [5, 0], [-5, 0], [5, 3], [-5, 3], [0, 7.2], [0, -7.2]];
     for (const [dx, dy] of spots) {
@@ -311,22 +295,7 @@ function drawLegendAndNotes(c: Ctx, d: SprinklerPlanData): void {
   const Y = (v: number): number => PY(c, v);
   const x0 = 655;
   const yTop = 576;
-  const th = 2.5;
-  const rowH = 9;
-  const rows: { label: string; draw: (x: number, y: number) => void }[] = [
-    { label: 'SPRINKLER HEAD', draw: (x, y) => headSymbol(c, x, y, 1.6 * s) },
-    { label: 'FEED / CROSS MAIN', draw: (x, y) => b.line('FP-PIPE-MAIN', x - 8 * s, y, x + 8 * s, y) },
-    ...(d.overlay.some((o) => o.layer === 'FP-FEED')
-      ? [{ label: 'FEED MAIN FROM PUMP ROOM / FDC LINE', draw: (x: number, y: number) => b.line('FP-FEED', x - 8 * s, y, x + 8 * s, y) }]
-      : []),
-    { label: 'BRANCH LINE / ARM', draw: (x, y) => b.line('FP-PIPE-BRANCH', x - 8 * s, y, x + 8 * s, y) },
-    {
-      label: 'FV  FLOOR CONTROL VALVE (RISER)',
-      draw: (x, y) => {
-        b.circle('FP-VALV', x, y, 2.6 * s);
-        b.text('FP-ANNO', x, y, 2, 'FV', { align: 'center', vAlign: 'middle' });
-      }
-    },
+  const extra: { label: string; draw: (x: number, y: number) => void }[] = [
     {
       label: 'HYDRAULICALLY REMOTE AREA',
       draw: (x, y) => {
@@ -335,26 +304,24 @@ function drawLegendAndNotes(c: Ctx, d: SprinklerPlanData): void {
         hatch(c, poly, 3 * s, 'FP-REMOTE');
       }
     },
-    ...(d.overlay.some((o) => o.layer === 'FP-AGENT')
-      ? [{ label: 'FM-200 / CO2 NOZZLE, CYLINDERS, ESTIMATED PIPE', draw: (x: number, y: number) => { b.circle('FP-AGENT', x - 5 * s, y, 1.4 * s); b.line('FP-AGENT', x - 3 * s, y, x + 8 * s, y); } }]
-      : []),
     { label: 'PIPE SIZE, NOMINAL (INCHES)', draw: (x, y) => b.text('FP-ANNO', x, y, 1.8, '1-1/2"', { align: 'center', vAlign: 'middle' }) },
     { label: 'WALLS AND ROOMS (UNDERLAY)', draw: (x, y) => b.line('FP-WALL-HTCH', x - 8 * s, y, x + 8 * s, y) }
   ];
-  const w = 176;
-  const h = 9 + rows.length * rowH + 2;
-  b.rect('FP-TABL', X(x0 - 3), Y(yTop - h), w * s, h * s);
-  b.text('FP-ANNO', X(x0), Y(yTop - 4.5), th * 1.35, 'LEGEND', { vAlign: 'middle' });
-  b.line('FP-TABL', X(x0 - 3), Y(yTop - 9), X(x0 - 3 + w), Y(yTop - 9));
-  rows.forEach((r, i) => {
-    const y = yTop - 9 - rowH * (i + 0.5);
-    r.draw(X(x0 + 10), Y(y));
-    b.text('FP-ANNO', X(x0 + 24), Y(y), th, r.label, { vAlign: 'middle' });
-  });
+  const lines: [string, string][] = [
+    ['FP-PIPE-MAIN', 'FEED / CROSS MAIN'],
+    ...(d.overlay.some((o) => o.layer === 'FP-FEED') ? ([['FP-FEED', 'FEED MAIN FROM PUMP ROOM / FDC LINE']] as [string, string][]) : []),
+    ['FP-PIPE-BRANCH', 'BRANCH LINE / ARM'],
+    ...(d.overlay.some((o) => o.layer === 'FP-PIPE-DRAIN') ? ([['FP-PIPE-DRAN', 'TEST AND DRAIN TO DRAIN RISER']] as [string, string][]) : []),
+    ...(d.overlay.some((o) => o.layer === 'FP-AGENT') ? ([['FP-AGENT', 'FM-200 / CO2 ESTIMATED PIPE']] as [string, string][]) : [])
+  ];
+  const lg = drawSymbolLegend(c, x0 - 3, yTop, 86, { lines, extra });
   const notes = [
     'Sleeve all wall penetrations; fire-stop rated walls (IBC §714).',
     'Heads are laid out to NFPA 13-2019 §10.2 and §10.3; pipe sizes follow the hydraulic calculation (NFPA 13-2019 §28.2) and the pipe schedule (§28.5).',
+    'Zone control valve assembly (OS&Y valve with tamper switch, waterflow switch, gauge, inspector\'s test and drain) per NFPA 13-2019 §16.9-§16.14; symbols are defined on FP-001.',
     ...d.demandNotes
   ];
-  drawNotes(c, x0 - 3, yTop - h - 8, FRAME.x1 - (x0 - 3) - 4, 'NOTES', notes);
+  void X;
+  void Y;
+  drawNotes(c, x0 - 3, yTop - lg.h - 8, FRAME.x1 - (x0 - 3) - 4, 'NOTES', notes);
 }

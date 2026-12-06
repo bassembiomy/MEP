@@ -3,17 +3,15 @@
  * Drawn only while the owner level holds fresh agents (covered levels show their owner's designs).
  * NFPA 2001-2018 / NFPA 12-2018.
  */
-import { sizeTag } from '../floor/floorPipingOverlay';
+import { PLAN_UNIT_M, sizeTag } from '../floor/floorPipingOverlay';
 import { roomFrame } from '../floor/sprinklerLayout';
 import { resolveLevel } from '../project/fireProjectModel';
 import type { FireProject, Id, OverlayPrimitive, Room } from '../project/fireProjectTypes';
 import { freshOwnerAgents } from './agentDesign';
 import type { AgentRoomDesign } from './agentTypes';
 
-const NOZZLE_R_M = 0.12;
-const CYL_M = 0.4;
+const CYL_PITCH_M = 0.6;
 const TAG_H_M = 0.15;
-const N_H_M = 0.14;
 const LABEL_H_M = 0.25;
 
 /** `FM-200 326.4 kg · 2 × 180 L · 7.02 %` / `CO2 151.8 kg · 4 × 45.4 kg`. */
@@ -68,29 +66,36 @@ export function agentOverlay(p: FireProject, levelId: Id): OverlayPrimitive[] {
   const layer = 'FP-AGENT' as const;
   for (const d of designs) {
     const room = rl.rooms.find((r) => r.id === d.roomId);
-    // nozzles: one circle per plan position (tiers share the drop)
+    // nozzles: one symbol per plan position (tiers share the drop)
     const seen = new Set<string>();
     for (const n of d.nozzles) {
       const key = `${n.x.toFixed(3)},${n.y.toFixed(3)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ kind: 'circle', levelId, layer, center: { x: n.x, y: n.y }, radius: u(NOZZLE_R_M) });
-      out.push({ kind: 'text', levelId, layer, center: { x: n.x, y: n.y }, text: 'N', height: u(N_H_M) });
+      out.push({ kind: 'symbol', levelId, layer, block: 'FP-EQ-AGENT-NOZ', center: { x: n.x, y: n.y }, rotationDeg: 0, sizeM: PLAN_UNIT_M, attrs: { TAG: `N${seen.size}`, SIZE: sizeTag(0.5), REMARKS: d.agent === 'fm200' ? 'FM-200 NOZZLE' : 'CO2 NOZZLE' } });
     }
     for (const s of d.pipes) {
       out.push({ kind: 'line', levelId, layer, points: [s.x1, s.y1, s.x2, s.y2] });
       out.push({ kind: 'text', levelId, layer, center: { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, text: sizeTag(s.sizeIn), height: u(TAG_H_M) });
     }
-    // cylinder bank: a row of 0.4 m × 0.4 m cylinders along the room frame's u axis, towards the room centre
+    // cylinder bank: one cylinder symbol per cylinder along the room frame's u axis, towards the room centre, valves to the back
     const { cx, cy, ux, uy, vx, vy } = cylinderRow(room, d, mpu);
-    const len = u(CYL_M * d.cylinders.count);
-    const wid = u(CYL_M);
-    out.push({
-      kind: 'polygon',
-      levelId,
-      layer,
-      points: [cx, cy, cx + ux * len, cy + uy * len, cx + ux * len + vx * wid, cy + uy * len + vy * wid, cx + vx * wid, cy + vy * wid]
-    });
+    const len = u(CYL_PITCH_M * d.cylinders.count);
+    const wid = u(CYL_PITCH_M);
+    const rot = (Math.atan2(vy, vx) * 180) / Math.PI - 90;
+    for (let i = 0; i < d.cylinders.count; i++) {
+      const k = u(CYL_PITCH_M * (i + 0.5));
+      out.push({
+        kind: 'symbol',
+        levelId,
+        layer,
+        block: 'FP-EQ-AGENT-CYL',
+        center: { x: cx + ux * k + vx * wid / 2, y: cy + uy * k + vy * wid / 2 },
+        rotationDeg: rot + 180,
+        sizeM: PLAN_UNIT_M,
+        attrs: { TAG: `CYL-${i + 1}`, SIZE: d.agent === 'fm200' ? `${d.cylinders.sizeL} L` : `${d.cylinders.fillKgEach} KG`, REMARKS: d.agent === 'fm200' ? 'FM-200' : 'CO2' }
+      });
+    }
     out.push({
       kind: 'text',
       levelId,

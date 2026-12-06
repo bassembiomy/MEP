@@ -3,21 +3,10 @@
  * avoidance (Placer), auto-sized tables, wrapped note blocks, wall segmentation and the symbol legend.
  */
 import { type DrawingBuilder, entitiesBBox } from './drawingBuilder';
-import type { SheetInfo, TextAlign, TextVAlign } from './drawingTypes';
+import type { SheetInfo, SymbolCategory, TextAlign, TextVAlign } from './drawingTypes';
+import { symbolDef } from './symbolLibrary';
 import type { FireDesignResult } from '../fpTypes';
-import {
-  ballValve,
-  checkValve,
-  concentricReducer,
-  eccentricReducer,
-  flexibleCoupling,
-  flowMeter,
-  gateValve,
-  gateValveTS,
-  hoseValve,
-  pressureGauge,
-  reliefValve
-} from './symbols';
+
 
 export type Pt = [number, number];
 
@@ -496,62 +485,98 @@ export function tableMinX(cols: number[], rows: string[][], th: number): number 
   return xMin;
 }
 
-/** Symbol legend (valves, fittings and line types) in a framed box. Returns paper size. */
-export function drawSymbolLegend(c: Ctx, xP: number, yTopP: number, colW = 100): { w: number; h: number } {
+const LEGEND_ORDER: SymbolCategory[] = ['head', 'valve', 'device', 'fitting', 'equipment'];
+/** Blocks shown on every pump room sheet legend even when the sheet draws them as true-size geometry rather than inserts. */
+const LEGEND_ALWAYS = ['FP-FIT-RED-ECC', 'FP-FIT-RED-CON'];
+
+/** Non-annotation library blocks inserted on a sheet so far, in legend order (category, then name). */
+export function sheetBlocks(c: Ctx): string[] {
+  const sh = c.sheet;
+  const x1 = sh.originX + sh.paperWidthMm * sh.scale;
+  const y1 = sh.originY + sh.paperHeightMm * sh.scale;
+  const names = new Set<string>();
+  for (const e of c.b.entities) {
+    if (e.kind === 'insert' && e.x >= sh.originX && e.x <= x1 && e.y >= sh.originY && e.y <= y1) names.add(e.block);
+  }
+  return sortBlocks([...names]);
+}
+
+/** Library order for a legend: category (heads, valves, devices, fittings, equipment), then name; annotation blocks left out. */
+export function sortBlocks(names: string[]): string[] {
+  return names
+    .map((n) => symbolDef(n))
+    .filter((d) => d.category !== 'annotation')
+    .sort((a, b) => LEGEND_ORDER.indexOf(a.category) - LEGEND_ORDER.indexOf(b.category) || a.name.localeCompare(b.name))
+    .map((d) => d.name);
+}
+
+/** Legend text of a block: the library label without its trailing parenthesis, wrapped to `maxChars`. */
+export function legendLabel(block: string, maxChars: number): string[] {
+  const label = symbolDef(block).label.replace(/\s*\(.*\)\s*$/, '');
+  return wrapText(label, maxChars);
+}
+
+export interface LegendOpts {
+  /** Line type rows (layer, label). Default: the pump room piping layers. */
+  lines?: [string, string][];
+  /** Additional rows after the blocks. */
+  extra?: { label: string; draw: (x: number, y: number) => void }[];
+  /** Blocks to list; default: those inserted on the sheet so far plus the reducers. */
+  blocks?: string[];
+}
+
+const PUMP_LEGEND_LINES: [string, string][] = [
+  ['FP-PIPE-SUCT', 'SUCTION PIPING'],
+  ['FP-PIPE-DISC', 'DISCHARGE PIPING / HEADER'],
+  ['FP-PIPE-TEST', 'TEST / FLOW-METER / RELIEF RETURN'],
+  ['FP-PIPE-JCKY', 'JOCKEY PUMP PIPING'],
+  ['FP-PIPE-DRAN', 'DRAIN / INDIRECT WASTE'],
+  ['FP-PIPE-SENS', 'PRESSURE SENSING LINE'],
+  ['FP-FUEL', 'DIESEL FUEL / EXHAUST'],
+  ['FP-HIDN', 'HIDDEN / BELOW FLOOR / WORKING SPACE']
+];
+
+/**
+ * Symbol legend in a framed box: the library blocks the sheet itself uses (drawn as inserts, label from the library),
+ * then its line types. Call it after the sheet's symbols are drawn. Returns paper size.
+ */
+export function drawSymbolLegend(c: Ctx, xP: number, yTopP: number, colW = 100, o: LegendOpts = {}): { w: number; h: number } {
   const { b, sheet } = c;
   const s = sheet.scale;
   const X = (v: number): number => PX(c, v);
   const Y = (v: number): number => PY(c, v);
-  const items: [string, (x: number, y: number, d: number) => void][] = [
-    ['OS&Y GATE VALVE (SUPERVISED OPEN)', (x, y, d) => gateValve(b, x, y, 0, d)],
-    ['OS&Y GATE VALVE WITH TAMPER SWITCH', (x, y, d) => gateValveTS(b, x, y, 0, d)],
-    ['SWING CHECK VALVE', (x, y, d) => checkValve(b, x, y, 0, d)],
-    ['PRESSURE RELIEF VALVE', (x, y, d) => reliefValve(b, x, y, 0, d)],
-    ['FLOW METER (TEST LINE)', (x, y, d) => flowMeter(b, x, y, 0, d)],
-    ['PRESSURE GAUGE', (x, y, d) => pressureGauge(b, x, y, 0, d)],
-    ['ECCENTRIC REDUCER (FLAT TOP)', (x, y, d) => eccentricReducer(b, x, y, 0, d, d * 0.8)],
-    ['CONCENTRIC INCREASER', (x, y, d) => concentricReducer(b, x, y, 0, d * 0.8, d)],
-    ['2-1/2" HOSE VALVE (TEST HEADER)', (x, y, d) => hoseValve(b, x, y, 0, d)],
-    ['FLEXIBLE COUPLING', (x, y, d) => flexibleCoupling(b, x, y, 0, d)],
-    ['BALL VALVE (JOCKEY)', (x, y, d) => ballValve(b, x, y, 0, d)]
-  ];
-  const lines: [string, string, string][] = [
-    ['FP-PIPE-SUCT', 'SUCTION PIPING', 'solid'],
-    ['FP-PIPE-DISC', 'DISCHARGE PIPING / HEADER', 'solid'],
-    ['FP-PIPE-TEST', 'TEST / FLOW-METER / RELIEF RETURN', 'solid'],
-    ['FP-PIPE-JCKY', 'JOCKEY PUMP PIPING', 'solid'],
-    ['FP-PIPE-DRAN', 'DRAIN / INDIRECT WASTE', 'solid'],
-    ['FP-PIPE-SENS', 'PRESSURE SENSING LINE', 'solid'],
-    ['FP-FUEL', 'DIESEL FUEL / EXHAUST', 'solid'],
-    ['FP-HIDN', 'HIDDEN / BELOW FLOOR / WORKING SPACE', 'solid']
-  ];
-  const th = 2.5;
-  const rowH = 9;
-  const nRows = items.length + lines.length;
-  const colRows = Math.ceil(nRows / 2);
-  const w = colW * 2 + 4;
-  const h = 9 + colRows * rowH + 2;
-  b.rect('FP-TABL', X(xP), Y(yTopP - h), w * s, h * s);
-  b.text('FP-ANNO', X(xP + 3), Y(yTopP - 4.5), th * 1.35, 'LEGEND', { vAlign: 'middle' });
-  b.line('FP-TABL', X(xP), Y(yTopP - 9), X(xP + w), Y(yTopP - 9));
-  const all: { label: string; draw: (x: number, y: number) => void }[] = [];
-  for (const [label, fn] of items) all.push({ label, draw: (x, y) => fn(x, y, 4 * s) });
+  const blocks = o.blocks ?? sortBlocks([...new Set([...sheetBlocks(c), ...LEGEND_ALWAYS])]);
+  const lines = o.lines ?? PUMP_LEGEND_LINES;
+  const th = 2.2;
+  const maxChars = Math.max(12, Math.floor((colW - 22) / (CW * th)));
+  type Row = { label: string[]; draw: (x: number, y: number) => void };
+  const all: Row[] = [];
+  for (const blk of blocks) all.push({ label: legendLabel(blk, maxChars), draw: (x, y) => b.insert(blk, x, y, 0, { TAG: '', SIZE: '', MODEL: '', REMARKS: '' }, s) });
+  for (const x of o.extra ?? []) all.push({ label: wrapText(x.label, maxChars), draw: x.draw });
   for (const [layer, label] of lines) {
     all.push({
-      label,
+      label: wrapText(label, maxChars),
       draw: (x, y) => {
-        if (layer === 'FP-HIDN' || layer === 'FP-PIPE-SENS' || layer === 'FP-FUEL' || layer === 'FP-PIPE-DRAN') b.line(layer, x - 8 * s, y, x + 8 * s, y);
+        if (layer === 'FP-HIDN' || layer === 'FP-PIPE-SENS' || layer === 'FP-FUEL' || layer === 'FP-PIPE-DRAN' || layer === 'FP-REMOTE') b.line(layer, x - 8 * s, y, x + 8 * s, y);
         else b.pipe(layer, [[x - 8 * s, y], [x + 8 * s, y]], 1.6 * s, false);
       }
     });
   }
+  const rowH = 9;
+  const colRows = Math.ceil(all.length / 2);
+  const w = colW * 2 + 4;
+  const h = 9 + colRows * rowH + 2;
+  b.rect('FP-TABL', X(xP), Y(yTopP - h), w * s, h * s);
+  b.text('FP-ANNO', X(xP + 3), Y(yTopP - 4.5), 2.5 * 1.35, 'LEGEND', { vAlign: 'middle' });
+  b.line('FP-TABL', X(xP), Y(yTopP - 9), X(xP + w), Y(yTopP - 9));
   all.forEach((it, i) => {
     const col = i < colRows ? 0 : 1;
     const row = i % colRows;
     const x0 = xP + 2 + col * colW;
     const y = yTopP - 9 - rowH * (row + 0.5);
     it.draw(X(x0 + 10), Y(y));
-    b.text('FP-ANNO', X(x0 + 20), Y(y), th, it.label, { vAlign: 'middle' });
+    const lh = th * 1.2;
+    it.label.slice(0, 2).forEach((ln, li, arr) => b.text('FP-ANNO', X(x0 + 20), Y(y + ((arr.length - 1) / 2 - li) * lh), th, ln, { vAlign: 'middle' }));
   });
   return { w, h };
 }

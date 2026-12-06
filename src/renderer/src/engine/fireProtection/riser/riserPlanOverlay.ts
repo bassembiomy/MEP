@@ -4,16 +4,15 @@
  * floor control valve test-and-drain lines. Drawn only while `project.generated.riser` is fresh.
  * NFPA 14-2019 §7.3, §7.9, §7.11; NFPA 13-2019 §16.9, §16.10.
  */
-import { sizeTag } from '../floor/floorPipingOverlay';
+import { PLAN_UNIT_M, layoutTrim, sizeTag } from '../floor/floorPipingOverlay';
 import { levelTag } from '../floor/valveTrim';
-import { pointInPolygon } from '../project/levelGeometry';
 import { resolveLevel } from '../project/fireProjectModel';
 import type { FireProject, Id, Level, OverlayPrimitive, StairArea } from '../project/fireProjectTypes';
 import { floorSystemFor, fractionTag } from './systemRiser';
 
-const RISER_R_M = 0.15;
-const VALVE_M = 0.3;
-const XR_STEP_M = 0.35;
+const RISER_R_M = 0.22;
+const XR_FIRST_M = 1.05;
+const XR_STEP_M = 0.5;
 const TAG_H_M = 0.2;
 const POINT_OFFSET_M = 0.5;
 
@@ -62,7 +61,10 @@ export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[
     if (mine.length === 0 || !st || st.polygon.length < 6) continue;
     anyRiser = true;
     const a = anchor(st);
-    out.push({ kind: 'circle', levelId, layer: 'FP-STANDPIPE', center: a, radius: u(RISER_R_M) });
+    // riser symbol by the stack's end: pipe rising from the bottom level, dropping at the top, through-floor between
+    const at = stack.levelIds.indexOf(levelId);
+    const block = stack.levelIds.length < 2 || at < 0 ? 'FP-RISER-THRU' : at === 0 ? 'FP-RISER-UP' : at === stack.levelIds.length - 1 ? 'FP-RISER-DN' : 'FP-RISER-THRU';
+    out.push({ kind: 'symbol', levelId, layer: 'FP-STANDPIPE', block, center: a, rotationDeg: 0, sizeM: PLAN_UNIT_M, attrs: { TAG: '', SIZE: sizeTag(stack.sizeIn), REMARKS: `STANDPIPE ${stack.tag}` } });
     out.push({
       kind: 'text',
       levelId,
@@ -71,23 +73,36 @@ export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[
       text: `SP ${stack.tag} ${sizeTag(stack.sizeIn)} · ${zone.name}`,
       height: u(TAG_H_M)
     });
-    // hose valve: a square beside the riser circle (left), PRV tag below it
-    const vx = a.x - u(RISER_R_M + 0.1 + VALVE_M);
-    const vy = a.y - u(VALVE_M / 2);
-    const vw = u(VALVE_M);
-    out.push({ kind: 'polygon', levelId, layer: 'FP-STANDPIPE', points: [vx, vy, vx + vw, vy, vx + vw, vy + vw, vx, vy + vw] });
+    // 2-1/2" hose valve on a nipple at the landing, its outlet facing out of the stair through the nearest wall
+    const n = outwardNormal(st.polygon, a);
+    const side = { x: n.y, y: -n.x };
+    const origin = { x: a.x + u(side.x * 0.5 - n.x * 0.25), y: a.y + u(side.y * 0.5 - n.y * 0.25) };
+    const down = { x: a.x - u(n.x * 0.25), y: a.y - u(n.y * 0.25) };
+    const port = { x: a.x + u(side.x * 0.25 - n.x * 0.25), y: a.y + u(side.y * 0.25 - n.y * 0.25) };
+    out.push({ kind: 'polyline', levelId, layer: 'FP-STANDPIPE', points: [a.x, a.y, down.x, down.y, port.x, port.y] });
+    const lt = levelTag(rl.level.name);
+    out.push({
+      kind: 'symbol',
+      levelId,
+      layer: 'FP-STANDPIPE',
+      block: 'FP-VLV-HOSE25',
+      center: origin,
+      rotationDeg: (Math.atan2(side.y, side.x) * 180) / Math.PI,
+      sizeM: PLAN_UNIT_M,
+      attrs: { TAG: `HV-${stack.tag}-${lt}`, SIZE: sizeTag(2.5), REMARKS: '2-1/2 IN HOSE VALVE WITH CAP AND CHAIN' }
+    });
     for (const e of mine) {
       if (e.kind === 'roof-outlet') {
         out.push({ kind: 'text', levelId, layer: 'FP-STANDPIPE', center: { x: a.x, y: a.y - u(RISER_R_M + TAG_H_M * 1.2) }, text: 'ROOF OUTLET', height: u(TAG_H_M) });
       }
       if (e.prv) {
-        out.push({ kind: 'text', levelId, layer: 'FP-STANDPIPE', center: { x: vx + vw / 2, y: vy - u(TAG_H_M) }, text: `PRV ${e.prv.setPsi}`, height: u(TAG_H_M) });
+        out.push({ kind: 'text', levelId, layer: 'FP-STANDPIPE', center: { x: origin.x, y: origin.y - u(0.45 + TAG_H_M) }, text: `PRV ${e.prv.setPsi}`, height: u(TAG_H_M) });
       }
     }
     // express risers of the zones above, each 0.35 m further from the riser
     higher.forEach((z, k) => {
-      const xr = { x: a.x + u(XR_STEP_M * (k + 1)), y: a.y };
-      out.push({ kind: 'circle', levelId, layer: 'FP-STANDPIPE', center: xr, radius: u(RISER_R_M), dashed: true });
+      const xr = { x: a.x + u(XR_FIRST_M + XR_STEP_M * k), y: a.y };
+      out.push({ kind: 'symbol', levelId, layer: 'FP-STANDPIPE', block: 'FP-RISER-THRU', center: xr, rotationDeg: 0, sizeM: PLAN_UNIT_M, dashed: true, attrs: { TAG: '', REMARKS: `EXPRESS RISER ${z.pump.tag}` } });
       out.push({
         kind: 'text',
         levelId,
@@ -115,30 +130,12 @@ export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[
     }
   }
 
-  // PRV on the floor control valve assembly: PRV, relief valve and gauges on a line parallel to the trim, in the stair (NFPA 13-2019 §16.11)
+  // PRV on the floor control valve assembly (strategy step 3 only): gauge, PRV, gauge from the riser, before the zone control
+  // valve, with a relief valve on a side branch to drain (NFPA 13-2019 §16.11)
   for (const f of sr.floorValves.filter((q) => q.levelId === levelId && q.prv)) {
     const hit = floorSystemFor(p, f.levelName, f.systemName);
-    const trim = hit?.sys.trim ?? [];
-    if (trim.length < 2) continue;
-    const t0 = trim[0], tn = trim[trim.length - 1];
-    const l = Math.hypot(tn.x - t0.x, tn.y - t0.y);
-    if (l < 1e-9) continue;
-    const d = { x: (tn.x - t0.x) / l, y: (tn.y - t0.y) / l };
-    const sp = l / (trim.length - 1);
-    const stair = rl.stairAreas.find((st) => st.polygon.length >= 6 && pointInPolygon(t0.x, t0.y, st.polygon));
-    let nx = -d.y, ny = d.x;
-    const off = u(0.45);
-    if (stair && !pointInPolygon(t0.x + nx * off, t0.y + ny * off, stair.polygon) && pointInPolygon(t0.x - nx * off, t0.y - ny * off, stair.polygon)) {
-      nx = -nx;
-      ny = -ny;
-    }
-    const lt = levelTag(f.levelName);
-    const items = [`PG-${lt} IN`, `PRV-${lt} ${f.prv!.setPsi} psi`, `PG-${lt} OUT`, `RV-${lt} ${sizeTag(0.5)}`];
-    items.forEach((label, k) => {
-      const c = { x: t0.x + nx * off + d.x * sp * k, y: t0.y + ny * off + d.y * sp * k };
-      out.push({ kind: 'circle', levelId, layer: 'FP-VALVE', center: c, radius: u(0.07) });
-      out.push({ kind: 'text', levelId, layer: 'FP-VALVE', center: { x: c.x + nx * u(0.2 + 0.2 * (k % 2)), y: c.y + ny * u(0.2 + 0.2 * (k % 2)) }, text: label, height: u(0.12) });
-    });
+    if (!hit) continue;
+    out.push(...layoutTrim(levelId, hit.sys, mpu, f.prv).prv);
   }
 
   // drain riser in its stair, and the floor control valve test-and-drain lines to it
@@ -147,22 +144,46 @@ export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[
   if (drainStair && drainStair.polygon.length >= 6 && (anyRiser || fvs.length > 0)) {
     const a = anchor(drainStair);
     const d = { x: a.x, y: a.y - u(0.55) };
-    out.push({ kind: 'circle', levelId, layer: 'FP-PIPE-DRAIN', center: d, radius: u(RISER_R_M) });
+    out.push({ kind: 'symbol', levelId, layer: 'FP-PIPE-DRAIN', block: 'FP-RISER-THRU', center: d, rotationDeg: 0, sizeM: PLAN_UNIT_M, attrs: { TAG: '', REMARKS: 'DRAIN RISER' } });
     out.push({ kind: 'text', levelId, layer: 'FP-PIPE-DRAIN', center: { x: d.x, y: d.y - u(RISER_R_M + TAG_H_M) }, text: `DR ${fractionTag(sr.drainRiser.sizeIn)}`, height: u(TAG_H_M) });
     for (const f of fvs) {
       const hit = fp ? floorSystemFor(p, f.levelName, f.systemName) : null;
-      const node = hit?.fv;
-      if (!node) continue;
-      out.push({ kind: 'line', levelId, layer: 'FP-PIPE-DRAIN', points: [node.x, node.y, d.x, d.y] });
+      if (!hit?.fv) continue;
+      // from the test-and-drain marker at the end of the ITD drain run (the floor valve itself when no trim exists)
+      const from = layoutTrim(levelId, hit.sys, mpu, f.prv).drainAt ?? { x: hit.fv.x, y: hit.fv.y };
+      out.push({ kind: 'line', levelId, layer: 'FP-PIPE-DRAIN', points: [from.x, from.y, d.x, d.y] });
       out.push({
         kind: 'text',
         levelId,
         layer: 'FP-PIPE-DRAIN',
-        center: { x: (node.x + d.x) / 2, y: (node.y + d.y) / 2 + u(TAG_H_M) },
+        center: { x: (from.x + d.x) / 2, y: (from.y + d.y) / 2 + u(TAG_H_M) },
         text: `T&D ${fractionTag(f.testAndDrainIn)}`,
         height: u(TAG_H_M)
       });
     }
   }
   return out;
+}
+
+/** Unit vector out of a stair through the polygon edge nearest to a point. */
+function outwardNormal(poly: number[], pt: { x: number; y: number }): { x: number; y: number } {
+  const c = centroid(poly);
+  const n = poly.length / 2;
+  let best = { d: Infinity, x: 0, y: 1 };
+  for (let i = 0; i < n; i++) {
+    const ax = poly[2 * i], ay = poly[2 * i + 1];
+    const bx = poly[2 * ((i + 1) % n)], by = poly[2 * ((i + 1) % n) + 1];
+    const dx = bx - ax, dy = by - ay;
+    const L2 = dx * dx + dy * dy;
+    if (L2 < 1e-12) continue;
+    const t = Math.max(0, Math.min(1, ((pt.x - ax) * dx + (pt.y - ay) * dy) / L2));
+    const d = Math.hypot(pt.x - (ax + t * dx), pt.y - (ay + t * dy));
+    if (d < best.d) {
+      const L = Math.sqrt(L2);
+      let nx = -dy / L, ny = dx / L;
+      if ((ax - c.x) * nx + (ay - c.y) * ny < 0) { nx = -nx; ny = -ny; }
+      best = { d, x: nx, y: ny };
+    }
+  }
+  return { x: best.x, y: best.y };
 }

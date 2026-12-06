@@ -41,7 +41,7 @@ const drawing = generateFireDrawings(result);
 {
   const nums = drawing.sheets.map((s) => s.number);
   const expected = [
-    'FP-101', 'FP-102', 'FP-103', 'FP-104', 'FP-105',
+    'FP-001', 'FP-101', 'FP-102', 'FP-103', 'FP-104', 'FP-105',
     ...(result.standpipe ? ['FP-106', 'FP-107'] : []),
     ...(result.extinguishers ? ['FP-108', 'FP-109'] : []),
     'FP-110'

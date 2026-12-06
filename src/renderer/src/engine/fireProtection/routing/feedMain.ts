@@ -31,6 +31,8 @@ const RISER_VALVE_M = 1.0;
 const FDC_MIN_FROM_OUTLET_M = 3;
 const FDC_SAMPLE_M = 0.5;
 const FDC_TRIES = 8;
+/** Shortest automatic FDC line: room for the wall sleeve, the ball drip and the check valve on a shop drawing. */
+const FDC_MIN_LINE_M = 2.5;
 const HYDRANT_LIMIT_M = 30.5;
 
 const f1 = (v: number): string => v.toFixed(1);
@@ -432,16 +434,20 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
       }
     }
     cands.sort((a, b) => a.d - b.d);
+    // First choice: the nearest wall point whose line leaves room for the hookup; then any reachable point
+    let fallback: { at: V; manual: boolean; points: number[] } | null = null;
     for (const minD of [FDC_MIN_FROM_OUTLET_M, 0]) {
       let tries = 0;
       for (const c of cands) {
         if (c.d < minD) continue;
-        if (++tries > FDC_TRIES) break;
+        if (++tries > FDC_TRIES * 3) break;
         const r = tryAt(c.at, false);
-        if (r) return r;
+        if (!r) continue;
+        if (polyLenUnits(r.points) * mpu >= FDC_MIN_LINE_M) return r;
+        fallback ??= r;
       }
     }
-    return null;
+    return fallback;
   }
 
   const fdcSize = Math.max(4, fdcDesign.pipeSizeIn);
@@ -451,8 +457,9 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
     fdcOk = true;
     const totalU = polyLenUnits(fdcPt.points);
     addSeg('fdc', fdcSize, fdcPt.points);
-    const dripAt = pointAlong(fdcPt.points, Math.min(u(0.8), totalU * 0.25));
-    const chkAt = pointAlong(fdcPt.points, Math.min(u(1.8), totalU * 0.55));
+    // Ball drip at the low point inside the wall, the check valve beyond it (NFPA 13 §16.12.5, NFPA 14 §6.4)
+    const dripAt = pointAlong(fdcPt.points, Math.min(u(0.8), totalU * 0.3));
+    const chkAt = pointAlong(fdcPt.points, Math.min(u(1.8), totalU * 0.7));
     valves.push({ tag: 'BD-FDC', kind: 'ball-drip', sizeIn: 0.75, x: dripAt.x, y: dripAt.y });
     valves.push({ tag: 'CV-FDC', kind: 'check', sizeIn: fdcSize, x: chkAt.x, y: chkAt.y });
     valves.push({ tag: 'FDC', kind: 'fdc', sizeIn: fdcSize, x: fdcPt.at.x, y: fdcPt.at.y });

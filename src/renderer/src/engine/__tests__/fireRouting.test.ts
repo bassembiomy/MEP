@@ -202,8 +202,8 @@ function floor(): { p: FireProject; id: Id; roofId: Id } {
   assert(sys.trim[0].tag === 'ZCV-L1' && sys.trim[2].tag === 'FS-L1' && sys.trim[4].tag === 'TD-L1', 'trim tags');
   assert(sys.trim.every((t) => inside(t, stair)), 'trim inside the stair');
   assert(sys.trim.every((t) => /NFPA 13/.test(t.reference)), 'trim cites NFPA 13');
-  const ov = floorPipingOverlay(p, id).filter((o) => o.kind === 'text').map((o) => o.text ?? '');
-  assert(['ZCV-L1', 'FS-L1', 'TD-L1'].every((t) => ov.some((x) => x.includes(t))), 'trim tags on the plan');
+  const ov = floorPipingOverlay(p, id).filter((o) => o.kind === 'symbol').map((o) => o.attrs?.TAG ?? '');
+  assert(['ZCV-L1', 'FS-L1', 'TD-L1'].every((t) => ov.includes(t)), 'trim tags on the plan (symbol TAG attributes)');
   console.log(`✓ routed tree: ${heads.length} heads, ${flat.length} pipes, ${((100 * inC) / all).toFixed(0)} % of the mains in the corridor`);
 }
 
@@ -254,7 +254,7 @@ function floor(): { p: FireProject; id: Id; roofId: Id } {
   assert(/NFPA 14/.test(fm.checks.find((c) => c.id === 'fdc-hookup')!.reference), 'FDC hookup cites NFPA 14');
   assert(fm.lengthToFarthestRiserM > 0, 'feed length');
   const ov = feedMainOverlay(p, ids.gf);
-  assert(ov.some((o) => o.layer === 'FP-FEED') && ov.some((o) => o.kind === 'text' && /FDC/.test(o.text ?? '')), 'feed main and FDC drawn on GF');
+  assert(ov.some((o) => o.layer === 'FP-FEED') && ov.some((o) => o.kind === 'symbol' && o.block === 'FP-DEV-FDC-WALL' && o.attrs?.TAG === 'FDC'), 'feed main and FDC drawn on GF');
   assert(feedMainOverlay(p, ids.l1).length === 0, 'nothing on other levels');
   const dwg = generateFireDrawings(designFireProtectionSystem(treeToFireInput(p)), { systemRiser: systemRiserSheetData(p) });
   const sh = dwg.sheets.find((s) => s.number === 'FP-202');
