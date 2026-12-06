@@ -10,8 +10,8 @@ import { DEFAULT_FIRE_INPUT } from '../defaults';
 import type { FloorDemandCase } from '../fpTypes';
 import type { FireProject, FireSystem } from './fireProjectTypes';
 import { resolveLevel } from './fireProjectModel';
-import { polygonAreaM2, polygonBounds } from './levelGeometry';
-import { givenPumpRoomDims, resolveTankPlacement, suctionRoute } from './pumpRoomPlacement';
+import { polygonArea, polygonAreaM2, polygonBounds } from './levelGeometry';
+import { givenPumpRoomDims, resolveTankPlacement, roomPolygonUnits, suctionRoute, tankPolygonUnits } from './pumpRoomPlacement';
 import { findRoomType, mostDemandingHazard } from './roomTypes';
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
@@ -162,14 +162,35 @@ export function treeToFireInput(p: FireProject): FireDesignInput {
 
   // Pump room and tank drawn on the levels (NFPA 20 / NFPA 22 fit into the drawn areas)
   if (givenRoom) input.givenPumpRoom = givenRoom;
+  if (givenRoom && p.pumpRoom.levelId) {
+    // the drawn outline (level millimetres, aligned) is kept by the engine; the fit chooses the tank wall edge and the pose
+    const mpu = (prLevel ? resolveLevel(p, prLevel.id).drawing?.metresPerUnit : undefined) ?? 0.001;
+    const toMm = (pts: [number, number][]): [number, number][] => pts.map(([x, y]) => [x * mpu * 1000, y * mpu * 1000]);
+    const poly = roomPolygonUnits(p);
+    const tankPoly = tankPolygonUnits(p);
+    if (poly) {
+      input.pumpRoomOutline = {
+        polygonMm: toMm(poly),
+        tankWallEdge: p.pumpRoom.tankWallEdge,
+        ...(tankPoly ? { tankPolygonMm: toMm(tankPoly) } : {}),
+        ...(p.pumpRoom.layoutPose ? { pose: p.pumpRoom.layoutPose } : {}),
+        mirror: p.pumpRoom.mirror,
+        overrides: p.pumpRoom.overrides
+      };
+    }
+  }
   const tank = p.tank;
   const tankLevel = tank ? p.levels.find((l) => l.id === tank.levelId) : undefined;
   if (tank && tankLevel) {
+    const tankMpu = resolveLevel(p, tankLevel.id).drawing?.metresPerUnit ?? 0.001;
     input.givenTank = {
       footprintLengthM: tank.rect.lengthM,
       footprintWidthM: tank.rect.widthM,
       availableHeightM: Math.round((tank.availableHeightM ?? tankLevel.floorToFloorM - 0.3) * 1000) / 1000,
-      material: tank.materialOverride ?? 'auto'
+      material: tank.materialOverride ?? 'auto',
+      ...(tank.polygon && tank.polygon.length >= 6
+        ? { footprintAreaM2: Math.round(Math.abs(polygonArea(tankPolygonUnits(p)!.flatMap(([x, y]) => [x, y]))) * (tankMpu * tankMpu) * 1e6) / 1e6 }
+        : {})
     };
     input.tankPlacement = resolveTankPlacement(p);
     input.twoCompartments = tank.compartments === 2;

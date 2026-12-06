@@ -1,4 +1,5 @@
-import type { FireProject } from './fireProjectTypes';
+import type { FireProject, RectPlacement } from './fireProjectTypes';
+import { ptsToFlat, rectToPts } from './pumpRoomGeometry';
 import { FireProjectError, defaultRoutingSettings } from './fireProjectModel';
 
 export const FIRE_PROJECT_FILE_EXTENSION = 'mepfire';
@@ -41,7 +42,11 @@ function withGenerated(g: unknown): Record<string, unknown> {
 /** Files from sub-project 1 have no tank / pump room rect: fill the defaults in createFireProject's key order. */
 function withDefaults(o: Record<string, unknown>): FireProject {
   const pr = (typeof o.pumpRoom === 'object' && o.pumpRoom !== null ? o.pumpRoom : {}) as Record<string, unknown>;
-  const { levelId, rect, clearHeightM, tankWall, mirror, systems, ...prRest } = pr;
+  const { levelId, rect, clearHeightM, tankWall, mirror, systems, drawing, alignment, roomPolygon, tankWallEdge, layoutPose, overrides, ...prRest } = pr;
+  const levelsIn = (Array.isArray(o.levels) ? o.levels : []) as { id?: string; drawing?: { metresPerUnit?: number } | null }[];
+  const mpuOf = (id: unknown): number => levelsIn.find((l) => l.id === id)?.drawing?.metresPerUnit ?? 0.001;
+  // sub-project 9: a pump room drawn as a rectangle becomes a 4-point polygon in the same corner order
+  const polygonFromRect = (r: unknown, id: unknown): number[] => ptsToFlat(rectToPts(r as RectPlacement, mpuOf(id)));
   const pumpRoom = {
     levelId: levelId ?? null,
     rect: rect ?? null,
@@ -49,9 +54,18 @@ function withDefaults(o: Record<string, unknown>): FireProject {
     tankWall: tankWall ?? 'auto',
     mirror: mirror ?? false,
     systems: systems ?? [],
+    drawing: drawing ?? null,
+    alignment: alignment ?? null,
+    roomPolygon: roomPolygon ?? (rect && levelId ? polygonFromRect(rect, levelId) : null),
+    tankWallEdge: tankWallEdge ?? tankWall ?? 'auto',
+    layoutPose: layoutPose ?? null,
+    overrides: overrides ?? {},
     ...prRest
   };
-  const { schemaVersion, info, building, settings, pumpRoom: _pr, tank, levels, status, generated, ...rest } = o;
+  const { schemaVersion, info, building, settings, pumpRoom: _pr, tank: tank0, levels, status, generated, ...rest } = o;
+  const tank = tank0 && typeof tank0 === 'object' && !('polygon' in tank0)
+    ? { ...(tank0 as Record<string, unknown>), polygon: polygonFromRect((tank0 as Record<string, unknown>).rect, (tank0 as Record<string, unknown>).levelId), onPumpRoomDrawing: false }
+    : tank0;
   const lv = (levels as Record<string, unknown>[]).map((l) => ({
     ...l,
     riser: l.riser ?? null,

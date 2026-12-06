@@ -11,7 +11,7 @@ import { designFireProtectionSystem } from '../fireProtectionEngine';
 import type { DesignCheck, FireDesignResult } from '../fpTypes';
 import { fittingsEquivalentFt, hazenWilliamsPsiPerFt } from '../hydraulics';
 import { resolveLevel } from '../project/fireProjectModel';
-import { pumpRoomFrame, rectCorners } from '../project/pumpRoomPlacement';
+import { pumpRoomFrame, roomPolygonUnits, tankPolygonUnits } from '../project/pumpRoomPlacement';
 import type { FireProject, Id, StairArea } from '../project/fireProjectTypes';
 import { pointInPolygon } from '../project/levelGeometry';
 import { treeToFireInput } from '../project/treeToFireInput';
@@ -222,8 +222,8 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
   const pr = p.pumpRoom;
   if (!pr.rect || !pr.levelId) return WARN_NO_ROUTE('Place the pump room to route the feed main');
   const levelId = pr.levelId;
-  const frame = pumpRoomFrame(p);
-  if (!frame) return WARN_NO_ROUTE('Place the pump room to route the feed main');
+  const frame0 = pumpRoomFrame(p);
+  if (!frame0) return WARN_NO_ROUTE('Place the pump room to route the feed main');
   const rl = resolveLevel(p, levelId);
   const mpu = rl.drawing?.metresPerUnit ?? 0.001;
   const u = (m: number): number => m / mpu;
@@ -241,6 +241,7 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
   })();
   if (!designed) return WARN_NO_ROUTE('The pump room design is not available; the feed main cannot be routed');
   const room = designed.room;
+  const frame = pumpRoomFrame(p, room.pose) ?? frame0; // the laid out pose of the drawn outline (sub-project 9)
   const fdcDesign = designed.fdc;
 
   const stacks = riser.standpipes
@@ -251,8 +252,8 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
     return WARN_NO_ROUTE(`No standpipe riser on level "${rl.level.name}": nothing to feed from the pump room level`);
   }
 
-  const roomPoly = rectCorners(pr.rect, mpu);
-  const tankPoly = p.tank && p.tank.levelId === levelId ? rectCorners(p.tank.rect, mpu) : null;
+  const roomPoly = (roomPolygonUnits(p) ?? []).flatMap(([x, y]) => [x, y]);
+  const tankPoly = p.tank && p.tank.levelId === levelId ? (tankPolygonUnits(p) ?? []).flatMap(([x, y]) => [x, y]) : null;
   const router = createRouter(p, levelId, {
     extraPassable: [{ polygon: roomPoly, cost: 1.0 }],
     extraHard: tankPoly ? [tankPoly] : [],

@@ -108,7 +108,6 @@ class Heap {
   }
 }
 
-const DIRS: Pt[] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const dirIndex = (d: Pt): number => (Math.abs(d[0]) >= Math.abs(d[1]) ? (d[0] >= 0 ? 0 : 2) : d[1] >= 0 ? 1 : 3);
 
 /** Route one pipe; null when no orthogonal route exists. The returned points start at `start` and end at a goal node. */

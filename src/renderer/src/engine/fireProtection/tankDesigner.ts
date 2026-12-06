@@ -151,8 +151,14 @@ export function resolveGivenTank(input: FireDesignInput, requiredM3: number): Gi
   const g = input.givenTank;
   if (!g) return null;
   const n = input.twoCompartments ? 2 : 1;
-  const f1 = g.footprintLengthM;
-  const f2 = g.footprintWidthM;
+  let f1 = g.footprintLengthM;
+  let f2 = g.footprintWidthM;
+  // a drawn tank polygon smaller than its bounding rectangle: the usable plan shrinks in proportion (sub-project 9)
+  if (g.footprintAreaM2 !== undefined && g.footprintAreaM2 > 0 && g.footprintAreaM2 < f1 * f2 - 0.005) {
+    const k = Math.sqrt(g.footprintAreaM2 / (f1 * f2));
+    f1 = Math.round(f1 * k * 1000) / 1000;
+    f2 = Math.round(f2 * k * 1000) / 1000;
+  }
   const availH = g.availableHeightM;
   let material: TankMaterial;
   let materialReason: string;

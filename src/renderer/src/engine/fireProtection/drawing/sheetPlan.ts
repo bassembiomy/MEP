@@ -3,6 +3,8 @@
  * valves with tags, trench, doors/louvres, dimension strings, equipment/valve keys and room notes.
  */
 import type { PlacedEquipment, PlacedValve, ValveKind } from '../fpTypes';
+import type { Pt } from '../pumpRoom/geom';
+import { nearestOnSeg, offsetPolygon } from '../pumpRoom/geom';
 import { formatPipeSize, gateValveLengthMm } from '../standards/pipeData';
 import {
   ballValve,
@@ -155,6 +157,54 @@ export function drawPlanSheet(c: Ctx): void {
     b.hatchRect(X(x), Y(y), w, h, 1.6);
   };
 
+  /** Inner and outer wall lines (miter offset by the wall thickness), the openings of doors, louvers and sleeves on the edges. */
+  function drawPolygonWalls(poly: Pt[]): void {
+    const outer = offsetPolygon(poly, wT);
+    b.polyline('FP-WALL', poly.map(([x, y]) => [X(x), Y(y)] as Pt), true);
+    b.polyline('FP-WALL', outer.map(([x, y]) => [X(x), Y(y)] as Pt), true);
+    for (const p of [...poly, ...outer]) P.addHard({ x0: X(p[0]) - 20, y0: Y(p[1]) - 20, x1: X(p[0]) + 20, y1: Y(p[1]) + 20 });
+    const n = poly.length;
+    const edgeOf = (x: number, y: number, edge?: number): { a: Pt; b: Pt; d: Pt; nrm: Pt; at: Pt } => {
+      let k = edge ?? 0;
+      if (edge === undefined) {
+        let best = Infinity;
+        for (let i = 0; i < n; i++) {
+          const q = nearestOnSeg([x, y], poly[i], poly[(i + 1) % n]);
+          const dd = Math.hypot(q[0] - x, q[1] - y);
+          if (dd < best) {
+            best = dd;
+            k = i;
+          }
+        }
+      }
+      const a = poly[k % n];
+      const b2 = poly[(k + 1) % n];
+      const l = Math.hypot(b2[0] - a[0], b2[1] - a[1]) || 1;
+      const d: Pt = [(b2[0] - a[0]) / l, (b2[1] - a[1]) / l];
+      return { a, b: b2, d, nrm: [d[1], -d[0]], at: nearestOnSeg([x, y], a, b2) };
+    };
+    /** Jambs across the wall thickness at both ends of an opening of the given width centred on the wall line. */
+    const opening = (x: number, y: number, edge: number | undefined, width: number): void => {
+      const e = edgeOf(x, y, edge);
+      for (const sgn of [-1, 1]) {
+        const cx = e.at[0] + (sgn * width * e.d[0]) / 2;
+        const cy = e.at[1] + (sgn * width * e.d[1]) / 2;
+        b.line('FP-WALL', X(cx), Y(cy), X(cx + e.nrm[0] * wT), Y(cy + e.nrm[1] * wT));
+      }
+    };
+    for (const d of room.doors) opening(d.x, d.y, d.edge, d.widthMm);
+    for (const lv of room.louvers) opening(lv.x, lv.y, lv.edge, lv.widthMm);
+    for (const pen of room.penetrations) {
+      const e = edgeOf(pen.x, pen.y);
+      const w = pen.kind === 'puddle-flange' ? pen.puddleFlangeOdMm : pen.sleeveIdMm + 20;
+      for (const sgn of [-1, 1]) {
+        const cx = e.at[0] + (sgn * w * e.d[0]) / 2;
+        const cy = e.at[1] + (sgn * w * e.d[1]) / 2;
+        b.line('FP-WALL', X(cx), Y(cy), X(cx + e.nrm[0] * wT), Y(cy + e.nrm[1] * wT));
+      }
+    }
+  }
+
   // ───────────────────────── openings in the walls ─────────────────────────
   const pipeDia = (sizeIn: number): number => odOf(sizeIn) + 140;
   const holesSouth: [number, number][] = [];
@@ -199,15 +249,24 @@ export function drawPlanSheet(c: Ctx): void {
   });
 
   // ───────────────────────── walls ─────────────────────────
+  // a drawn outline that is not the legacy rectangle (sub-project 9): the walls follow the polygon
+  const outline = room.outline && room.outline.length >= 3 ? room.outline : null;
+  const polyWalls =
+    outline !== null &&
+    !(outline.length === 4 && outline.every(([x, y]) => (Math.abs(x) < 1 || Math.abs(x - L) < 1) && (Math.abs(y) < 1 || Math.abs(y - W) < 1)));
   const wallH = (y: number, holes: [number, number][]): void => {
     for (const [a, z] of splitInterval(-wW, L + wT, holes)) hatched(a, y, z - a, wT);
   };
-  wallH(-wT, holesSouth);
-  wallH(W, holesNorth);
-  for (const [a, z] of splitInterval(0, W, holesWest)) hatched(-wW, a, wW, z - a);
-  hatched(L, 0, wT, W);
-  if (yMin < -wT) hatched(-wW, yMin, wW, -wT - yMin);
-  if (yMax > W + wT) hatched(-wW, W + wT, wW, yMax - (W + wT));
+  if (polyWalls && outline) {
+    drawPolygonWalls(outline);
+  } else {
+    wallH(-wT, holesSouth);
+    wallH(W, holesNorth);
+    for (const [a, z] of splitInterval(0, W, holesWest)) hatched(-wW, a, wW, z - a);
+    hatched(L, 0, wT, W);
+    if (yMin < -wT) hatched(-wW, yMin, wW, -wT - yMin);
+    if (yMax > W + wT) hatched(-wW, W + wT, wW, yMax - (W + wT));
+  }
 
   // ───────────────────────── tank strip ─────────────────────────
   const xs = -wW - stripW;
@@ -441,12 +500,12 @@ export function drawPlanSheet(c: Ctx): void {
   }
 
   // ───────────────────────── doors & louvres ─────────────────────────
-  for (const d of doors) {
+  for (const d of polyWalls ? [] : doors) {
     if (d.wall !== 'south') continue;
     doorPlan(b, X(d.x), Y(-wT), d.widthMm, { orientation: 'horizontal', thicknessMm: wT, swing: -1 });
     P.addRect(X(d.x), Y(-wT - d.widthMm / 2), d.widthMm, d.widthMm / 2);
   }
-  for (const lv of louvers) {
+  for (const lv of polyWalls ? [] : louvers) {
     const north = lv.wall === 'north';
     louverPlan(b, X(lv.x), Y(north ? W : -wT), lv.widthMm, { orientation: 'horizontal', thicknessMm: wT });
   }
@@ -658,10 +717,15 @@ export function drawPlanSheet(c: Ctx): void {
   const out = room.systemOutlet;
   co([X(out.x), Y(out.y)], [`SYSTEM OUTLET ${formatPipeSize(out.sizeIn)}`, 'TO BUILDING RISER / FEED MAIN'], 2.2, [90, 45, 135, 0]);
   for (const d of doors) {
-    if (d.wall === 'south') co([X(d.x + d.widthMm * 0.5), Y(-wT - d.widthMm * 0.5)], [`DOUBLE DOOR ${d.widthMm} - OUTWARD SWING`, 'EXTERIOR ACCESS (IBC 913.2 / NFPA 20)'], 2.2, [270, 225, 315, 180]);
+    if (polyWalls) co([X(d.x), Y(d.y)], [`DOUBLE DOOR ${d.widthMm} - OUTWARD SWING`, 'EXTERIOR ACCESS (IBC 913.2 / NFPA 20)'], 2.2, [90, 45, 135, 0, 180, 270, 315, 225]);
+    else if (d.wall === 'south') co([X(d.x + d.widthMm * 0.5), Y(-wT - d.widthMm * 0.5)], [`DOUBLE DOOR ${d.widthMm} - OUTWARD SWING`, 'EXTERIOR ACCESS (IBC 913.2 / NFPA 20)'], 2.2, [270, 225, 315, 180]);
   }
   for (const lv of louvers) {
     const north = lv.wall === 'north';
+    if (polyWalls) {
+      co([X(lv.x), Y(lv.y)], [`LOUVRE ${lv.widthMm} WIDE`, lv.purpose.length > 44 ? lv.purpose.slice(0, 44).replace(/\s+\S*$/, '') : lv.purpose], 2.2, [90, 45, 135, 0, 180, 270, 315, 225]);
+      continue;
+    }
     co([X(lv.x + lv.widthMm / 2), Y(north ? W + wT : -wT)], [`LOUVRE ${lv.widthMm} WIDE`, lv.purpose.length > 44 ? lv.purpose.slice(0, 44).replace(/\s+\S*$/, '') : lv.purpose], 2.2, north ? [90, 45, 135] : [270, 225, 315]);
   }
   // tank callouts (inside the strip)
@@ -704,9 +768,10 @@ export function drawPlanSheet(c: Ctx): void {
     const rows: string[][] = [['TAG', 'EQUIPMENT']];
     for (const e of room.equipment) {
       const tagEnd = e.label.indexOf(' ');
-      rows.push([e.tag, wrapText(e.label.slice(tagEnd + 1), 36).join('\n')]);
+      rows.push([e.tag, wrapText(e.label.slice(tagEnd + 1), 36).join('\n'), ...(room.customized.length ? [room.customized.includes(e.tag) ? 'C' : ''] : [])]);
     }
-    const cols = autoCols(rows, th, [16, 60]);
+    if (room.customized.length) rows[0].push('REMARK');
+    const cols = autoCols(rows, th, room.customized.length ? [16, 60, 14] : [16, 60]);
     const t = drawTable(c, zx, yTop, cols, rows, { title: 'EQUIPMENT KEY', th });
     yTop -= t.h + 8;
   }

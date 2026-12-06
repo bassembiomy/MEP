@@ -10,7 +10,7 @@ import type { FireDesignResult } from '../fpTypes';
 import { resolveLevel } from '../project/fireProjectModel';
 import type { FireProject } from '../project/fireProjectTypes';
 import { writeIfc } from './ifcWriter';
-import { levelModelDrawing } from './levelModelDxf';
+import { levelModelDrawing, pumpRoomModelDrawing } from './levelModelDxf';
 
 /** File-name safe text: only [A-Za-z0-9_.-]. */
 export function cleanFileName(s: string): string {
@@ -41,6 +41,13 @@ export function buildExportPackage(
     unitLines.push(`  ${name.padEnd(34)} ${l.name} (elevation ${l.elevationM.toFixed(2)} m): 1 drawing unit = ${mpu} m`);
   });
 
+  const prDrawing = pumpRoomModelDrawing(p, fireResult);
+  if (prDrawing) {
+    const mpu = p.pumpRoom.drawing?.metresPerUnit ?? 0.001;
+    files.push({ name: 'pumproom/PumpRoom-model.dxf', data: writeDxf(prDrawing, { ltScale: 0.001 / mpu }) });
+    unitLines.push(`  ${'pumproom/PumpRoom-model.dxf'.padEnd(34)} Pump room drawing: 1 drawing unit = ${mpu} m`);
+  }
+
   const ifcName = `model/${number}.ifc`;
   files.push({ name: ifcName, data: writeIfc(p, fireResult) });
 
@@ -53,6 +60,12 @@ export function buildExportPackage(
     ...(fireResult ? [`  sheets/${number}_FIRE_SHEETS.dxf   Sheet set (pump room, tank, schedules, details), millimetre model space, one sheet frame per drawing.`] : []),
     '  levels/NN_<level>.dxf             One model DXF per level, NN = order by ascending elevation. Fire layers FP-* plus the',
     '                                    architectural background on layers A-BKGD-<original layer> (grey, can be frozen).',
+    ...(prDrawing
+      ? [
+          '  pumproom/PumpRoom-model.dxf       The pump room on its own drawing: the architect\'s enlarged plan as grey background (A-BKGD-*) plus the',
+          '                                    laid out pump room, pipes, valves (blocks) and tank, in that drawing\'s coordinates and units.'
+        ]
+      : []),
     `  ${ifcName}                  IFC4 (Reference View) model: storeys, pipes, sprinklers, standpipes, hose valves, agent nozzles`,
     '                                    and cylinders, pump room equipment and the fire water tank, with property sets.',
     '  README.txt                        This file.',

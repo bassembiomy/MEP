@@ -13,6 +13,7 @@ import { selectPumpSet } from './pumpSelector';
 import { selectBoosterSets } from './boosterSelector';
 import { STANDARDS_REFERENCES } from './standards/codeReferences';
 import { designTank, resolveGivenTank } from './tankDesigner';
+import { layoutPumpRoomInOutline } from './pumpRoom/layoutInOutline';
 
 export { DEFAULT_FIRE_INPUT, SIMPLE_FIRE_INPUT };
 
@@ -64,7 +65,7 @@ export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesign
   const pumps = selectPumpSet(input, demand);
   const tank = designTank(input, demand, pumps);
   const boosters = input.boosterZones?.length ? selectBoosterSets(input, pumps) : [];
-  const room = designPumpRoom(input, pumps, tank, boosters);
+  const room = input.pumpRoomOutline ? layoutPumpRoomInOutline(input, pumps, tank, boosters) : designPumpRoom(input, pumps, tank, boosters);
   const standpipe = spHyd ? analyzeStandpipeOutlets(spHyd, input, pumps) : null;
   const extinguishers = designExtinguishers(input);
   return {

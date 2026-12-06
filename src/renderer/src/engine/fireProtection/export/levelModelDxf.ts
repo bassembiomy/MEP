@@ -15,7 +15,8 @@ import type { FireDesignResult } from '../fpTypes';
 import { floorPipingOverlay } from '../floor/floorPipingOverlay';
 import { resolveLevel } from '../project/fireProjectModel';
 import { pumpRoomOverlay } from '../project/pumpRoomPlacement';
-import type { FireProject, Id, OverlayPrimitive } from '../project/fireProjectTypes';
+import type { FireProject, Id, LevelDrawing, OverlayPrimitive } from '../project/fireProjectTypes';
+import { alignAngleDeg, alignInverse, alignScale } from '../project/pumpRoomGeometry';
 import { findRoomType } from '../project/roomTypes';
 import { riserPlanOverlay } from '../riser/riserPlanOverlay';
 import { feedMainOverlay } from '../routing/feedMainOverlay';
@@ -116,6 +117,40 @@ function overlayEntities(o: OverlayPrimitive, textHeightU: number, mpu: number):
 
 const finite = (...v: (number | undefined)[]): boolean => v.every((x) => typeof x === 'number' && Number.isFinite(x));
 
+/** The architectural drawing as grey background entities on A-BKGD-<layer>. */
+function backgroundEntities(source: LevelDrawing['entities'], textU: number): DrawEntity[] {
+  const entities: DrawEntity[] = [];
+  for (const e of source) {
+    const layer = cleanName(`A-BKGD-${cleanName(e.layer || '0')}`);
+    switch (e.type) {
+      case 'LINE':
+        if (finite(e.x, e.y, e.points?.[0], e.points?.[1])) {
+          entities.push({ kind: 'polyline', layer, points: [[e.x as number, e.y as number], [e.points![0], e.points![1]]], closed: false });
+        }
+        break;
+      case 'LWPOLYLINE':
+      case 'POLYLINE': {
+        const pts = pairs(e.points ?? []).filter(([x, y]) => finite(x, y));
+        if (pts.length >= 2) entities.push({ kind: 'polyline', layer, points: pts, closed: false });
+        break;
+      }
+      case 'CIRCLE':
+      case 'ARC': // the importer keeps no arc angles: an arc is exported as its full circle
+        if (finite(e.x, e.y, e.radius) && (e.radius as number) > 0) {
+          entities.push({ kind: 'circle', layer, cx: e.x as number, cy: e.y as number, r: e.radius as number });
+        }
+        break;
+      case 'TEXT':
+      case 'MTEXT':
+        if (finite(e.x, e.y) && e.text) {
+          entities.push({ kind: 'text', layer, x: e.x as number, y: e.y as number, height: textU, text: e.text, rotationDeg: 0, align: 'left', vAlign: 'baseline' });
+        }
+        break;
+    }
+  }
+  return entities;
+}
+
 export function levelModelDrawing(
   p: FireProject,
   levelId: Id,
@@ -128,36 +163,7 @@ export function levelModelDrawing(
   const entities: DrawEntity[] = [];
 
   // ── architectural background
-  if (opts.background && rl.drawing) {
-    for (const e of rl.drawing.entities) {
-      const layer = cleanName(`A-BKGD-${cleanName(e.layer || '0')}`);
-      switch (e.type) {
-        case 'LINE':
-          if (finite(e.x, e.y, e.points?.[0], e.points?.[1])) {
-            entities.push({ kind: 'polyline', layer, points: [[e.x as number, e.y as number], [e.points![0], e.points![1]]], closed: false });
-          }
-          break;
-        case 'LWPOLYLINE':
-        case 'POLYLINE': {
-          const pts = pairs(e.points ?? []).filter(([x, y]) => finite(x, y));
-          if (pts.length >= 2) entities.push({ kind: 'polyline', layer, points: pts, closed: false });
-          break;
-        }
-        case 'CIRCLE':
-        case 'ARC': // the importer keeps no arc angles: an arc is exported as its full circle
-          if (finite(e.x, e.y, e.radius) && (e.radius as number) > 0) {
-            entities.push({ kind: 'circle', layer, cx: e.x as number, cy: e.y as number, r: e.radius as number });
-          }
-          break;
-        case 'TEXT':
-        case 'MTEXT':
-          if (finite(e.x, e.y) && e.text) {
-            entities.push({ kind: 'text', layer, x: e.x as number, y: e.y as number, height: textU, text: e.text, rotationDeg: 0, align: 'left', vAlign: 'baseline' });
-          }
-          break;
-      }
-    }
-  }
+  if (opts.background && rl.drawing) entities.push(...backgroundEntities(rl.drawing.entities, textU));
 
   // ── rooms and stair areas (FP-ROOM)
   for (const r of rl.rooms) {
@@ -217,4 +223,57 @@ export function levelModelDrawing(
 
   const title = rl.level.typicalOf !== null ? `${rl.level.name} (typical of ${owner.name})` : rl.level.name;
   return { title, layers, entities, sheets: [], blocks: usedBlocks(entities) };
+}
+
+/**
+ * The pump room's own drawing as a model DXF (sub-project 9): the architect's enlarged plan as grey A-BKGD background
+ * plus the laid out pump room (FP-ROOM, FP-EQUIP, pipes, valves as library blocks, tank), in the coordinates and units of
+ * that drawing (the level overlay mapped back through the inverse of the 2-point alignment). Null without a pump room drawing.
+ */
+export function pumpRoomModelDrawing(p: FireProject, fireResult: FireDesignResult | null): Drawing | null {
+  const src = p.pumpRoom.drawing;
+  const levelId = p.pumpRoom.levelId;
+  if (!src) return null;
+  const mpu = src.metresPerUnit || 0.001;
+  const textU = DEFAULT_TEXT_M / mpu;
+  const entities: DrawEntity[] = backgroundEntities(src.entities, textU);
+  if (fireResult && levelId && p.pumpRoom.roomPolygon) {
+    const inv = alignInverse(p.pumpRoom.alignment);
+    const k = alignScale(p.pumpRoom.alignment) || 1;
+    const rot = alignAngleDeg(p.pumpRoom.alignment);
+    const back = (flat: number[] | undefined): number[] | undefined => flat && pairs(flat).flatMap(([x, y]) => inv([x, y]));
+    let prims: OverlayPrimitive[] = [];
+    try {
+      prims = pumpRoomOverlay(p, fireResult).filter((o) => o.levelId === levelId);
+    } catch {
+      prims = [];
+    }
+    for (const o of prims) {
+      const c = o.center ? inv([o.center.x, o.center.y]) : undefined;
+      entities.push(
+        ...overlayEntities(
+          {
+            ...o,
+            points: back(o.points),
+            ...(c ? { center: { x: c[0], y: c[1] } } : {}),
+            ...(o.radius !== undefined ? { radius: o.radius / k } : {}),
+            ...(o.height !== undefined ? { height: o.height / k } : {}),
+            ...(o.kind === 'symbol' ? { rotationDeg: (o.rotationDeg ?? 0) - rot } : {})
+          },
+          textU,
+          mpu
+        )
+      );
+    }
+  }
+  const layers: LayerDef[] = [];
+  const seen = new Set<string>();
+  for (const e of entities) {
+    const n = cleanName(e.layer);
+    if (seen.has(n)) continue;
+    seen.add(n);
+    layers.push(layerDef(n));
+  }
+  for (const e of entities) e.layer = cleanName(e.layer);
+  return { title: `Pump room (${src.fileName})`, layers, entities, sheets: [], blocks: usedBlocks(entities) };
 }

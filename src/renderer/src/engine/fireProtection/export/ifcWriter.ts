@@ -449,7 +449,7 @@ export function writeIfc(p: FireProject, fireResult: FireDesignResult | null, op
   // ── pump room and tank
   if (fireResult) {
     const result = fireResult;
-    const frame = pumpRoomFrame(p);
+    const frame = pumpRoomFrame(p, result.room.pose);
     if (frame) {
       const st = storeys.get(frame.levelId);
       if (st) {

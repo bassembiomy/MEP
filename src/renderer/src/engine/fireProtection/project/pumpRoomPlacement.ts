@@ -6,9 +6,12 @@
  * wall into the room, y along the tank wall. Right-handed (x cross y = +z) unless `mirror`, then left-handed.
  * With the default tank wall (edge 3) and no mirror the frame is the rect's own (u, v) frame.
  */
-import type { FireDesignResult, PipeSegment2D, TankPlacement } from '../fpTypes';
+import type { FireDesignResult, LayoutPose, PipeSegment2D, TankPlacement, ValveKind } from '../fpTypes';
 import type { FireProject, Id, Level, OverlayLayer, OverlayPrimitive, RectEdge, RectPlacement, SuctionRoute } from './fireProjectTypes';
 import { resolveLevel } from './fireProjectModel';
+import { alignMap, flatToPts, resolveEdge } from './pumpRoomGeometry';
+import type { Pt } from '../pumpRoom/geom';
+import { givenSizeForEdge, poseFrame } from '../pumpRoom/pumpRoomFrame';
 
 type V = { x: number; y: number };
 
@@ -52,6 +55,28 @@ function tankCorners(p: FireProject): number[] | null {
   return rectCorners(p.tank.rect, mpuOf(p, p.tank.levelId));
 }
 
+/** The pump room polygon on the level, in level drawing units (the room polygon mapped through the alignment); null until drawn. */
+export function roomPolygonUnits(p: FireProject): Pt[] | null {
+  const pr = p.pumpRoom;
+  if (!pr.levelId) return null;
+  if (pr.roomPolygon && pr.roomPolygon.length >= 6) return flatToPts(pr.roomPolygon).map(alignMap(pr.alignment));
+  const c = roomCorners(p);
+  return c ? flatToPts(c) : null;
+}
+
+/** The tank outline on the level, in level drawing units: the polygon (mapped when drawn on the pump room drawing), else the rect. */
+export function tankPolygonUnits(p: FireProject): Pt[] | null {
+  const t = p.tank;
+  if (!t) return null;
+  if (t.polygon && t.polygon.length >= 6) {
+    const pts = flatToPts(t.polygon);
+    return t.onPumpRoomDrawing ? pts.map(alignMap(p.pumpRoom.alignment)) : pts;
+  }
+  return flatToPts(tankCorners(p)!);
+}
+
+const mmPts = (pts: Pt[], mpu: number): Pt[] => pts.map(([x, y]) => [x * mpu * 1000, y * mpu * 1000] as Pt);
+
 /** Tank wall: the override, else the room edge whose midpoint is nearest the tank centre (levels ignored), else edge 3. */
 export function resolveTankWall(p: FireProject): RectEdge {
   const pr = p.pumpRoom;
@@ -93,8 +118,18 @@ export function resolveTankPlacement(p: FireProject): TankPlacement {
 export function givenPumpRoomDims(p: FireProject): { lengthMm: number; widthMm: number; clearHeightMm: number } | null {
   const pr = p.pumpRoom;
   if (!pr.rect || !pr.levelId) return null;
-  const k = resolveTankWall(p);
   const l = levelOf(p, pr.levelId);
+  const poly = roomPolygonUnits(p);
+  if (pr.roomPolygon && poly) {
+    const mpu = mpuOf(p, pr.levelId);
+    const polyMm = mmPts(poly, mpu);
+    const tankU = tankPolygonUnits(p);
+    const edge = resolveEdge(poly, tankU ?? undefined, mpu, pr.tankWallEdge);
+    const size = givenSizeForEdge(polyMm, edge);
+    const clear = pr.clearHeightM ?? (l ? l.floorToFloorM - 0.5 : 3.0);
+    return { lengthMm: size.lengthMm, widthMm: size.widthMm, clearHeightMm: Math.round(clear * 1000) };
+  }
+  const k = resolveTankWall(p);
   const horizontalIsLength = k === 1 || k === 3; // edges 1 and 3 are the width sides → the room length is perpendicular to them
   const lengthM = horizontalIsLength ? pr.rect.lengthM : pr.rect.widthM;
   const widthM = horizontalIsLength ? pr.rect.widthM : pr.rect.lengthM;
@@ -115,30 +150,43 @@ export interface RoomFrame {
   to: (xMm: number, yMm: number) => V;
 }
 
-function roomFrame(p: FireProject): RoomFrame | null {
+function roomFrame(p: FireProject, pose?: LayoutPose): RoomFrame | null {
   const pr = p.pumpRoom;
-  const corners = roomCorners(p);
-  if (!pr.rect || !pr.levelId || !corners) return null;
+  if (!pr.rect || !pr.levelId) return null;
   const mpu = mpuOf(p, pr.levelId);
-  const k = resolveTankWall(p);
-  const A = pt(corners, k);
-  const B = pt(corners, (k + 1) % 4);
-  const len = Math.hypot(B.x - A.x, B.y - A.y) || 1;
-  const d: V = { x: (B.x - A.x) / len, y: (B.y - A.y) / len };
-  const n: V = { x: -d.y, y: d.x }; // left of the edge direction = into the anticlockwise polygon
-  const origin = pr.mirror ? A : B;
-  const ex = n;
-  const ey: V = pr.mirror ? d : { x: -d.x, y: -d.y };
+  const poly = roomPolygonUnits(p);
+  if (!poly) return null;
+  const tankU = tankPolygonUnits(p) ?? undefined;
+  const stored = pose ?? pr.layoutPose ?? undefined;
+  const edge = stored && stored.edge >= 0 && stored.edge < poly.length ? stored.edge : resolveEdge(poly, tankU, mpu, pr.tankWallEdge);
+  const f = poseFrame(mmPts(poly, mpu), { edge, mirror: stored ? stored.mirror : pr.mirror, offsetMm: stored ? stored.offsetMm : 0 });
+  const unit = 1000 * mpu;
+  const A = poly[edge];
+  const B = poly[(edge + 1) % poly.length];
+  const len = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
+  const origin: V = { x: f.origin[0] / unit, y: f.origin[1] / unit };
+  const ex: V = { x: f.ex[0], y: f.ex[1] };
+  const ey: V = { x: f.ey[0], y: f.ey[1] };
   const to = (xMm: number, yMm: number): V => ({
     x: origin.x + (xMm / 1000 / mpu) * ex.x + (yMm / 1000 / mpu) * ey.x,
     y: origin.y + (xMm / 1000 / mpu) * ex.y + (yMm / 1000 / mpu) * ey.y
   });
-  return { levelId: pr.levelId, mpu, origin, ex, ey, wallA: A, wallB: B, wallDir: d, to };
+  return {
+    levelId: pr.levelId,
+    mpu,
+    origin,
+    ex,
+    ey,
+    wallA: { x: A[0], y: A[1] },
+    wallB: { x: B[0], y: B[1] },
+    wallDir: { x: (B[0] - A[0]) / len, y: (B[1] - A[1]) / len },
+    to
+  };
 }
 
-/** The pump-room frame (room millimetres → drawing units of the pump-room level); null until the room is drawn. */
-export function pumpRoomFrame(p: FireProject): RoomFrame | null {
-  return roomFrame(p);
+/** The pump-room frame (room millimetres → drawing units of the pump-room level) of the laid out pose; null until the room is drawn. */
+export function pumpRoomFrame(p: FireProject, pose?: LayoutPose): RoomFrame | null {
+  return roomFrame(p, pose);
 }
 
 /** Suction route tank → pump room, drawn on the pump-room level; null when the pump room or the tank is missing. */
@@ -213,6 +261,23 @@ export function suctionRoute(p: FireProject): SuctionRoute | null {
 // overlay
 // ---------------------------------------------------------------------------------------------
 
+const VALVE_SYMBOL_M = 0.06;
+const VALVE_BLOCK: Record<ValveKind, string> = {
+  'os&y-gate': 'FP-VLV-OSY',
+  check: 'FP-VLV-CHK',
+  relief: 'FP-VLV-RLF',
+  'circulation-relief': 'FP-VLV-RLF',
+  'flow-meter': 'FP-DEV-FM',
+  'pressure-gauge': 'FP-DEV-PG',
+  'eccentric-reducer': 'FP-FIT-RED-ECC',
+  'concentric-increaser': 'FP-FIT-RED-CON',
+  'hose-valve': 'FP-VLV-HOSE25',
+  'ball-valve': 'FP-VLV-BALL',
+  'flexible-coupling': 'FP-DEV-FLEX',
+  'tamper-switch': 'FP-DEV-TS',
+  'sensing-check': 'FP-VLV-CHK'
+};
+
 const PIPE_LAYER: Record<PipeSegment2D['service'], OverlayLayer> = {
   suction: 'FP-PIPE-SUCTION',
   discharge: 'FP-PIPE-DISCHARGE',
@@ -229,7 +294,7 @@ const PIPE_LAYER: Record<PipeSegment2D['service'], OverlayLayer> = {
 export function pumpRoomOverlay(p: FireProject, result: FireDesignResult): OverlayPrimitive[] {
   const out: OverlayPrimitive[] = [];
   const room = result.room;
-  const f = roomFrame(p);
+  const f = roomFrame(p, room.pose);
 
   if (f) {
     const L = f.levelId;
@@ -246,7 +311,7 @@ export function pumpRoomOverlay(p: FireProject, result: FireDesignResult): Overl
     };
 
     // FP-ROOM: the drawn room and its title
-    const drawn = roomCorners(p)!;
+    const drawn = roomPolygonUnits(p)!.flatMap(([x, y]) => [x, y]);
     out.push({ kind: 'polygon', levelId: L, layer: 'FP-ROOM', points: drawn });
     const cx = room.lengthMm / 2;
     const cy = room.widthMm / 2;
@@ -261,7 +326,7 @@ export function pumpRoomOverlay(p: FireProject, result: FireDesignResult): Overl
 
     // pipes by service (+ sensing lines)
     for (const s of room.pipes) {
-      out.push({ kind: 'polyline', levelId: L, layer: PIPE_LAYER[s.service], points: flat(s.points) });
+      out.push({ kind: 'polyline', levelId: L, layer: PIPE_LAYER[s.service], points: flat(s.points), ...(s.unrouted ? { dashed: true } : {}) });
     }
     for (const s of room.sensingLines) {
       out.push({ kind: 'polyline', levelId: L, layer: 'FP-PIPE-SENSING', points: flat(s.points) });
@@ -270,7 +335,18 @@ export function pumpRoomOverlay(p: FireProject, result: FireDesignResult): Overl
     // valves: a small circle plus the tag shifted towards the room centre (keeps the tag inside the room)
     for (const v of room.valves) {
       const q = f.to(v.x, v.y);
-      out.push({ kind: 'circle', levelId: L, layer: 'FP-VALVE', center: q, radius: mm(Math.max(70, v.sizeIn * 12)) });
+      // library block at the valve, turned to the pipe run through it (the frame may be rotated or mirrored on the level)
+      const run = f.to(v.x + Math.cos((v.angleDeg * Math.PI) / 180), v.y + Math.sin((v.angleDeg * Math.PI) / 180));
+      out.push({
+        kind: 'symbol',
+        levelId: L,
+        layer: 'FP-VALVE',
+        block: VALVE_BLOCK[v.kind],
+        center: q,
+        rotationDeg: (Math.atan2(run.y - q.y, run.x - q.x) * 180) / Math.PI,
+        sizeM: VALVE_SYMBOL_M,
+        attrs: { TAG: v.tag, SIZE: `${v.sizeIn}"`, REMARKS: v.service.toUpperCase() }
+      });
       const dx = cx - v.x;
       const dy = cy - v.y;
       const n = Math.hypot(dx, dy) || 1;
@@ -297,8 +373,16 @@ export function pumpRoomOverlay(p: FireProject, result: FireDesignResult): Overl
     out.push({ kind: 'polygon', levelId: L, layer: 'FP-PIPE-DRAIN', points: rectPoly(room.drainageSump.rect) });
 
     // doors and louvers: lines on their walls (x / y is the opening centre on the wall)
-    const wallLine = (o: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south' }): number[] => {
+    const wallLine = (o: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south'; edge?: number }): number[] => {
       const h = o.widthMm / 2;
+      if (o.edge !== undefined && room.outline && room.outline.length >= 3) {
+        const a = room.outline[o.edge % room.outline.length];
+        const b = room.outline[(o.edge + 1) % room.outline.length];
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const dx = ((b[0] - a[0]) / l) * h;
+        const dy = ((b[1] - a[1]) / l) * h;
+        return flat([[o.x - dx, o.y - dy], [o.x + dx, o.y + dy]]);
+      }
       if (o.wall === 'east') return flat([[room.lengthMm, o.y - h], [room.lengthMm, o.y + h]]);
       const y = o.wall === 'north' ? room.widthMm : 0;
       return flat([[o.x - h, y], [o.x + h, y]]);
@@ -377,6 +461,9 @@ export function pumpRoomOverlay(p: FireProject, result: FireDesignResult): Overl
       return [q.x, q.y];
     });
 
+    if (t.polygon && t.polygon.length >= 6) {
+      out.push({ kind: 'polygon', levelId: L, layer: 'FP-TANK', points: tankPolygonUnits(p)!.flatMap(([x, y]) => [x, y]) });
+    }
     out.push({ kind: 'polygon', levelId: L, layer: 'FP-TANK', points: flatT([[0, 0], [Lu, 0], [Lu, Wu], [0, Wu]]) });
     // compartment dividers
     const n = tank.compartments;

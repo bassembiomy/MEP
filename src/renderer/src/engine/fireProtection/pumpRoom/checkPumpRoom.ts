@@ -28,8 +28,8 @@ export const REF = {
   inside: 'NFPA 20-2019 §4.14.1 / NFPA 70-2020 §110.26',
   clearPump: 'NFPA 20-2019 §4.12.3 (access around pumps and drivers, ≥ 900 mm used)',
   clearCtrl: 'NFPA 70-2020 §110.26(A) / NFPA 20-2019 §10.3.1 (≥ 1000 mm)',
-  /** New: NFPA 20-2019 controller location / protection against water damage (spec §3.5). Verify the clause. */
-  ctrlSpray: 'NFPA 20-2019 §10.2.1 (controllers located or protected against water damage)',
+  /** New wording, chapter level only (no clause number): the engine cites none for controller protection against water. */
+  ctrlSpray: 'NFPA 20-2019 Chapter 10 (electric drive controllers: location and protection against water)',
   suctStraight: 'NFPA 20-2019 §4.14.6 (straight run upstream of eccentric reducer / pump flange)',
   suctReducer: 'NFPA 20-2019 §4.14.6 (straight run upstream of eccentric reducer / pump flange)',
   overlap: 'NFPA 20-2019 §4.12.3 (access around pumps and drivers, ≥ 900 mm used)',
@@ -235,7 +235,7 @@ export interface PumpRoomCheckContext {
 }
 
 /** All PR-* violations by id. */
-function violations(room: PumpRoomLayout, poly: Pt[], ctx: PumpRoomCheckContext): Violation[] {
+function violations(room: PumpRoomLayout, poly: Pt[], _ctx: PumpRoomCheckContext): Violation[] {
   const v: Violation[] = [];
   const bodies = room.equipment.filter((e) => BODY_KINDS.has(e.kind));
   const band = wallBand(room);

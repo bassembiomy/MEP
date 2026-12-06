@@ -5,6 +5,8 @@
  */
 import { SIMPLE_FIRE_INPUT } from '../defaults';
 import type {
+  DrawingAlignment,
+  EquipmentOverride,
   FinishIssue,
   FireProject,
   FireSystem,
@@ -28,6 +30,7 @@ import type {
 import type { HazardClass } from '../fpTypes';
 import type { AgentOverrides } from '../agent/agentTypes';
 import { calibrationMetresPerUnit, findLabelInside, insUnitsToMetres, polygonsOverlap } from './levelGeometry';
+import { alignInverse, alignMap, boundingRect, flatToPts, normalizeCcw, ptsToFlat, rectToPts, resolveEdge } from './pumpRoomGeometry';
 import { checkRoomHeads, headRulesFor, layoutRoomHeads } from '../floor/sprinklerLayout';
 import { riserInStair } from '../floor/riserPlacement';
 import type { SprinklerHead } from '../floor/floorTypes';
@@ -129,6 +132,23 @@ export function defaultRoutingSettings(): RoutingSettings {
   return { obstacleLayers: [], clearanceM: 0.15 };
 }
 
+function emptyPumpRoom(): PumpRoomNode {
+  return {
+    levelId: null,
+    rect: null,
+    clearHeightM: null,
+    tankWall: 'auto',
+    mirror: false,
+    systems: [],
+    drawing: null,
+    alignment: null,
+    roomPolygon: null,
+    tankWallEdge: 'auto',
+    layoutPose: null,
+    overrides: {}
+  };
+}
+
 export function createFireProject(info?: Partial<P['info']>): P {
   return {
     schemaVersion: 1,
@@ -142,7 +162,7 @@ export function createFireProject(info?: Partial<P['info']>): P {
       fireDeptAccessElevationM: 0
     },
     settings: structuredClone(SIMPLE_FIRE_INPUT),
-    pumpRoom: { levelId: null, rect: null, clearHeightM: null, tankWall: 'auto', mirror: false, systems: [] },
+    pumpRoom: emptyPumpRoom(),
     tank: null,
     levels: [],
     status: 'open',
@@ -200,7 +220,7 @@ export function removeLevel(p: P, levelId: Id): P {
     levels,
     pumpRoom:
       p.pumpRoom.levelId === levelId
-        ? { ...p.pumpRoom, levelId: null, rect: null, systems: p.pumpRoom.systems.filter((s) => !(s.kind === 'sprinkler' && s.autoAdded)) }
+        ? { ...p.pumpRoom, levelId: null, rect: null, roomPolygon: null, layoutPose: null, overrides: {}, systems: p.pumpRoom.systems.filter((s) => !(s.kind === 'sprinkler' && s.autoAdded)) }
         : p.pumpRoom,
     tank: p.tank && p.tank.levelId === levelId ? null : p.tank
   };
@@ -634,14 +654,130 @@ function guardPlacement(p: P, levelId: Id): Level {
   return l;
 }
 
+/** The pump room's sprinkler system (NFPA 20-2019 §4.14.x / NFPA 13: wet sprinklers, room heated ≥ 40 °F, NFPA 20 §4.14.2) unless the user already has one. */
+function withAutoSprinkler(p: P): FireSystem[] {
+  const hasSprinkler = p.pumpRoom.systems.some((s) => s.kind === 'sprinkler');
+  return hasSprinkler ? p.pumpRoom.systems : [...p.pumpRoom.systems, { id: newId(), kind: 'sprinkler', name: 'Pump room sprinklers', systemType: 'wet', autoAdded: true }];
+}
+
+function levelMpu(p: P, levelId: Id): number {
+  return resolveLevel(p, levelId).drawing?.metresPerUnit ?? 0.001;
+}
+
+/**
+ * Recompute the derived rectangles (spec §1.2): the bounding rectangle of the room polygon with u along the tank wall edge
+ * (the automatic edge when 'auto'), mapped to level coordinates through the alignment, and the tank's bounding rectangle in
+ * the same frame. The legacy tank wall of the derived rect is edge 3 (its own tank wall edge frame).
+ */
+function rederive(p: P): P {
+  const pr = p.pumpRoom;
+  const t = p.tank;
+  const tankLevelId = pr.levelId ?? t?.levelId;
+  if (!tankLevelId) return p;
+  const mpu = levelMpu(p, tankLevelId);
+  const map = alignMap(pr.alignment);
+  const roomU = pr.roomPolygon && pr.levelId ? flatToPts(pr.roomPolygon).map(map) : null;
+  const tankU = t?.polygon ? flatToPts(t.polygon).map((q) => (t.onPumpRoomDrawing ? map(q) : q)) : undefined;
+  let pumpRoom = pr;
+  let frame: { poly: [number, number][]; edge: number } | null = null;
+  if (roomU && roomU.length >= 3) {
+    const edge = resolveEdge(roomU, tankU, mpu, pr.tankWallEdge);
+    frame = { poly: roomU, edge };
+    pumpRoom = { ...pr, rect: boundingRect(roomU, mpu, frame), tankWall: 3 };
+  }
+  let tank = t;
+  if (t && tankU && tankU.length >= 3) tank = { ...t, rect: boundingRect(tankU, mpu, frame) };
+  return { ...p, pumpRoom, tank };
+}
+
 export function setPumpRoom(p: P, levelId: Id, rect: RectPlacement): P {
   guardPlacement(p, levelId);
-  const hasSprinkler = p.pumpRoom.systems.some((s) => s.kind === 'sprinkler');
-  // NFPA 20-2019 §4.14.x / NFPA 13: pump room is protected by (wet) sprinklers; the room is heated >= 40 °F (NFPA 20 §4.14.2).
-  const systems: FireSystem[] = hasSprinkler
-    ? p.pumpRoom.systems
-    : [...p.pumpRoom.systems, { id: newId(), kind: 'sprinkler', name: 'Pump room sprinklers', systemType: 'wet', autoAdded: true }];
-  return { ...p, pumpRoom: { ...p.pumpRoom, levelId, rect: { ...rect, origin: { ...rect.origin } }, systems } };
+  const systems = withAutoSprinkler(p);
+  // the polygon of the legacy rectangle, in pump room drawing units (the inverse of the alignment)
+  const inv = alignInverse(p.pumpRoom.alignment);
+  const poly = ptsToFlat(rectToPts(rect, levelMpu(p, levelId)).map(inv));
+  return {
+    ...p,
+    pumpRoom: {
+      ...p.pumpRoom,
+      levelId,
+      rect: { ...rect, origin: { ...rect.origin } },
+      systems,
+      roomPolygon: poly,
+      tankWallEdge: p.pumpRoom.tankWall,
+      layoutPose: null,
+      overrides: {}
+    }
+  };
+}
+
+/**
+ * Draw the pump room as a polygon (flat [x0, y0, …] in pump room drawing units, ≥ 3 points; reversed to anticlockwise).
+ * The pose and the overrides of the old outline are cleared, and the derived rect is recomputed.
+ */
+export function setPumpRoomPolygon(p: P, levelId: Id, polygon: number[]): P {
+  guardPlacement(p, levelId);
+  if (polygon.length < 6 || polygon.length % 2 !== 0) throw new FireProjectError('The pump room outline needs at least 3 points.');
+  const flat = normalizeCcw(polygon);
+  const systems = withAutoSprinkler(p);
+  return rederive({ ...p, pumpRoom: { ...p.pumpRoom, levelId, roomPolygon: flat, systems, layoutPose: null, overrides: {} } });
+}
+
+/** The tank as a polygon (flat, anticlockwise) on the pump room level; on the pump room drawing when the room has its own. */
+export function setTankPolygon(p: P, polygon: number[]): P {
+  guardProjectOpen(p);
+  const levelId = p.pumpRoom.levelId;
+  if (!levelId) throw new FireProjectError('Draw the pump room first; the tank is placed on the pump room level.');
+  guardPlacement(p, levelId);
+  if (polygon.length < 6 || polygon.length % 2 !== 0) throw new FireProjectError('The tank outline needs at least 3 points.');
+  const flat = normalizeCcw(polygon);
+  const base: TankNode =
+    p.tank ?? {
+      levelId,
+      rect: { origin: { x: 0, y: 0 }, angleRad: 0, lengthM: 0, widthM: 0 },
+      availableHeightM: null,
+      placement: 'auto',
+      floorOffsetM: 0,
+      compartments: 2,
+      materialOverride: null,
+      polygon: null,
+      onPumpRoomDrawing: false
+    };
+  return rederive({ ...p, tank: { ...base, levelId, polygon: flat, onPumpRoomDrawing: p.pumpRoom.drawing !== null } });
+}
+
+/** The pump room's own drawing (the architect's enlarged plan); null removes it. */
+export function setPumpRoomDrawing(p: P, d: (Omit<LevelDrawing, 'metresPerUnit' | 'scaleSource'> & Partial<Pick<LevelDrawing, 'metresPerUnit' | 'scaleSource'>>) | null): P {
+  guardProjectOpen(p);
+  if (d === null) return { ...p, pumpRoom: { ...p.pumpRoom, drawing: null } };
+  const fromHeader = insUnitsToMetres(d.insUnits);
+  const drawing: LevelDrawing = { ...d, metresPerUnit: d.metresPerUnit ?? fromHeader.metresPerUnit, scaleSource: d.scaleSource ?? fromHeader.scaleSource };
+  return rederive({ ...p, pumpRoom: { ...p.pumpRoom, drawing } });
+}
+
+/** The 2-point alignment of the pump room drawing onto the level drawing; null = identity. */
+export function setPumpRoomAlignment(p: P, a: DrawingAlignment | null): P {
+  guardProjectOpen(p);
+  const alignment = a ? { from: [{ ...a.from[0] }, { ...a.from[1] }] as DrawingAlignment['from'], to: [{ ...a.to[0] }, { ...a.to[1] }] as DrawingAlignment['to'] } : null;
+  return rederive({ ...p, pumpRoom: { ...p.pumpRoom, alignment } });
+}
+
+/** Move / rotate one piece of equipment (key = its tag); null removes the override. */
+export function setEquipmentOverride(p: P, tag: string, o: EquipmentOverride | null): P {
+  guardProjectOpen(p);
+  const overrides = { ...p.pumpRoom.overrides };
+  if (o === null) {
+    delete overrides[tag];
+  } else {
+    if (![0, 90, 180, 270].includes(o.rotDeg)) throw new FireProjectError('The rotation must be 0, 90, 180 or 270 degrees.');
+    overrides[tag] = { dxMm: o.dxMm, dyMm: o.dyMm, rotDeg: o.rotDeg };
+  }
+  return { ...p, pumpRoom: { ...p.pumpRoom, overrides } };
+}
+
+export function resetEquipmentOverrides(p: P): P {
+  guardProjectOpen(p);
+  return { ...p, pumpRoom: { ...p.pumpRoom, overrides: {} } };
 }
 
 /**
@@ -654,10 +790,20 @@ export function setFdc(p: P, levelId: Id, pt: { x: number; y: number } | null): 
   return { ...p, fdc, generated: p.generated.riser ? { ...p.generated, stale: true } : p.generated };
 }
 
-export function updatePumpRoom(p: P, patch: Partial<Pick<PumpRoomNode, 'rect' | 'clearHeightM' | 'tankWall' | 'mirror'>>): P {
+export function updatePumpRoom(p: P, patch: Partial<Pick<PumpRoomNode, 'rect' | 'clearHeightM' | 'tankWall' | 'mirror' | 'tankWallEdge' | 'layoutPose'>>): P {
   guardProjectOpen(p);
   const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as typeof patch;
-  return { ...p, pumpRoom: { ...p.pumpRoom, ...clean } };
+  // the legacy rectangle edge numbers are the polygon's edge numbers
+  if (clean.tankWall !== undefined && clean.tankWallEdge === undefined) clean.tankWallEdge = clean.tankWall;
+  const edgeChanged = clean.tankWallEdge !== undefined && clean.tankWallEdge !== p.pumpRoom.tankWallEdge;
+  if (edgeChanged && clean.layoutPose === undefined) clean.layoutPose = null;
+  const next = { ...p, pumpRoom: { ...p.pumpRoom, ...clean } };
+  if (clean.rect && next.pumpRoom.levelId) {
+    // the rectangle was edited (the legacy rect tools): the polygon follows it
+    next.pumpRoom.roomPolygon = ptsToFlat(rectToPts(clean.rect, levelMpu(p, next.pumpRoom.levelId)).map(alignInverse(next.pumpRoom.alignment)));
+    next.pumpRoom.layoutPose = null;
+  }
+  return clean.tankWallEdge !== undefined && clean.tankWall === undefined ? rederive(next) : next;
 }
 
 export function removePumpRoom(p: P): P {
@@ -668,6 +814,9 @@ export function removePumpRoom(p: P): P {
       ...p.pumpRoom,
       levelId: null,
       rect: null,
+      roomPolygon: null,
+      layoutPose: null,
+      overrides: {},
       systems: p.pumpRoom.systems.filter((s) => !(s.kind === 'sprinkler' && s.autoAdded))
     }
   };
@@ -684,6 +833,8 @@ export function setTank(p: P, levelId: Id, rect: RectPlacement, opts?: Partial<O
     floorOffsetM: 0,
     compartments: 2,
     materialOverride: null,
+    polygon: null,
+    onPumpRoomDrawing: false,
     ...clean
   };
   return { ...p, tank };
@@ -693,7 +844,13 @@ export function updateTank(p: P, patch: Partial<Omit<TankNode, 'levelId'>>): P {
   guardProjectOpen(p);
   if (!p.tank) throw new FireProjectError('There is no tank in the project; draw the tank first.');
   const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as typeof patch;
-  return { ...p, tank: { ...p.tank, ...clean } };
+  const tank = { ...p.tank, ...clean };
+  if (clean.rect && clean.polygon === undefined && p.tank.polygon) {
+    // the rectangle was edited: a stored polygon follows it
+    tank.polygon = ptsToFlat(rectToPts(clean.rect, levelMpu(p, tank.levelId)));
+    tank.onPumpRoomDrawing = false;
+  }
+  return { ...p, tank };
 }
 
 export function removeTank(p: P): P {

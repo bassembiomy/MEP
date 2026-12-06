@@ -98,6 +98,9 @@ function moveRect(r: Rect, m: Move): Rect {
 /** A valve sits on the segment a–b (within `tol`). */
 const onSeg = (v: PlacedValve, a: Pt, b: Pt, tol = 1): boolean => distToSeg([v.x, v.y], a, b) <= tol;
 
+/** A chain without an isolation valve still leaves the pump's pad as a rigid stub of this length. */
+const MIN_CHAIN_MM = 500;
+
 interface Chain {
   /** Nozzle and the unit direction pointing away from the pump along the chain. */
   nozzle: Pt;
@@ -115,7 +118,7 @@ function suctionChain(room: PumpRoomLayout, nozzle: Pt, isolation: PlacedValve['
   const out = unit(nozzle, prev);
   const segLen = dist(prev, nozzle);
   const cand = room.valves.filter((v) => v.service === service && v.kind === isolation && onSeg(v, prev, nozzle) && dist([v.x, v.y], nozzle) <= Math.min(maxLen, segLen));
-  if (cand.length === 0) return { nozzle, out, len: 0, valves: [], pipe };
+  if (cand.length === 0) return { nozzle, out, len: Math.min(segLen, MIN_CHAIN_MM), valves: [], pipe };
   const far = cand.reduce((a, b) => (dist([b.x, b.y], nozzle) > dist([a.x, a.y], nozzle) ? b : a));
   const len = dist([far.x, far.y], nozzle);
   const valves = room.valves.filter((v) => v.service === service && v.kind !== 'flexible-coupling' && v.kind !== 'sensing-check' && alongBox(v, nozzle, out, len, 400));
@@ -137,7 +140,7 @@ function dischargeChain(room: PumpRoomLayout, nozzle: Pt, isolation: PlacedValve
   const out = unit(nozzle, next);
   const segLen = dist(nozzle, next);
   const cand = room.valves.filter((v) => v.service === service && v.kind === isolation && onSeg(v, nozzle, next) && dist([v.x, v.y], nozzle) <= Math.min(maxLen, segLen));
-  if (cand.length === 0) return { nozzle, out, len: 0, valves: [], pipe };
+  if (cand.length === 0) return { nozzle, out, len: Math.min(segLen, MIN_CHAIN_MM), valves: [], pipe };
   const far = cand.reduce((a, b) => (dist([b.x, b.y], nozzle) > dist([a.x, a.y], nozzle) ? b : a));
   const len = Math.min(segLen, dist([far.x, far.y], nozzle) + tail(far));
   const valves = room.valves.filter((v) => v.service === service && v.kind !== 'sensing-check' && alongBox(v, nozzle, out, len, 400));
