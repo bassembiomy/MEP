@@ -7,7 +7,12 @@ const api = {
   /** Installed DWG converter (ODA File Converter / AutoCAD / LibreDWG) or null. */
   dwgConverter: () => ipcRenderer.invoke('cad:dwg-converter'),
   /** Convert DXF text to a DWG chosen in a Save dialog. */
-  exportDwg: (dxf: string, suggestedName: string) => ipcRenderer.invoke('cad:export-dwg', { dxf, suggestedName })
+  exportDwg: (dxf: string, suggestedName: string) => ipcRenderer.invoke('cad:export-dwg', { dxf, suggestedName }),
+  /** Save a fire project (.mepfire); shows a Save dialog when no path is given. */
+  saveFireProject: (payload: { json: string; suggestedName: string; path?: string }) =>
+    ipcRenderer.invoke('fire:save-project', payload),
+  /** Pick and read a fire project file (.mepfire). */
+  openFireProject: () => ipcRenderer.invoke('fire:open-project')
 }
 
 if (process.contextIsolated) {

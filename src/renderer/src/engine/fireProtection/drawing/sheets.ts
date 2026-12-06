@@ -9,24 +9,40 @@ import type { Ctx } from './sheetKit';
 import { drawPlanSheet, pickPlanScale } from './sheetPlan';
 import { drawSectionSheet, pickSectionScale } from './sheetSection';
 import { drawTankSheet, pickTankScale } from './sheetTank';
-import { drawSchematicSheet } from './sheetSchematic';
+import { drawSchematicSheet, schematicExtraWidth } from './sheetSchematic';
 import { drawScheduleSheet } from './sheetSchedules';
 import { drawPumpRoomDetailsSheet } from './sheetPumpRoomDetails';
 import { drawStandpipeDetailSheet } from './sheetStandpipeDetail';
 import { drawStandpipeRiserSheet, pickStandpipeScale } from './sheetStandpipe';
+import { drawAgentScheduleSheet } from './sheetAgentSchedule';
+import { drawAgentPlansSheet } from './sheetAgentPlans';
+import type { AgentRoomDesign } from '../agent/agentTypes';
+import { drawSprinklerPlanSheet, pickSprinklerPlanScale, type SprinklerPlanData } from './sheetSprinklerPlan';
+import { drawSystemRiserSheet, type SystemRiserSheetData } from './sheetSystemRiser';
+import { drawValveDetailsSheet } from './sheetValveDetails';
+import { drawLegendSheet } from './sheetLegend';
 import { drawExtinguisherDetailSheet, drawExtinguisherLayoutSheet, extinguisherSheetNumber, planExtinguisherLayout } from './sheetExtinguishers';
 
 const GAP = 5000;
 const DATE = '2026-10-31';
 
 /** Generate the complete 5-sheet drawing set for a fire pump room and tank design. */
-export function generateFireDrawings(result: FireDesignResult): Drawing {
+/** Optional project-derived sheets (sub-project 3): one sprinkler plan per owner level with fresh floor piping, FP-111 …. */
+export interface DrawingExtras {
+  sprinklerPlans?: SprinklerPlanData[];
+  /** Sub-project 4: the fresh system riser (FP-201; sub-project 7: the zone control valve details FP-202). */
+  systemRiser?: SystemRiserSheetData | null;
+  /** FM-200 / CO2 room designs (sub-project 5): FP-301 gaseous suppression schedule. */
+  agentSchedule?: AgentRoomDesign[];
+}
+
+export function generateFireDrawings(result: FireDesignResult, extras?: DrawingExtras): Drawing {
   const b = new DrawingBuilder(`Fire Pump Room & Tank - ${result.input.projectName}`);
   const sheets: SheetInfo[] = [];
   let ox = 0;
-  const add = (number: string, title: string, scale: number): SheetInfo => {
-    const sh: SheetInfo = { number, title, scale, paper: 'A1', paperWidthMm: 841, paperHeightMm: 594, originX: ox, originY: 0 };
-    ox += 841 * scale + GAP;
+  const add = (number: string, title: string, scale: number, extraWidth = 0): SheetInfo => {
+    const sh: SheetInfo = { number, title, scale, paper: 'A1', paperWidthMm: 841 + extraWidth, paperHeightMm: 594, originX: ox, originY: 0 };
+    ox += (841 + extraWidth) * scale + GAP;
     sheets.push(sh);
     return sh;
   };
@@ -55,7 +71,7 @@ export function generateFireDrawings(result: FireDesignResult): Drawing {
   const tankScale = pickTankScale({ r: result });
   const s3 = add('FP-103', 'FIRE WATER TANK - PLAN, SECTION B-B & SUMP DETAIL', tankScale);
   drawTankSheet(frame(s3, `1:${tankScale}`));
-  const s4 = add('FP-104', 'FIRE PUMP SCHEMATIC', 10);
+  const s4 = add('FP-104', 'FIRE PUMP SCHEMATIC', 10, schematicExtraWidth(result.boosters.length));
   drawSchematicSheet(frame(s4, 'NTS'));
   const s5 = add('FP-105', 'SCHEDULES & HYDRAULIC CALCULATIONS', 10);
   drawScheduleSheet(frame(s5, 'NTS'));
@@ -76,7 +92,31 @@ export function generateFireDrawings(result: FireDesignResult): Drawing {
     const s9 = add('FP-109', 'EXTINGUISHER DETAILS, SCHEDULE & SPECIFICATIONS', 20);
     drawExtinguisherDetailSheet(frame(s9, '1:20 (DETAILS)', feStandards));
   }
+  if (extras?.systemRiser) {
+    const sr = add('FP-201', 'FIRE PROTECTION SYSTEM RISER DIAGRAM', 10);
+    drawSystemRiserSheet(frame(sr, 'NTS', 'NFPA 14-2019 / NFPA 13-2019 / NFPA 20-2019 / IBC 913'), extras.systemRiser);
+    const vd = add('FP-202', 'ZONE CONTROL VALVE ASSEMBLY & FDC - TYPICAL DETAILS', 10);
+    drawValveDetailsSheet(frame(vd, 'NTS', 'NFPA 13-2019 / NFPA 14-2019 / NFPA 72 / IFC 912'), extras.systemRiser);
+  }
   const s10 = add('FP-110', 'PUMP ROOM DETAILS', 20);
   drawPumpRoomDetailsSheet(frame(s10, '1:10 / 1:20 (DETAILS)'));
+  if ((extras?.agentSchedule ?? []).length > 0) {
+    const sh = add('FP-301', 'GASEOUS SUPPRESSION SCHEDULE', 10);
+    drawAgentScheduleSheet(frame(sh, 'NTS', 'NFPA 2001-2018 / NFPA 12-2018'), extras!.agentSchedule!);
+    const sh2 = add('FP-302', 'GASEOUS SUPPRESSION PLANS', 10);
+    drawAgentPlansSheet(frame(sh2, 'NTS', 'NFPA 2001-2018 / NFPA 12-2018'), extras!.agentSchedule!);
+  }
+  (extras?.sprinklerPlans ?? []).forEach((plan, i) => {
+    const spScale = pickSprinklerPlanScale(plan);
+    const sh = add(`FP-${111 + i}`, `SPRINKLER PLAN — ${plan.levelName.toUpperCase()}`, spScale);
+    drawSprinklerPlanSheet(frame(sh, `1:${spScale}`, 'NFPA 13-2019 / NFPA 25 / IBC 714'), plan);
+  });
+  // FP-001 legend: first sheet of the set, built last so that it lists every block the other sheets use. Its frame is
+  // laid out to the left of the first sheet (model space) so that no sheet frames collide.
+  const leg: SheetInfo = { number: 'FP-001', title: 'LEGEND, SYMBOLS, ABBREVIATIONS & GENERAL NOTES', scale: 10, paper: 'A1', paperWidthMm: 841, paperHeightMm: 594, originX: -(841 * 10 + GAP), originY: 0 };
+  const usedBlocks = [...new Set(b.entities.filter((e) => e.kind === 'insert').map((e) => (e as { block: string }).block))];
+  const usedLayers = [...new Set(b.entities.map((e) => e.layer))];
+  drawLegendSheet(frame(leg, 'NTS', 'NFPA 170-2021 / NFPA 13-2019 / NFPA 14-2019 / NFPA 20-2019'), usedBlocks, usedLayers);
+  sheets.unshift(leg);
   return b.build(sheets);
 }

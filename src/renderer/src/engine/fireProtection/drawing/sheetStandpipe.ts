@@ -8,7 +8,7 @@
  */
 import type { FloorLevel, StandpipeOutlet, StandpipeRiserDesign } from '../fpTypes';
 import { formatPipeSize } from '../standards/pipeData';
-import { ballValve, butterflyValve, checkValve, gateValve, hoseValve } from './symbols';
+import { ballValve, checkValve, gateValve, gateValveTS, hoseValve } from './symbols';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, dimBoxes, drawNotes, drawTable, sheetTitle, splitInterval, textWidth } from './sheetKit';
 import { odOf } from './sheetGeom';
 
@@ -59,7 +59,7 @@ export function riserDiagramNotes(c: Ctx): string[] {
       : `NO PRESSURE-REGULATING VALVES ARE REQUIRED: MAXIMUM STATIC PRESSURE ${psi(maxStatic)} PSI DOES NOT EXCEED 175 PSI (NFPA 14 SEC. 7.2.3).`,
     `DRAIN RISER ${sp.drainRiserIn ? fmtSize(sp.drainRiserIn) : fmtSize(sp.mainDrainIn)} RUNS BESIDE EACH RISER WITH PRVs OR FLOOR CONTROL VALVE ASSEMBLIES AND DISCHARGES TO THE ${fmtSize(sp.mainDrainIn)} MAIN DRAIN AT THE BASE (NFPA 14 SEC. 7.11).`,
     sp.combined
-      ? 'FLOOR CONTROL VALVE ASSEMBLY AT EACH SPRINKLERED FLOOR: SUPERVISED BUTTERFLY VALVE, WATERFLOW SWITCH (FS), PRESSURE GAUGE AND TEST & DRAIN WITH SIGHT GLASS (NFPA 13 SEC. 16.9.4). SEE FP-107.'
+      ? 'FLOOR CONTROL VALVE ASSEMBLY AT EACH SPRINKLERED FLOOR: SUPERVISED OS&Y GATE VALVE WITH TAMPER SWITCH, WATERFLOW SWITCH (FS), PRESSURE GAUGE AND TEST & DRAIN WITH SIGHT GLASS (NFPA 13 SEC. 16.9.4). SEE FP-107.'
       : 'STANDPIPES ARE NOT COMBINED WITH THE FLOOR SPRINKLER SYSTEMS; SPRINKLER CONTROL VALVE ASSEMBLIES ARE SHOWN ON THE SPRINKLER DRAWINGS.',
     'AUTOMATIC AIR RELEASE VALVE AT THE HIGH POINT OF EVERY WET RISER. RISERS ARE INTERCONNECTED AT THE BASE WITH OS&Y ISOLATION VALVES (SUPERVISED OPEN).',
     'SEE FP-107 FOR THE TYPICAL FLOOR CONNECTION, THE FIRE DEPARTMENT CONNECTION DETAIL, THE FLOOR SCHEDULE AND THE HYDRAULIC CALCULATION.'
@@ -290,8 +290,8 @@ export function drawStandpipeRiserSheet(c: Ctx): void {
       const dB = 4.2 * S;
       hpipe(xR + rr, xb - dB / 2, yF, odF);
       hpipe(xb + dB / 2, xe, yF, odF);
-      butterflyValve(b, xb, yF, 0, dB);
-      reg(xb - dB / 2, yF - 0.3 * dB, xb + dB / 2, yF + 0.75 * dB);
+      gateValveTS(b, xb, yF, 0, dB);
+      reg(xb - dB / 2, yF - 0.3 * dB, xb + dB / 2, yF + 1.15 * dB);
       // waterflow switch
       b.line('FP-VALV', xf, yF + odF / 2, xf, yF + 1.8 * S);
       b.rect('FP-VALV', xf - 2.3 * S, yF + 1.8 * S, 4.6 * S, 2.8 * S);
@@ -309,7 +309,7 @@ export function drawStandpipeRiserSheet(c: Ctx): void {
       P.text('FP-ANNO', xR + 18 * S, yF + 7.4 * S, 2, 'TO FLOOR SPRINKLERS', { align: 'center', vAlign: 'middle' });
       if (fi === Math.floor(fcvFloors.length / 2)) {
         tagJobs.push(() => {
-          P.callout([xb, yF - 0.3 * dB], ['FLOOR CONTROL VALVE ASSEMBLY', 'SUPERVISED BUTTERFLY VALVE, FS,', 'TEST & DRAIN (SEE FP-107)'], 2, [0, 315, 45, 270, 90]);
+          P.callout([xb, yF - 0.3 * dB], ['FLOOR CONTROL VALVE ASSEMBLY', 'OS&Y GATE VALVE + TAMPER SW., FS,', 'TEST & DRAIN (SEE FP-107)'], 2, [0, 315, 45, 270, 90]);
         });
       }
     });
@@ -458,7 +458,7 @@ export function drawStandpipeLegend(c: Ctx, xP: number, yTopP: number): { w: num
       draw: (x, y) => prvSymbol(b, x, y, 4.4 * s)
     },
     { label: 'OS&Y GATE VALVE (SUPERVISED)', draw: (x, y) => gateValve(b, x, y, 0, 4 * s) },
-    { label: 'SUPERVISED BUTTERFLY VALVE', draw: (x, y) => butterflyValve(b, x, y, 0, 4.2 * s) },
+    { label: 'OS&Y GATE VALVE WITH TAMPER SWITCH', draw: (x, y) => gateValveTS(b, x, y, 0, 4.2 * s) },
     { label: 'CHECK VALVE', draw: (x, y) => checkValve(b, x, y, 0, 4.4 * s) },
     {
       label: 'WATERFLOW SWITCH (FS)',

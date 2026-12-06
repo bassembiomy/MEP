@@ -1,6 +1,8 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Copy, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { useFireProtectionStore } from '../store/fireProtectionStore'
+import { useFireProjectStore } from '../store/fireProjectStore'
+import { treeToFireInput } from '../engine/fireProtection/project/treeToFireInput'
 import { useShallow } from 'zustand/react/shallow'
 import type {
   BuildingInput,
@@ -1034,12 +1036,49 @@ const FireExtinguisherSection: React.FC<{
   )
 }
 
+/** Wraps a section's controls: read-only (disabled) with a note when they are derived from the project tree. */
+const DerivedLock: React.FC<{ locked: boolean; children: React.ReactNode }> = ({ locked, children }) => (
+  <fieldset
+    disabled={locked}
+    data-testid={locked ? 'derived-readonly' : undefined}
+    className="col-span-2 grid grid-cols-2 gap-3 min-w-0 border-0 p-0 m-0"
+  >
+    {locked && (
+      <div className="col-span-2 text-[10px] text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2 py-1">
+        Derived from the project tree (read-only). Edit levels, stair areas and systems in the tree.
+      </div>
+    )}
+    {children}
+  </fieldset>
+)
+
 export const FireInputPanel: React.FC = () => {
   const { input, setInput, reset } = useFireProtectionStore(
     useShallow((s) => ({ input: s.input, setInput: s.setInput, reset: s.reset }))
   )
-  const set = (p: Partial<FireDesignInput>): void => setInput(p)
-  const detailed = !!(input.building && input.standpipeDesign)
+  const project = useFireProjectStore((s) => s.project)
+  const updateInfo = useFireProjectStore((s) => s.updateInfo)
+  /** With at least one level the tree drives floors, standpipes and extinguisher zones. */
+  const locked = project.levels.length > 0
+  const view = useMemo((): FireDesignInput => {
+    if (!locked) return input
+    try {
+      return treeToFireInput({ ...project, settings: input })
+    } catch {
+      return input
+    }
+  }, [locked, project, input])
+  const set = (p: Partial<FireDesignInput>): void => {
+    setInput(p)
+    if (p.projectName !== undefined || p.projectNumber !== undefined || p.designer !== undefined) {
+      updateInfo({
+        ...(p.projectName !== undefined ? { name: p.projectName } : {}),
+        ...(p.projectNumber !== undefined ? { number: p.projectNumber } : {}),
+        ...(p.designer !== undefined ? { designer: p.designer } : {})
+      })
+    }
+  }
+  const detailed = !!(view.building && view.standpipeDesign)
   const toggleDetailed = (on: boolean): void => {
     if (!on) {
       set({ building: undefined, standpipeDesign: undefined })
@@ -1192,93 +1231,101 @@ export const FireInputPanel: React.FC = () => {
         />
       </Section>
 
-      <Section title="Standpipe (NFPA 14)">
-        <div className="col-span-2">
-          <Select
-            label="Class"
-            value={input.standpipeClass}
-            options={STANDPIPE}
-            onChange={(v) => set({ standpipeClass: v })}
-          />
-        </div>
-        {detailed ? (
-          <Label text="Standpipes (no.)" hint="From the locations table">
-            <input
-              type="text"
-              readOnly
-              value={String(input.standpipeDesign?.locations.length ?? 0)}
-              className={`${inputCls} opacity-60`}
+      <Section title="Standpipe (NFPA 14)" defaultOpen={locked}>
+        <DerivedLock locked={locked}>
+          <div className="col-span-2">
+            <Select
+              label="Class"
+              value={view.standpipeClass}
+              options={STANDPIPE}
+              onChange={(v) => set({ standpipeClass: v })}
             />
-          </Label>
-        ) : (
-          <NumField
-            label="Standpipes (no.)"
-            value={input.standpipeCount}
-            min={1}
-            step={1}
-            onChange={(v) => v !== undefined && set({ standpipeCount: Math.round(v) })}
-          />
-        )}
-        {!detailed && (
-          <>
-            <NumField
-              label="Top outlet height (ft)"
-              value={input.standpipeTopOutletHeightFt}
-              onChange={(v) => v !== undefined && set({ standpipeTopOutletHeightFt: v })}
-            />
-            <NumField
-              label="Friction loss (psi)"
-              value={input.standpipeFrictionPsi}
-              onChange={(v) => v !== undefined && set({ standpipeFrictionPsi: v })}
-            />
-          </>
-        )}
-        <Check
-          label="Building fully sprinklered"
-          value={input.buildingSprinklered}
-          onChange={(v) => set({ buildingSprinklered: v })}
-        />
-      </Section>
-
-      <Section title="Building & Floors">
-        <Check
-          label="Detailed floor-by-floor standpipe design"
-          value={detailed}
-          onChange={toggleDetailed}
-        />
-        {input.building && (
-          <BuildingSection building={input.building} onChange={(b) => set({ building: b })} />
-        )}
-        {!input.building && (
-          <div className="col-span-2 text-[10px] text-neutral-500">
-            Enable the detailed design to enter floors, levels and standpipe locations. The simple
-            top-outlet height / friction inputs are used otherwise.
           </div>
-        )}
+          {detailed ? (
+            <Label text="Standpipes (no.)" hint="From the locations table">
+              <input
+                type="text"
+                readOnly
+                value={String(view.standpipeDesign?.locations.length ?? 0)}
+                className={`${inputCls} opacity-60`}
+              />
+            </Label>
+          ) : (
+            <NumField
+              label="Standpipes (no.)"
+              value={view.standpipeCount}
+              min={1}
+              step={1}
+              onChange={(v) => v !== undefined && set({ standpipeCount: Math.round(v) })}
+            />
+          )}
+          {!detailed && (
+            <>
+              <NumField
+                label="Top outlet height (ft)"
+                value={view.standpipeTopOutletHeightFt}
+                onChange={(v) => v !== undefined && set({ standpipeTopOutletHeightFt: v })}
+              />
+              <NumField
+                label="Friction loss (psi)"
+                value={view.standpipeFrictionPsi}
+                onChange={(v) => v !== undefined && set({ standpipeFrictionPsi: v })}
+              />
+            </>
+          )}
+          <Check
+            label="Building fully sprinklered"
+            value={view.buildingSprinklered}
+            onChange={(v) => set({ buildingSprinklered: v })}
+          />
+        </DerivedLock>
       </Section>
 
-      {input.standpipeDesign && (
-        <Section title="Standpipe Design">
-          <StandpipeDesignSection
-            design={input.standpipeDesign}
-            onChange={(d) => set({ standpipeDesign: d, standpipeCount: d.locations.length })}
+      <Section title="Building & Floors" defaultOpen={locked}>
+        <DerivedLock locked={locked}>
+          <Check
+            label="Detailed floor-by-floor standpipe design"
+            value={detailed}
+            onChange={toggleDetailed}
           />
+          {view.building && (
+            <BuildingSection building={view.building} onChange={(b) => set({ building: b })} />
+          )}
+          {!view.building && (
+            <div className="col-span-2 text-[10px] text-neutral-500">
+              Enable the detailed design to enter floors, levels and standpipe locations. The simple
+              top-outlet height / friction inputs are used otherwise.
+            </div>
+          )}
+        </DerivedLock>
+      </Section>
+
+      {view.standpipeDesign && (
+        <Section title="Standpipe Design" defaultOpen={locked}>
+          <DerivedLock locked={locked}>
+            <StandpipeDesignSection
+              design={view.standpipeDesign}
+              onChange={(d) => set({ standpipeDesign: d, standpipeCount: d.locations.length })}
+            />
+          </DerivedLock>
         </Section>
       )}
 
-      <Section title="FIRE EXTINGUISHERS (NFPA 10)">
-        <Check
-          label="Enable portable fire extinguishers"
-          value={!!input.extinguishers}
-          onChange={toggleExtinguishers}
-        />
-        {input.extinguishers && (
-          <FireExtinguisherSection
-            zones={input.extinguishers.zones}
-            building={input.building}
-            onChange={(zones) => set({ extinguishers: { zones } })}
+      <Section title="FIRE EXTINGUISHERS (NFPA 10)" defaultOpen={locked}>
+        <DerivedLock locked={locked}>
+          <Check
+            label="Enable portable fire extinguishers"
+            value={!!view.extinguishers}
+            onChange={toggleExtinguishers}
           />
-        )}
+          {view.extinguishers && (
+            <FireExtinguisherSection
+              zones={view.extinguishers.zones}
+              building={view.building}
+              onChange={(zones) => set({ extinguishers: { zones } })}
+            />
+          )}
+        </DerivedLock>
       </Section>
 
       <Section title="Pump Set (NFPA 20)">

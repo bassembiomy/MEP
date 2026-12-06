@@ -3,7 +3,7 @@
  * common wall sleeve, suction train, pump on pad, discharge train, header, trench and controller.
  */
 import { formatPipeSize, gateValveLengthMm } from '../standards/pipeData';
-import { butterflyValve, checkValve, concentricReducer, eccentricReducer, flexibleCoupling, gateValve, pressureGauge } from './symbols';
+import { checkValve, concentricReducer, eccentricReducer, flexibleCoupling, gateValve, pressureGauge } from './symbols';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, autoCols, dimBoxes, drawNotes, drawTable, sheetTitle, wrapText } from './sheetKit';
 import { odOf, westWallMm } from './sheetGeom';
 
@@ -124,7 +124,7 @@ export function drawSectionSheet(c: Ctx): void {
   const ecc = vOf('eccentric-reducer');
   const inc = vOf('concentric-increaser');
   const chk = vOf('check');
-  const bfl = vOf('butterfly');
+  const dGate = vl.find((v) => v.kind === 'os&y-gate' && v.service === 'discharge');
   if (flex) flexibleCoupling(b, X(flex.x), Z(zPumpCL), 0, odS);
   if (gate) gateValve(b, X(gate.x), Z(zPumpCL), 0, odS);
   if (ecc) eccentricReducer(b, X(ecc.x), Z(zPumpCL), 0, odS, odS * 0.84);
@@ -136,7 +136,7 @@ export function drawSectionSheet(c: Ctx): void {
   b.pipe('FP-PIPE-DISC', [[X(xDis), Z(zPumpCL)], [X(room.headerX - odH / 2), Z(zPumpCL)]], odD, true);
   if (inc) concentricReducer(b, X(inc.x), Z(zPumpCL), 0, odD * 0.8, odD);
   if (chk) checkValve(b, X(chk.x), Z(zPumpCL), 0, odD);
-  if (bfl) butterflyValve(b, X(bfl.x), Z(zPumpCL), 0, odD);
+  if (dGate) gateValve(b, X(dGate.x), Z(zPumpCL), 0, odD);
   // header (cut) – outer pipe wall, bore and centre mark
   b.circle('FP-PIPE-DISC', X(room.headerX), Z(zPumpCL), odH / 2);
   b.circle('FP-PIPE-DISC', X(room.headerX), Z(zPumpCL), odH / 2 - 7);
@@ -261,7 +261,6 @@ export function drawSectionSheet(c: Ctx): void {
     'eccentric-reducer': 'ECCENTRIC REDUCER (FLAT TOP)',
     'concentric-increaser': 'CONCENTRIC INCREASER',
     check: 'CHECK VALVE',
-    butterfly: 'BUTTERFLY VALVE',
     'circulation-relief': 'CIRCULATION RELIEF'
   };
   const bndRoom: Box = { x0: X(0) + 2 * s, y0: Z(200), x1: X(xRoomEnd) - 2 * s, y1: Z(zRoof) - 2 * s };
@@ -347,7 +346,7 @@ export function drawSectionSheet(c: Ctx): void {
   const notes = [
     `Suction CL is ${sp.suctionCLBelowTankFloorMm} mm below the tank floor so the pump is flooded at LWL (NFPA 20 4.14.1, NFPA 22).`,
     `Suction pipe turns down inside the ${sp.pitLengthMm} x ${sp.pitWidthMm} x ${sp.pitDepthMm} sump pit; inlet ${sp.inletAboveSumpFloorMm} mm above the pit floor, anti-vortex plate ${sp.vortexPlateMm} mm square (NFPA 22).`,
-    'Eccentric reducer installed flat-side up to avoid air pockets; OS&Y gate valve with tamper switch; no butterfly valve on the suction (NFPA 20 4.14.5).',
+    'Eccentric reducer installed flat-side up to avoid air pockets; OS&Y gate valve with tamper switch on the suction, OS&Y gate valves on the discharge and test lines (NFPA 20 4.14.5).',
     'Suction straight run of not less than 10 pipe diameters upstream of the pump flange (NFPA 20 4.14.6).',
     `Puddle flange ${pf1?.tag ?? 'PF-01'} (OD ${pfOd} mm, 10 mm thick, centred in the wall, welded to the pipe) cast into the common wall; no wall sleeve in the water-retaining wall (see FP-110).`
   ];

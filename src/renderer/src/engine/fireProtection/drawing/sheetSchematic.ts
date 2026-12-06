@@ -5,7 +5,7 @@
  */
 import type { PlacedValve, ValveKind } from '../fpTypes';
 import { formatPipeSize } from '../standards/pipeData';
-import { ballValve, butterflyValve, checkValve, eccentricReducer, flexibleCoupling, flowMeter, gateValve, hoseValve, pressureGauge, reliefValve, concentricReducer } from './symbols';
+import { ballValve, checkValve, eccentricReducer, flexibleCoupling, flowMeter, gateValve, hoseValve, pressureGauge, reliefValve, concentricReducer } from './symbols';
 import { type Ctx, PX, PY, arrowLine, autoCols, drawNotes, drawSymbolLegend, drawTable, drawTag, sheetTitle, textWidth, wrapText } from './sheetKit';
 
 const D = 7; // symbol size (paper mm)
@@ -36,16 +36,13 @@ export function drawSchematicSheet(c: Ctx): void {
   const xHdr = 440;
   const xPump = 230;
   const sideOf = Array.from({ length: Math.max(nMain, 2) }, (_, k) => (k % 2 ? 1 : -1)); // tags / labels below (-1) for FP-1, above (+1) for FP-2
-  const valveSym = (kind: ValveKind, x: number, y: number, ang: number, dp = D): void => {
-    const X = P(x);
-    const Y = Q(y);
+  const valveSym = (kind: ValveKind, x: number, y: number, ang: number, dp = D): void => valveAt(kind, P(x), Q(y), ang, dp);
+  /** Valve symbol at absolute drawing coordinates (used by the booster branches, which are not stretched). */
+  const valveAt = (kind: ValveKind, X: number, Y: number, ang: number, dp = D): void => {
     const d = dp * S;
     switch (kind) {
       case 'os&y-gate':
         gateValve(b, X, Y, ang, d);
-        break;
-      case 'butterfly':
-        butterflyValve(b, X, Y, ang, d);
         break;
       case 'check':
         checkValve(b, X, Y, ang, d);
@@ -80,8 +77,7 @@ export function drawSchematicSheet(c: Ctx): void {
     }
   };
   const NAME: Partial<Record<ValveKind, string>> = {
-    'os&y-gate': 'OS&Y GATE VALVE + TAMPER SW.',
-    butterfly: 'BUTTERFLY VALVE (SUPERVISED)',
+    'os&y-gate': 'OS&Y GATE VALVE (SUPERVISED)',
     check: 'CHECK VALVE',
     relief: 'RELIEF VALVE',
     'circulation-relief': 'CIRCULATION RELIEF',
@@ -174,10 +170,8 @@ export function drawSchematicSheet(c: Ctx): void {
       void xr;
     }
     // pump symbol: circle with the tag, discharge pointing up, driver on the opposite side
-    ci('FP-EQPM', xPump, y, 14);
-    ln('FP-EQPM', xPump - 14, y - 3, xPump + 2, y + 13.6);
-    ln('FP-EQPM', xPump - 14, y + 3, xPump + 2, y - 13.6);
-    txt(xPump, y, 3, mp.tag, { align: 'center', vAlign: 'middle', layer: 'FP-ANNO' });
+    const pumpBlock = mp.pumpType === 'horizontal-split-case' ? 'FP-EQ-PUMP-SC' : mp.pumpType === 'vertical-turbine' ? 'FP-EQ-PUMP-VT' : 'FP-EQ-PUMP-ES';
+    b.insert(pumpBlock, P(xPump), Q(y), 0, { TAG: mp.tag }, S);
     // driver
     const dyc = y + opp * 28;
     if (mp.driver === 'electric') {
@@ -234,14 +228,14 @@ export function drawSchematicSheet(c: Ctx): void {
   // jockey pump
   {
     const jx = 230;
-    const jv = room.valves.filter((v) => v.service === 'jockey').sort((p, q) => p.x - q.x);
+    const jy0 = room.valves.find((v) => v.service === 'jockey')?.y ?? 0;
+    const jv = room.valves.filter((v) => v.service === 'jockey' && Math.abs(v.y - jy0) < 450).sort((p, q) => p.x - q.x);
     const tapX = 164;
     const ySuc = rowY[Math.min(nMain, 2) - 1];
     line('FP-PIPE-JCKY', [[tapX, ySuc], [tapX, yJ], [jx - 9, yJ]]);
     line('FP-PIPE-JCKY', [[jx + 9, yJ], [xHdr, yJ]]);
     ci('FP-PIPE-JCKY', tapX, ySuc, 0.9);
-    ci('FP-EQPM', jx, yJ, 9);
-    txt(jx, yJ, 3, pumps.jockey.tag, { align: 'center' });
+    b.insert('FP-EQ-JOCKEY', P(jx), Q(yJ), 0, { TAG: pumps.jockey.tag }, S);
     // motor above
     ci('FP-EQPM', jx, yJ - 22, 6);
     txt(jx, yJ - 22, 3, 'M', { align: 'center' });
@@ -265,11 +259,11 @@ export function drawSchematicSheet(c: Ctx): void {
   // ─────────────────────────── header, outlet, relief, test line ───────────────────────────
   line('FP-PIPE-DISC', [[xHdr, yT], [xHdr, hdrTop], [xHdr, 560]]);
   arrowLine(b, [P(xHdr), Q(566)], [P(xHdr), Q(552)], S);
-  const out = room.valves.find((v) => v.kind === 'butterfly' && v.service === 'discharge' && v.y > room.suctionLineY[nMain - 1]);
+  const out = room.valves.find((v) => v.kind === 'os&y-gate' && v.service === 'discharge' && Math.abs(v.angleDeg - 90) < 1 && v.y > room.suctionLineY[nMain - 1]);
   if (out) {
-    valveSym('butterfly', xHdr, 520, 90);
+    valveSym('os&y-gate', xHdr, 520, 90);
     tag(xHdr - 13, 520, out.tag);
-    txt(xHdr - 17, 520, 2.2, 'BUTTERFLY VALVE (SUPERVISED)', { align: 'right' });
+    txt(xHdr - 17, 520, 2.2, 'OS&Y GATE VALVE (SUPERVISED)', { align: 'right' });
   }
   txt(xHdr - 4, 556, 2.4, `SYSTEM OUTLET ${size(room.systemOutlet.sizeIn)} TO RISER / FEED MAIN`, { align: 'right' });
   txt(xHdr - 4, 551.5, 2, '(NFPA 13 / NFPA 14 SPRINKLER + STANDPIPE DEMAND)', { align: 'right' });
@@ -292,20 +286,20 @@ export function drawSchematicSheet(c: Ctx): void {
   line('FP-PIPE-TEST', [[xHdr, yT], [28, yT], [28, 258], [46, 258]]);
   arrowLine(b, [P(46), Q(258)], [P(60), Q(258)], S);
   const xt = [418, 365, 255];
-  tv.forEach((v, i) => item(v, v.tag, xt[i] ?? 418 - i * 50, yT, -1, 180, v.kind === 'flow-meter' ? 'FLOW METER (TEST LINE)' : i === 0 ? 'BUTTERFLY - TEST ISOLATION' : 'BUTTERFLY - TEST THROTTLE'));
+  tv.forEach((v, i) => item(v, v.tag, xt[i] ?? 418 - i * 50, yT, -1, 180, v.kind === 'flow-meter' ? 'FLOW METER (TEST LINE)' : i === 0 ? 'OS&Y - TEST ISOLATION' : 'OS&Y - TEST THROTTLE'));
   txt(150, yT + 4, 2.4, `TEST RETURN ${size(tstPipe?.sizeIn ?? pumps.flowMeterIn)} TO TANK (DISCHARGES ABOVE TWL)`, { align: 'left' });
   txt(150, yT + 8, 2, `FLOW METER ${size(pumps.flowMeterIn)} - 150 % RATED FLOW TEST (NFPA 20 14.2)`, { align: 'left' });
   ci('FP-PIPE-TEST', xHdr, yT, 0.9);
   // test header branch + hose valves
   const hv = room.valves.filter((v) => v.kind === 'hose-valve');
   const xb = 320;
-  const tb = room.valves.find((v) => v.service === 'test' && v.kind === 'butterfly' && Math.abs(v.angleDeg - 90) < 1);
+  const tb = room.valves.find((v) => v.service === 'test' && v.kind === 'os&y-gate' && Math.abs(v.angleDeg - 90) < 1);
   line('FP-PIPE-TEST', [[xb, yT], [xb, 50]]);
   ci('FP-PIPE-TEST', xb, yT, 0.9);
   if (tb) {
-    valveSym('butterfly', xb, 95, 90);
+    valveSym('os&y-gate', xb, 95, 90);
     tag(xb - 11, 95, tb.tag);
-    txt(xb - 17, 95, 2.2, 'BUTTERFLY - NORMALLY CLOSED', { align: 'right' });
+    txt(xb - 17, 95, 2.2, 'OS&Y - NORMALLY CLOSED', { align: 'right' });
   }
   const nHose = Math.max(hv.length, 1);
   const hx0 = xb - ((nHose - 1) * 18) / 2;
@@ -340,6 +334,164 @@ export function drawSchematicSheet(c: Ctx): void {
   drawNotes(c, zx, 570 - t1.h - 8, 829 - zx - 4, 'SEQUENCE OF OPERATION', seq, 2.3);
   drawSymbolLegend(c, 627, 200);
   sheetTitle(c, 30, 563, 'FIRE PUMP SCHEMATIC', 'NOT TO SCALE');
+  drawBoosterBranches(c, valveAt);
   void textWidth;
   void wrapText;
+}
+
+/** Width (paper mm) the schematic sheet grows by when booster sets exist: one 345 mm column per two sets. */
+export function schematicExtraWidth(nBoosters: number): number {
+  return nBoosters > 0 ? Math.ceil(nBoosters / 2) * 345 + 5 : 0;
+}
+
+const BLK_W = 335;
+const BLK_H = 250;
+
+/**
+ * Series booster branches downstream of the main discharge header, one block per set in the sheet extension:
+ * suction OS&Y (tamper) + gauge -> BP-iA / BP-iB in parallel (discharge gauge, check, OS&Y, circulation relief)
+ * -> zone header HDR-Zi -> express riser; bypass BYP-Zi around the set; zone jockey JP-Zi; test loop TST-Zi.
+ */
+function drawBoosterBranches(c: Ctx, valveAt: (kind: ValveKind, X: number, Y: number, ang: number, dp?: number) => void): void {
+  const { b, r } = c;
+  if (r.boosters.length === 0) return;
+  const S = c.sheet.scale;
+  const size = (n: number): string => formatPipeSize(n);
+  r.boosters.forEach((bs, k) => {
+    const col = Math.floor(k / 2);
+    const row = k % 2;
+    const bx = 838 + col * 345;
+    const bb = 580 - (row + 1) * BLK_H + 4; // block bottom (paper y)
+    const X = (x: number): number => PX(c, bx + x);
+    const Y = (y: number): number => PY(c, bb + y);
+    const line = (layer: string, pts: [number, number][]): void => b.polyline(layer, pts.map(([x, y]) => [X(x), Y(y)] as [number, number]), false);
+    const txt = (x: number, y: number, h: number, t: string, align: 'left' | 'center' | 'right' = 'left', rot?: number): void =>
+      b.text('FP-ANNO', X(x), Y(y), h, t, { align, vAlign: 'middle', rotationDeg: rot });
+    const tg = (x: number, y: number, t: string): void => drawTag(b, X(x), Y(y), t, S);
+    const vs = (kind: ValveKind, x: number, y: number, ang = 0): void => valveAt(kind, X(x), Y(y), ang, D);
+    const circle = (x: number, y: number, rad: number): void => b.circle('FP-EQPM', X(x), Y(y), rad * S);
+    const rect = (x: number, y: number, w: number, h: number, layer = 'FP-ELEC'): void => b.rect(layer, X(x), Y(y), w * S, h * S);
+    const z = bs.zoneIndex;
+    const [pa, pb] = bs.pumps;
+    const yByp = 205;
+    const yA = 160;
+    const yIn = 128;
+    const yB = 96;
+    const yJ = 52;
+    const yT = 14;
+    const xS = 80;
+    const xP = 130;
+    const xH = 250;
+    const srcName = z <= 2 ? 'MAIN DISCHARGE HEADER HDR-1' : `ZONE ${z - 1} HEADER HDR-Z${z - 1}`;
+
+    // block frame and title
+    rect(0, 0, BLK_W, BLK_H, 'FP-ANNO');
+    txt(4, 243, 3, `ZONE ${z} SERIES BOOSTER SET - ${bs.zoneName.toUpperCase()}`);
+    txt(BLK_W - 3, 243, 2, 'NFPA 20 SERIES UNITS / NFPA 14 7.9', 'right');
+
+    // suction: from the source header through OS&Y (tamper) and a suction gauge to the suction manifold
+    line('FP-PIPE-DISC', [[4, yIn], [xS, yIn]]);
+    b.circle('FP-PIPE-DISC', X(4), Y(yIn), 0.9 * S);
+    txt(4, yIn + 17, 2, `SUPPLY FROM ${srcName}`);
+    txt(4, yIn + 13.5, 2, `(SUPPLYING PUMP RUNNING, ${size(pa.sizes.suctionIn)} SUCTION)`);
+    vs('os&y-gate', 28, yIn);
+    tg(28, yIn - 12, 'OS&Y/TS');
+    line('FP-PIPE-DISC', [[56, yIn], [56, yIn + 8]]);
+    vs('pressure-gauge', 56, yIn + 8, 90);
+    tg(66, yIn - 12, `PG-S${z}`);
+    txt(56, yIn - 18, 2, 'SUCTION GAUGE', 'center');
+    line('FP-PIPE-DISC', [[xS, yJ], [xS, yByp]]);
+
+    // BP-iA (duty) and BP-iB (standby) in parallel
+    const pumpRow = (y: number, p: typeof pa, above: boolean): void => {
+      line('FP-PIPE-DISC', [[xS, y], [xP - 9, y]]);
+      line('FP-PIPE-DISC', [[xP + 9, y], [xH, y]]);
+      circle(xP, y, 9);
+      b.line('FP-EQPM', X(xP - 9), Y(y - 2), X(xP + 1), Y(y + 8.7));
+      b.line('FP-EQPM', X(xP - 9), Y(y + 2), X(xP + 1), Y(y - 8.7));
+      txt(xP, y, 2.6, p.tag, 'center');
+      const my = y + (above ? 22 : -22);
+      circle(xP, my, 6);
+      txt(xP, my, 3, 'M', 'center');
+      line('FP-EQPM', [[xP, y + (above ? 9 : -9)], [xP, my + (above ? -6 : 6)]]);
+      txt(xP - 12, y + (above ? 11 : -11), 2, `${p.role === 'duty' ? 'DUTY' : 'STANDBY'} ${p.ratedFlowGpm} GPM @ ${p.ratedNetPressurePsi} PSI, ${p.driverHp} HP`, 'right');
+      // discharge: circulation relief (down-stub), gauge (up-stub), check, OS&Y
+      line('FP-PIPE-DISC', [[143, y], [143, y - 7]]);
+      valveAt('circulation-relief', X(143), Y(y - 9), -90, D * 0.8 * 1);
+      line('FP-PIPE-DISC', [[163, y], [163, y + 7]]);
+      valveAt('pressure-gauge', X(163), Y(y + 9), 90, D);
+      vs('check', 190, y);
+      vs('os&y-gate', 218, y, 90);
+      tg(143, y - 17, 'CR');
+      tg(163, y + 17, `PG-D${p.tag.slice(-1)}`);
+      tg(190, y + 11, 'CV');
+      tg(218, y + 11, 'OSY');
+      // controller with its sensing line (2 check valves + 3/32" orifice) to the right of the header
+      const cx = 268;
+      rect(cx, y - 8 - 14, 62, 14);
+      txt(cx + 31, y - 15, 2.6, p.controller.tag, 'center');
+      line('FP-PIPE-SENS', [[176, y], [176, y - 15], [cx, y - 15]]);
+      txt(255, y - 31, 2, '2 x CHECK + 3/32" ORIFICE', 'right');
+    };
+    pumpRow(yA, pa, true);
+    pumpRow(yB, pb, false);
+    txt(xP + 12, yA - 24, 2, `${pa.tag} STARTS ${bs.setpoints.dutyStartPsi} PSI`, 'left');
+    txt(xP + 12, yB + 24, 2, `${pb.tag} STARTS ${bs.setpoints.standbyStartPsi} PSI`, 'left');
+
+    // zone jockey JP-Zi (suction tap off the suction manifold, discharge to the zone header)
+    {
+      const j = bs.jockey;
+      line('FP-PIPE-JCKY', [[xS, yJ], [xP - 7, yJ]]);
+      line('FP-PIPE-JCKY', [[xP + 7, yJ], [xH, yJ]]);
+      circle(xP, yJ, 7);
+      txt(xP, yJ, 2.4, j.tag, 'center');
+      circle(xP, yJ - 17, 5);
+      txt(xP, yJ - 17, 2.6, 'M', 'center');
+      line('FP-EQPM', [[xP, yJ - 7], [xP, yJ - 12]]);
+      vs('ball-valve', 105, yJ);
+      vs('check', 190, yJ);
+      vs('ball-valve', 218, yJ);
+      tg(105, yJ + 11, 'BV');
+      tg(190, yJ + 11, 'CV');
+      tg(218, yJ + 11, 'BV');
+      txt(xP + 11, yJ + 17, 2, `${j.tag} ZONE JOCKEY ${j.ratedFlowGpm} GPM @ ${j.ratedNetPressurePsi} PSI, ${j.motorHp} HP`, 'left');
+      const cx = 268;
+      rect(cx, yJ - 7, 62, 14);
+      txt(cx + 31, yJ, 2.6, j.controller.tag, 'center');
+      txt(cx + 31, yJ - 11, 2, `${j.tag} STOP ${bs.setpoints.jockeyStopPsi} / START ${bs.setpoints.jockeyStartPsi} PSI`, 'center');
+      line('FP-PIPE-SENS', [[236, yJ], [236, yJ - 16], [cx + 12, yJ - 16], [cx + 12, yJ - 7]]);
+    }
+
+    // bypass BYP-Zi around the set: check valve and two OS&Y valves (NFPA 20 4.14.4)
+    line('FP-PIPE-DISC', [[xS, yByp], [xH, yByp]]);
+    vs('os&y-gate', 105, yByp);
+    vs('check', 165, yByp);
+    vs('os&y-gate', 215, yByp);
+    tg(105, yByp - 12, 'OS&Y');
+    tg(165, yByp - 12, 'CV');
+    tg(215, yByp - 12, 'OS&Y');
+    txt(xS, yByp + 7, 2.4, `BYP-Z${z} BYPASS ${size(bs.bypassSizeIn)}`, 'left');
+    txt(xS, yByp + 11.5, 2, 'CHECK + 2 OS&Y (ZONE FED THROUGH WHEN BOOSTERS OFF)', 'left');
+
+    // zone header HDR-Zi: vertical, then to the zone express riser; test loop TST-Zi to the tank
+    line('FP-PIPE-DISC', [[xH, yT], [xH, yByp]]);
+    line('FP-PIPE-DISC', [[xH, yIn], [BLK_W - 3, yIn]]);
+    b.circle('FP-PIPE-DISC', X(xH), Y(yIn), 0.9 * S);
+    arrowLine(b, [X(BLK_W - 12), Y(yIn)], [X(BLK_W - 1), Y(yIn)], S);
+    txt(xH + 4, yIn + 4, 2.2, `HDR-Z${z} ${size(bs.zoneMainSizeIn)}`, 'left');
+    txt(BLK_W - 4, yIn - 5, 2.2, `TO ${bs.zoneName.toUpperCase()} EXPRESS RISER`, 'right');
+    line('FP-PIPE-TEST', [[xH, yT], [4, yT]]);
+    arrowLine(b, [X(18), Y(yT)], [X(5), Y(yT)], S);
+    vs('os&y-gate', 225, yT, 90);
+    vs('flow-meter', 175, yT);
+    vs('os&y-gate', 100, yT, 90);
+    tg(225, yT + 11, 'OSY');
+    tg(175, yT + 11, 'FM');
+    tg(100, yT + 11, 'OSY');
+    txt(xH - 40, yT - 6, 2, `TST-Z${z} TEST LOOP, FLOW METER, BACK TO TANK`, 'right');
+    b.circle('FP-PIPE-DISC', X(xH), Y(yT), 0.9 * S);
+
+    // sequential start note
+    txt(4, 6, 2.1, `${pa.tag} STARTS ONLY WHEN THE SUPPLYING PUMP IS RUNNING (SEQUENTIAL START)`, 'left');
+  });
 }

@@ -1,12 +1,13 @@
 /**
- * Acceptance tests — format-neutral drawing kernel, R12 DXF writer and SVG renderer.
- * The DXF is parsed back group-by-group to prove structural validity (R12 / AC1009).
+ * Acceptance tests — format-neutral drawing kernel, AC1015 DXF writer and SVG renderer.
+ * The DXF is parsed back group-by-group to prove structural validity (AC1015).
  */
 import { DrawingBuilder, FP_LAYERS } from '../fireProtection/drawing/drawingBuilder';
 import { writeDxf } from '../fireProtection/drawing/dxfWriter';
 import { renderSvg } from '../fireProtection/drawing/svgRenderer';
 import * as sym from '../fireProtection/drawing/symbols';
 import { SheetInfo } from '../fireProtection/drawing/drawingTypes';
+import { symbolDef } from '../fireProtection/drawing/symbolLibrary';
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(`Assertion Failed: ${message}`);
@@ -30,7 +31,7 @@ function parseGroups(dxf: string): [number, string][] {
   return out;
 }
 
-console.log('=== Fire Drawing Kernel — Builder / DXF R12 / SVG ===');
+console.log('=== Fire Drawing Kernel — Builder / DXF AC1015 / SVG ===');
 
 const sheet: SheetInfo = {
   number: 'FP-T01',
@@ -58,7 +59,7 @@ b.pipe('FP-PIPE-SUCT', [[0, 6000], [4000, 6000], [4000, 9000]], 168.3);
 b.sectionMark(500, 500, 500, 9000, 'A');
 b.hatchRect(0, -300, 10000, 300, 2);
 sym.gateValve(b, 1500, 6000, 0, 168.3);
-sym.butterflyValve(b, 2200, 6000, 0, 168.3);
+sym.gateValveTS(b, 2200, 6000, 0, 168.3);
 sym.checkValve(b, 2900, 6000, 0, 168.3);
 sym.reliefValve(b, 4000, 7000, 90, 88.9);
 sym.flowMeter(b, 4000, 8000, 90, 88.9);
@@ -104,7 +105,7 @@ const drawing = b.build([sheet]);
       assert(x >= -0.01 && x <= 10000.01 && y >= -300.01 && y <= 0.01, `hatch clipped to rect (${x},${y})`);
     }
   }
-  assert(drawing.entities.filter((e) => e.layer === 'FP-VALV').length >= 10, 'valve symbols drawn on FP-VALV');
+  assert(drawing.entities.filter((e) => e.layer === 'FP-VALV' && e.kind === 'insert').length >= 6, 'valve symbols inserted as blocks on FP-VALV');
   assert(drawing.entities.filter((e) => e.layer === 'FP-TBLK').length >= 10, 'title block drawn');
   assert(drawing.entities.some((e) => e.kind === 'text' && e.text === 'FP-T01'), 'title block sheet number');
   const bb = b.bbox();
@@ -112,7 +113,7 @@ const drawing = b.build([sheet]);
   console.log('✓ builder & symbols');
 }
 
-// ── DXF R12 structure
+// ── DXF AC1015 structure
 {
   const dxf = writeDxf(drawing);
   const g = parseGroups(dxf);
@@ -120,36 +121,42 @@ const drawing = b.build([sheet]);
 
   assert(g[g.length - 1][0] === 0 && g[g.length - 1][1] === 'EOF', 'ends with 0/EOF');
   const ver = idx(9, '$ACADVER');
-  assert(ver >= 0 && g[ver + 1][1].trim() === 'AC1009', 'AC1009 version');
-  const order = ['HEADER', 'TABLES', 'BLOCKS', 'ENTITIES'].map((n) => idx(2, n));
-  // AutoCAD R12 structure: all 8 tables in order, handles everywhere, $HANDSEED above every handle
+  assert(ver >= 0 && g[ver + 1][1].trim() === 'AC1015', 'AC1015 version');
+  const order = ['HEADER', 'CLASSES', 'TABLES', 'BLOCKS', 'ENTITIES', 'OBJECTS'].map((n) => idx(2, n));
+  // AutoCAD 2000 structure: all symbol tables in order, handles everywhere, $HANDSEED above every handle
   const tableNames = g.filter((p, i) => i > 0 && g[i - 1][0] === 0 && g[i - 1][1] === 'TABLE' && p[0] === 2).map((p) => p[1]);
-  assert(JSON.stringify(tableNames) === JSON.stringify(['VPORT', 'LTYPE', 'LAYER', 'STYLE', 'VIEW', 'UCS', 'APPID', 'DIMSTYLE']), `tables ${tableNames}`);
+  assert(
+    JSON.stringify(tableNames) === JSON.stringify(['VPORT', 'LTYPE', 'LAYER', 'STYLE', 'VIEW', 'UCS', 'APPID', 'DIMSTYLE', 'BLOCK_RECORD']),
+    `tables ${tableNames}`
+  );
   const handles = g.filter((p) => (p[0] === 5 || p[0] === 105) && p[1].trim() !== '').map((p) => parseInt(p[1], 16));
   const hsIdx = idx(9, '$HANDSEED');
   assert(hsIdx > 0 && handles.length > 0, '$HANDSEED and handles present');
   const seed = parseInt(g[hsIdx + 1][1], 16);
-  assert(new Set(handles.slice(1)).size === handles.length - 1, 'unique handles');
-  assert(handles.slice(1).every((h) => h < seed), `handles below $HANDSEED (seed ${seed}, max ${Math.max(...handles.slice(1))}, first ${handles[0]})`);
-  assert(idx(2, '$MODEL_SPACE') > 0 && idx(2, '$PAPER_SPACE') > 0, 'model/paper space blocks');
+  // group 5 also appears once in the header ($HANDSEED itself)
+  const hs = handles.filter((_, i) => i !== handles.indexOf(seed));
+  assert(new Set(hs).size === hs.length, 'unique handles');
+  assert(hs.every((h) => h < seed), `handles below $HANDSEED (seed ${seed}, max ${Math.max(...hs)})`);
+  assert(idx(2, '*Model_Space') > 0 && idx(2, '*Paper_Space') > 0, 'model/paper space blocks');
   assert(idx(9, '$DWGCODEPAGE') > 0, '$DWGCODEPAGE');
   assert(order.every((v) => v > 0) && order.every((v, i) => i === 0 || v > order[i - 1]), `section order ${order}`);
   const sections = g.filter((p) => p[0] === 0 && p[1] === 'SECTION').length;
   const endsec = g.filter((p) => p[0] === 0 && p[1] === 'ENDSEC').length;
-  assert(sections === 4 && endsec === 4, `4 sections / 4 ENDSEC, got ${sections}/${endsec}`);
+  assert(sections === 6 && endsec === 6, `6 sections / 6 ENDSEC, got ${sections}/${endsec}`);
+  assert(g.some((p) => p[0] === 0 && p[1] === 'LAYOUT') && g.some((p) => p[0] === 0 && p[1] === 'VIEWPORT'), 'layouts and viewports');
 
   // LTYPE table contains all linetypes used by layers
   for (const lt of ['CONTINUOUS', 'DASHED', 'HIDDEN', 'CENTER', 'PHANTOM']) {
     assert(idx(2, lt) > 0, `LTYPE ${lt} defined`);
   }
   // LAYER table: every layer once with colour
-  const tablesStart = order[1];
-  const entStart = order[3];
-  const layerRecords = g.filter((p, i) => i > tablesStart && i < entStart && p[0] === 0 && p[1] === 'LAYER').length;
+  const tablesStart = order[2];
+  const entStart = order[4];
+  const layerRecords = g.filter((p, i) => i > tablesStart && i < order[3] && p[0] === 0 && p[1] === 'LAYER').length;
   assert(layerRecords === drawing.layers.length + 1, `LAYER table header + ${drawing.layers.length} records, got ${layerRecords}`);
 
   // Entities
-  const ents = g.slice(entStart);
+  const ents = g.slice(entStart, order[5]);
   const count = (t: string): number => ents.filter((p) => p[0] === 0 && p[1] === t).length;
   const model = drawing.entities;
   assert(count('LINE') === model.filter((e) => e.kind === 'line').length, 'LINE count matches model');
@@ -157,17 +164,18 @@ const drawing = b.build([sheet]);
   assert(count('ARC') === model.filter((e) => e.kind === 'arc').length, 'ARC count');
   assert(count('TEXT') === model.filter((e) => e.kind === 'text').length, 'TEXT count');
   assert(count('SOLID') === model.filter((e) => e.kind === 'solid').length, 'SOLID count');
-  assert(count('POLYLINE') === model.filter((e) => e.kind === 'polyline').length, 'POLYLINE count');
-  assert(count('SEQEND') === count('POLYLINE'), 'every POLYLINE has SEQEND');
-  const vertexCount = model.filter((e) => e.kind === 'polyline').reduce((s, e) => s + (e.kind === 'polyline' ? e.points.length : 0), 0);
-  assert(count('VERTEX') === vertexCount, 'VERTEX count');
+  assert(count('LWPOLYLINE') === model.filter((e) => e.kind === 'polyline').length, 'LWPOLYLINE count');
+  const inserts = model.filter((e) => e.kind === 'insert');
+  assert(count('INSERT') === inserts.length, 'INSERT count');
+  assert(count('ATTRIB') === inserts.reduce((n, e) => n + (e.kind === 'insert' ? symbolDef(e.block).attributes.length : 0), 0), 'ATTRIB count');
+  assert(count('SEQEND') === inserts.filter((e) => e.kind === 'insert' && symbolDef(e.block).attributes.length > 0).length, 'every INSERT with attributes has SEQEND');
   assert(!/e[+-]\d/i.test(ents.filter((p) => [10, 20, 30, 11, 21, 40].includes(p[0])).map((p) => p[1]).join(' ')), 'no exponent notation');
   assert(dxf.includes('%%c150'), 'AutoCAD %%c control code preserved');
   // every entity has a layer group (8) immediately after its type
   for (let i = 0; i < ents.length; i++) {
     const [c, v] = ents[i];
-    if (c === 0 && ['LINE', 'CIRCLE', 'ARC', 'TEXT', 'SOLID', 'POLYLINE', 'VERTEX', 'SEQEND'].includes(v)) {
-      assert(ents[i + 1][0] === 5 && ents[i + 2][0] === 8, `${v} followed by handle 5 then layer 8`);
+    if (c === 0 && ['LINE', 'CIRCLE', 'ARC', 'TEXT', 'SOLID', 'LWPOLYLINE', 'INSERT', 'ATTRIB', 'SEQEND'].includes(v)) {
+      assert(ents[i + 1][0] === 5 && ents[i + 2][0] === 330 && ents[i + 3][0] === 100 && ents[i + 4][0] === 8, `${v} followed by handle 5, owner 330, subclass 100, layer 8`);
     }
   }
   // centred text carries alignment point 11
@@ -179,7 +187,7 @@ const drawing = b.build([sheet]);
   assert(tGroups.some((p) => p[0] === 11), 'aligned text has 11 alignment point');
   const i72 = tGroups.findIndex((p) => p[0] === 72), i11 = tGroups.findIndex((p) => p[0] === 11), i73 = tGroups.findIndex((p) => p[0] === 73);
   assert(i72 < i11 && (i73 < 0 || i11 < i73), 'AutoCAD TEXT group order 72, 11, 73');
-  console.log(`✓ DXF R12 structure (${g.length} groups)`);
+  console.log(`✓ DXF AC1015 structure (${g.length} groups)`);
 }
 
 // ── SVG

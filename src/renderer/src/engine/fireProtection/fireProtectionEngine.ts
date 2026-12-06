@@ -2,24 +2,29 @@
  * Fire protection engine orchestrator: demand -> pump set -> tank & sump -> pump room -> checks.
  */
 import { DEFAULT_FIRE_INPUT, SIMPLE_FIRE_INPUT } from './defaults';
-import { FireDesignInput, FireDesignResult, StandpipeSystemDesign } from './fpTypes';
-import { calculateSprinklerDemand, calculateSystemDemand } from './hydraulics';
+import { FireDesignInput, FireDesignResult, StandpipeSystemDesign, SystemDemand } from './fpTypes';
+import { calculateSprinklerDemand, calculateSystemDemand, galToM3 } from './hydraulics';
 import { designExtinguishers } from './extinguisherDesigner';
-import { designPumpRoom } from './pumpRoomDesigner';
+import { designPumpRoom, pumpCenterlineHeightM } from './pumpRoomDesigner';
 import { analyzeStandpipeOutlets, derivedSprinklerRiser, designStandpipeHydraulics, pumpCenterlineAbsM, standpipeApplicable } from './standpipeDesigner';
 import { selectRatedCapacity } from './standards/nfpa20';
 import { STANDPIPE_DURATION_MIN, standpipeFlowGpm } from './standards/nfpa14';
 import { selectPumpSet } from './pumpSelector';
+import { selectBoosterSets } from './boosterSelector';
 import { STANDARDS_REFERENCES } from './standards/codeReferences';
-import { designTank } from './tankDesigner';
+import { designTank, resolveGivenTank } from './tankDesigner';
+import { layoutPumpRoomInOutline } from './pumpRoom/layoutInOutline';
 
 export { DEFAULT_FIRE_INPUT, SIMPLE_FIRE_INPUT };
 
-/** Run the complete fire-protection design (NFPA 13/14/20/22) for an input. */
-export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesignResult {
+/**
+ * The demand half of the design: standpipe hydraulics (when applicable), the derived sprinkler riser and
+ * calculateSystemDemand. `standpipe` is the hydraulics before outlet analysis.
+ */
+export function systemDemandFor(inputIn: FireDesignInput): { input: FireDesignInput; demand: SystemDemand; standpipe: StandpipeSystemDesign | null } {
   let input = inputIn;
   let spHyd: StandpipeSystemDesign | null = null;
-  let demand;
+  let demand: SystemDemand;
   if (standpipeApplicable(inputIn)) {
     const locations = inputIn.standpipeDesign!.locations;
     const q = standpipeFlowGpm(inputIn.standpipeClass, locations.length, inputIn.buildingSprinklered);
@@ -40,9 +45,27 @@ export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesign
   } else {
     demand = calculateSystemDemand(input);
   }
+  return { input, demand, standpipe: spHyd };
+}
+
+/** Run the complete fire-protection design (NFPA 13/14/20/22) for an input. */
+export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesignResult {
+  const { input: input0, demand, standpipe: spHyd } = systemDemandFor(inputIn);
+  let input = input0;
+  // Drawn tank space: resolve material and effective depth (NFPA 22-2018 §4.1) before the pump suction is evaluated.
+  const tankPlan = resolveGivenTank(input, galToM3(Math.ceil(demand.requiredStorageGal)));
+  if (tankPlan) {
+    input = { ...input, tankMaterial: tankPlan.material, tankEffectiveDepthM: tankPlan.effectiveDepthM };
+  }
+  // Tank floor relative to the pump-room floor → relative to the pump centre-line (NFPA 20-2019 §4.14.1 / §7.1).
+  if (input.tankFloorAbovePumpRoomFloorM !== undefined) {
+    const cl = pumpCenterlineHeightM(selectRatedCapacity(demand.pumpDemandFlowGpm));
+    input = { ...input, tankFloorToPumpCLm: input.tankFloorAbovePumpRoomFloorM - cl };
+  }
   const pumps = selectPumpSet(input, demand);
   const tank = designTank(input, demand, pumps);
-  const room = designPumpRoom(input, pumps, tank);
+  const boosters = input.boosterZones?.length ? selectBoosterSets(input, pumps) : [];
+  const room = input.pumpRoomOutline ? layoutPumpRoomInOutline(input, pumps, tank, boosters) : designPumpRoom(input, pumps, tank, boosters);
   const standpipe = spHyd ? analyzeStandpipeOutlets(spHyd, input, pumps) : null;
   const extinguishers = designExtinguishers(input);
   return {
@@ -53,8 +76,10 @@ export function designFireProtectionSystem(inputIn: FireDesignInput): FireDesign
     room,
     standpipe,
     extinguishers,
+    boosters,
     checks: [
       ...pumps.checks,
+      ...boosters.flatMap((b) => b.checks),
       ...tank.checks,
       ...room.checks,
       ...room.drainageSump.checks,

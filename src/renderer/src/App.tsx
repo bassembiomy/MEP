@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Toolbar } from './components/Toolbar';
 import { FloorPlanCanvas } from './canvas/FloorPlanCanvas';
 import { ZonePropertiesPanel } from './panels/ZonePropertiesPanel';
@@ -10,15 +10,42 @@ import { AirDistributionSchedulePanel } from './panels/AirDistributionSchedulePa
 import { useProjectStore } from './store/projectStore';
 import Versions from './components/Versions';
 import { useFireProtectionStore } from './store/fireProtectionStore';
+import { useFireProjectStore } from './store/fireProjectStore';
 import { FireWorkspace } from './fire/FireWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet } from 'lucide-react';
+import { Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen } from 'lucide-react';
 
 function App(): React.JSX.Element {
   const { project, setProject, activeTab, setActiveTab } = useProjectStore();
   const discipline = useFireProtectionStore((s) => s.discipline);
   const setDiscipline = useFireProtectionStore((s) => s.setDiscipline);
   const isFire = discipline === 'fire';
+  const fireName = useFireProjectStore((s) => s.project.info.name);
+  const fireDirty = useFireProjectStore((s) => s.dirty);
+  const saveFireProject = useFireProjectStore((s) => s.saveProject);
+  const openFireProject = useFireProjectStore((s) => s.openProject);
+
+  // Ctrl+S / Ctrl+O (Ctrl+Shift+S = save as) while the Fire Fighting discipline is active.
+  useEffect(() => {
+    if (!isFire) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 's') {
+        e.preventDefault();
+        void saveFireProject(e.shiftKey);
+      } else if (k === 'o') {
+        e.preventDefault();
+        void openFireProject();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFire, saveFireProject, openFireProject]);
+
+  useEffect(() => {
+    document.title = isFire ? `${fireName || 'Fire project'}${fireDirty ? ' •' : ''} - MEP Fire Fighting Designer` : 'MEP HVAC Designer';
+  }, [isFire, fireName, fireDirty]);
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col font-sans selection:bg-blue-600/30 selection:text-blue-200">
@@ -38,6 +65,16 @@ function App(): React.JSX.Element {
             <h1 className="text-base font-bold tracking-wider text-neutral-100 uppercase">
               {isFire ? 'MEP Fire Fighting Designer' : 'MEP HVAC Designer'}
             </h1>
+            {isFire && (
+              <div className="text-xs font-semibold text-neutral-300 flex items-center gap-1" data-testid="project-title">
+                <span>{fireName || 'Untitled project'}</span>
+                {fireDirty && (
+                  <span className="text-orange-400" title="Unsaved changes" data-testid="dirty-dot">
+                    •
+                  </span>
+                )}
+              </div>
+            )}
             <p className="text-[10px] text-neutral-500 font-medium">
               {isFire
                 ? 'NFPA 13 / 14 / 20 / 22 Fire Pump Room & Water Tank Design'
@@ -65,6 +102,29 @@ function App(): React.JSX.Element {
             <Flame size={14} /> Fire Fighting
           </button>
         </div>
+
+        {isFire && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="save-project"
+              title="Save project (Ctrl+S, Ctrl+Shift+S = Save as)"
+              onClick={() => void saveFireProject()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+            >
+              <Save size={14} /> Save
+            </button>
+            <button
+              type="button"
+              data-testid="open-project"
+              title="Open project (Ctrl+O)"
+              onClick={() => void openFireProject()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+            >
+              <FolderOpen size={14} /> Open
+            </button>
+          </div>
+        )}
 
         {/* Global Design Conditions */}
         {!isFire && (

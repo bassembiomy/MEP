@@ -18,7 +18,7 @@ export function generalNotes(c: Ctx): string[] {
   return [
     'All equipment, piping and installation to comply with NFPA 20 (stationary fire pumps), NFPA 22 (private fire water tanks), NFPA 13 (sprinkler systems), NFPA 14 (standpipes), NFPA 24 (private fire service mains) and NFPA 25 (inspection, testing and maintenance), as adopted by the Authority Having Jurisdiction (AHJ).',
     'Fire pumps, drivers, controllers and jockey pump to be UL-listed / FM-approved for fire service and supplied as a factory-tested unit with certified performance curve (NFPA 20 Ch. 4 and 14). Field acceptance test at 0 %, 100 % and 150 % of rated flow through the test header and flow meter.',
-    'Suction: OS&Y gate valve supervised in the open position, eccentric reducer installed flat side up, straight pipe of at least 10 pipe diameters upstream of the pump, velocity not above 15 ft/s at 150 % flow. No butterfly valve on the suction (NFPA 20 4.14).',
+    'Suction: OS&Y gate valve supervised in the open position, eccentric reducer installed flat side up, straight pipe of at least 10 pipe diameters upstream of the pump, velocity not above 15 ft/s at 150 % flow. OS&Y gate valves are used for every isolating valve (NFPA 20 4.14).',
     'Suction pipe turns down in the sump pit over an anti-vortex plate; pit, plate, inlet clearance and low water level as shown on FP-102 and FP-103 (NFPA 22 / NFPA 20 4.14.3). Wall sleeve with puddle flange at the tank / pump room common wall.',
     'Discharge: check valve and supervised isolation valve per pump, header, pressure relief valve where required (diesel overspeed), flow meter on the test line, test header with 2-1/2 in hose valves to the exterior (NFPA 20 4.18, 4.20, 4.21; NFPA 25 for annual flow test).',
     'Pressure sensing line for each controller: two check valves in series with a 3/32 in orifice between them, separate from the other controllers (NFPA 20 10.5.2.1). Jockey pump starts above the fire pump setpoints; fire pumps stop manually (NFPA 20 10.5).',
@@ -69,6 +69,14 @@ export function drawScheduleSheet(c: Ctx): void {
   }
   const j = r.pumps.jockey;
   for (const jk of r.pumps.jockeys) ps.push([jk.tag, 'ELECTRIC', jk.tag === j.tag ? 'JOCKEY DUTY' : 'JOCKEY STBY', 'MULTISTAGE', `${jk.ratedFlowGpm} GPM`, String(jk.ratedNetPressurePsi), '-', '-', `${jk.motorHp} HP`, '-', jk.controller.tag, formatPipeSize(jk.pipeSizeIn)]);
+  // series booster sets: duty + standby pumps and the zone jockey, same columns
+  for (const bs of r.boosters) {
+    for (const p of bs.pumps) {
+      ps.push([p.tag, 'ELECTRIC', `BOOSTER ${p.role.toUpperCase()}`, p.pumpType.replace(/-/g, ' ').toUpperCase(), `${p.ratedFlowGpm} GPM`, String(p.ratedNetPressurePsi), `${f(p.churnPressurePsi, 0)} PSI`, `${f(p.pressureAt150Psi, 0)} PSI`, `${p.driverHp} / ${f(p.driverKw, 0)}`, String(p.speedRpm), p.controller.tag, `${formatPipeSize(p.sizes.suctionIn)} / ${formatPipeSize(p.sizes.dischargeIn)}`]);
+    }
+    const bj = bs.jockey;
+    ps.push([bj.tag, 'ELECTRIC', `ZONE ${bs.zoneIndex} JOCKEY`, 'MULTISTAGE', `${bj.ratedFlowGpm} GPM`, String(bj.ratedNetPressurePsi), '-', '-', `${bj.motorHp} HP`, '-', bj.controller.tag, formatPipeSize(bj.pipeSizeIn)]);
+  }
   const tPump = mk('PUMP SCHEDULE (NFPA 20)', ps, th);
 
   // ───────── setpoints ─────────
@@ -78,6 +86,23 @@ export function drawScheduleSheet(c: Ctx): void {
   r.pumps.jockeys.slice(1).forEach((jk) => spRows.push([jk.controller.tag, 'JOCKEY STBY START', `${sp.jockeyStartPsi} PSI`]));
   spRows.push(['TIMER', 'MIN RUN ELECTRIC', `${sp.minRunTimerElectricMin} MIN`], ['TIMER', 'MIN RUN DIESEL', `${sp.minRunTimerDieselMin} MIN`], ['SYSTEM', 'MAX PRESSURE', `${f(r.pumps.maxSystemPressurePsi, 0)} PSI`]);
   const tSet = mk('JOCKEY & PRESSURE SETPOINTS', spRows, th);
+
+  // ───────── booster sets: setpoints and statics ─────────
+  const tBoost: Tbl[] = [];
+  if (r.boosters.length > 0) {
+    const bRows: string[][] = [['SETPOINT / DATA', 'VALUE']];
+    for (const bs of r.boosters) {
+      const bp = bs.setpoints;
+      const [pa, pb] = bs.pumps;
+      bRows.push([`${bs.jockey.tag} STOP/START`, `${bp.jockeyStopPsi} / ${bp.jockeyStartPsi} PSI`]);
+      bRows.push([`${pa.tag} START ${bp.dutyStartPsi} PSI`, `${pa.controller.tag} - SEQUENTIAL`]);
+      bRows.push([`${pb.tag} START ${bp.standbyStartPsi} PSI`, `${pb.controller.tag} - STANDBY`]);
+      bRows.push([`ZONE ${bs.zoneIndex} SUCTION RATED / 150 %`, `${f(bs.suctionPressureAtRatedPsi, 0)} / ${f(bs.suctionPressureAt150Psi, 0)} PSI`]);
+      bRows.push([`ZONE ${bs.zoneIndex} MAX SUCTION / DISCH. STATIC`, `${f(bs.maxSuctionStaticPsi, 0)} / ${f(bs.maxDischargeStaticPsi, 0)} PSI`]);
+      bRows.push([`BYP-Z${bs.zoneIndex} BYPASS / ZONE MAIN`, `${formatPipeSize(bs.bypassSizeIn)} / ${formatPipeSize(bs.zoneMainSizeIn)}`]);
+    }
+    tBoost.push(mk('BOOSTER PUMP SET SETPOINTS (NFPA 20 SERIES UNITS)', bRows, th, [58, 40]));
+  }
 
   // ───────── valve schedule ─────────
   const vrows = r.room.valves.filter((v) => v.kind !== 'sensing-check').map((v) => [v.tag, valveKindName(v.kind), formatPipeSize(v.sizeIn), v.service.toUpperCase()]);
@@ -141,7 +166,7 @@ export function drawScheduleSheet(c: Ctx): void {
   const X0 = 28;
   const X1 = 829;
   const gap = 6;
-  const all: Tbl[] = [tHyd, tPump, tSet, tBasis, tV1, ...(tV2 ? [tV2] : []), tTank, tRoom, tC1, ...(tC2 ? [tC2] : []), ...(tC3 ? [tC3] : []), ...(tC4 ? [tC4] : []), tRef, tPl];
+  const all: Tbl[] = [tHyd, tPump, tSet, ...tBoost, tBasis, tV1, ...(tV2 ? [tV2] : []), tTank, tRoom, tC1, ...(tC2 ? [tC2] : []), ...(tC3 ? [tC3] : []), ...(tC4 ? [tC4] : []), tRef, tPl];
   const info = all.map((t) => ({ t, m: measureTable(t.cols, t.rows, { title: t.title, th: t.th }), xMin: Math.max(X0, tableMinX(t.cols, t.rows, t.th)) }));
   let y = 574;
   const placed: { t: Tbl; x: number; y: number }[] = [];

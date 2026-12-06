@@ -39,6 +39,16 @@ const EPS = 1e-9;
 const REF_A = 'NFPA 10-2022 Table 6.2.1.1';
 const REF_B = 'NFPA 10-2022 Table 6.3.1.1';
 
+function polyAreaM2(flat: number[]): number {
+  let a = 0;
+  const n = flat.length / 2;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    a += flat[2 * i] * flat[2 * j + 1] - flat[2 * j] * flat[2 * i + 1];
+  }
+  return Math.abs(a) / 2;
+}
+
 const halfDiag = (l: number, w: number): number => 0.5 * Math.sqrt(l * l + w * w);
 
 /**
@@ -175,7 +185,31 @@ export function designExtinguisherZone(zone: ExtinguisherZoneInput): Extinguishe
   }
 
   const placed: PlacedExtinguisher[] = [];
-  if (selected) placed.push(...place(zone, selected, 'general', selectedGrid.nx, selectedGrid.ny, selectedTravel));
+  /** The level layout (walking-distance placement on the room polygon) replaces the grid points when the zone carries it. */
+  const layout = zone.placed;
+  const layoutUnits: ExtinguisherUnitType[] = [];
+  if (layout) {
+    for (const lu of layout) {
+      const ut = FE_CATALOG.find((q) => q.id === lu.unitId) ?? selected;
+      if (!ut) continue;
+      layoutUnits.push(ut);
+      const top = mountTop(ut);
+      placed.push({
+        tag: lu.tag,
+        zoneId: zone.id,
+        floorId: zone.floorId,
+        unitId: ut.id,
+        purpose: 'general',
+        xM: lu.xM,
+        yM: lu.yM,
+        coverageRadiusFt: selectedTravel,
+        mounting: ut.wheeled ? 'wheeled' : zone.mounting,
+        mountingTopMm: top,
+        bottomClearanceMm: top - ut.heightMm
+      });
+    }
+  } else if (selected) placed.push(...place(zone, selected, 'general', selectedGrid.nx, selectedGrid.ny, selectedTravel));
+  const generalCount = placed.length;
 
   // Class K (§6.6)
   let kUnits = 0;
@@ -209,21 +243,30 @@ export function designExtinguisherZone(zone: ExtinguisherZoneInput): Extinguishe
   }
 
   const base = zone.id;
-  const count = selected ? selectedGrid.nx * selectedGrid.ny : 0;
+  const count = layout ? generalCount : selected ? selectedGrid.nx * selectedGrid.ny : 0;
   const mk = (id: string, title: string, reference: string, status: DesignCheck['status'], detail: string): void => {
     checks.push({ id: `${id}:${base}`, title: `${title} — ${zone.name}`, reference, status, detail });
   };
   const noUnit = 'no listed catalog unit satisfies all requirements of this zone';
 
   if (zone.classA) {
-    mk('fe-a-rating', 'Class A extinguisher rating', REF_A, selected && selected.aRating >= hz.minA ? 'pass' : 'fail',
+    // with a level layout the units actually placed count (the user may change the unit type of a unit)
+    const actual = layout && layoutUnits.length > 0 ? layoutUnits : selected ? [selected] : [];
+    // with a level layout the area rule is checked per connected walkable region (level check fe-area-per-unit)
+    const ratingOk = actual.length > 0 && actual.every((u) => u.aRating >= hz.minA);
+    const minR = actual.length ? Math.min(...actual.map((u) => u.aRating)) : 0;
+    const ruleAreaFt2 = layout && zone.polygonM && zone.polygonM.length >= 6 ? polyAreaM2(zone.polygonM) * M2_TO_FT2 : areaFt2;
+    const coveredFt2 = layout
+      ? actual.reduce((sum, u) => sum + Math.min(u.aRating * hz.areaPerAFt2, FE_MAX_AREA_PER_UNIT_FT2), 0)
+      : selectedMaxArea !== null ? selectedMaxArea * count : 0;
+    mk('fe-a-rating', 'Class A extinguisher rating', REF_A, ratingOk ? 'pass' : 'fail',
       selected
-        ? `${selected.id} is ${selected.aRating}-A; minimum single rating for ${hz.label} is ${hz.minA}-A`
+        ? `${selected.id} is ${selected.aRating}-A${layout && minR !== selected.aRating ? `; lowest rating placed ${minR}-A` : ''}; minimum single rating for ${hz.label} is ${hz.minA}-A`
         : `minimum ${hz.minA}-A required — ${noUnit}`);
-    mk('fe-a-area', 'Class A floor area per extinguisher', REF_A,
-      selected && selectedMaxArea !== null && selectedMaxArea * count + EPS >= areaFt2 ? 'pass' : 'fail',
+    if (!layout) mk('fe-a-area', 'Class A floor area per extinguisher', REF_A,
+      actual.length > 0 && (layout ? true : selectedMaxArea !== null) && coveredFt2 + EPS >= ruleAreaFt2 ? 'pass' : 'fail',
       selected
-        ? `${count} × ${Math.round(selectedMaxArea ?? 0)} ft² (min(${selected.aRating}-A × ${hz.areaPerAFt2} ft² per A, ${FE_MAX_AREA_PER_UNIT_FT2} ft²)) = ${Math.round(count * (selectedMaxArea ?? 0))} ft² ≥ zone area ${Math.round(areaFt2)} ft²`
+        ? `${count} × ${Math.round(selectedMaxArea ?? 0)} ft² (min(${selected.aRating}-A × ${hz.areaPerAFt2} ft² per A, ${FE_MAX_AREA_PER_UNIT_FT2} ft²)) = ${Math.round(coveredFt2)} ft² ≥ zone area ${Math.round(ruleAreaFt2)} ft²`
         : `zone area ${Math.round(areaFt2)} ft² — ${noUnit}`);
   }
   if (spill || deep) {
@@ -264,7 +307,7 @@ export function designExtinguisherZone(zone: ExtinguisherZoneInput): Extinguishe
   if (placed.length) {
     const parts: string[] = [];
     let ok = true;
-    if (selected) {
+    if (selected && !layout) {
       parts.push(`general ${selectedGrid.maxTravelActualFt.toFixed(1)} ft ≤ ${selectedTravel} ft`);
       ok = ok && selectedGrid.maxTravelActualFt <= selectedTravel + 1e-6;
     }
@@ -276,8 +319,11 @@ export function designExtinguisherZone(zone: ExtinguisherZoneInput): Extinguishe
       parts.push(`Class D ${dActual.toFixed(1)} ft ≤ ${FE_TRAVEL_D_FT} ft`);
       ok = ok && dActual <= FE_TRAVEL_D_FT + 1e-6;
     }
-    mk('fe-travel', 'Travel distance to nearest extinguisher', 'NFPA 10-2022 §6.2.1.1, §6.3.1.1, §6.5, §6.6 (direct distance — verify walking travel)',
-      ok ? 'pass' : 'fail', `worst direct distance (half cell diagonal): ${parts.join('; ')}`);
+    // general units of a level layout: the walking travel is checked on the whole level (fe-walk-travel)
+    if (parts.length > 0) {
+      mk('fe-travel', 'Travel distance to nearest extinguisher', 'NFPA 10-2022 §6.2.1.1, §6.3.1.1, §6.5, §6.6 (direct distance — verify walking travel)',
+        ok ? 'pass' : 'fail', `worst direct distance (half cell diagonal): ${parts.join('; ')}`);
+    }
     let mountOk = true;
     for (const e of placed) {
       const u = unitById(e.unitId);
@@ -292,10 +338,18 @@ export function designExtinguisherZone(zone: ExtinguisherZoneInput): Extinguishe
   }
 
   if (needsGeneral && selected) {
-    notes.push(`Selected ${selected.id} (${selected.ratingText}): ${count} unit(s) on a ${selectedGrid.nx} × ${selectedGrid.ny} grid.`);
+    notes.push(
+      layout
+        ? `Selected ${selected.id} (${selected.ratingText}): ${count} unit(s) placed on the level layout (wall-mounted, walking-distance placement).`
+        : `Selected ${selected.id} (${selected.ratingText}): ${count} unit(s) on a ${selectedGrid.nx} × ${selectedGrid.ny} grid.`
+    );
   }
   if (deep && !deepOk) notes.push('Portable extinguishers may not be the sole protection — provide a fixed system (NFPA 10 §6.3.2).');
-  notes.push('Travel distance is direct; verify actual walking travel on the architectural plan.');
+  notes.push(
+    layout
+      ? 'Walking travel distance is checked on the level layout (fe-walk-travel); rooms that share an edge are taken as connected because doors are not drawn — confirm the walking paths on the architectural plan.'
+      : 'Travel distance is direct; verify actual walking travel on the architectural plan.'
+  );
 
   return {
     zoneId: zone.id,
@@ -330,9 +384,18 @@ export function designExtinguishers(input: FireDesignInput): ExtinguisherSystemD
   const zones = input.extinguishers.zones.map(designExtinguisherZone);
 
   const seq = new Map<string, number>();
+  const seqK = new Map<string, number>();
+  const zoneIn = new Map(input.extinguishers.zones.map((z) => [z.id, z]));
   for (const z of zones) {
     const order = (p: string): PlacedExtinguisher[] => z.extinguishers.filter((e) => e.purpose === p);
+    const fromLayout = !!zoneIn.get(z.zoneId)?.placed;
     const tagged = [...order('general'), ...order('class-k'), ...order('class-d')].map((e) => {
+      if (fromLayout && e.purpose === 'general') return e; // tags come from the level layout
+      if (fromLayout) {
+        const n = (seqK.get(e.floorId) ?? 0) + 1;
+        seqK.set(e.floorId, n);
+        return { ...e, tag: `FE-${e.floorId}-${e.purpose === 'class-k' ? 'K' : 'D'}${String(n).padStart(2, '0')}` };
+      }
       const n = (seq.get(e.floorId) ?? 0) + 1;
       seq.set(e.floorId, n);
       return { ...e, tag: `FE-${e.floorId}-${String(n).padStart(2, '0')}` };
@@ -383,6 +446,9 @@ export function designExtinguishers(input: FireDesignInput): ExtinguisherSystemD
     detail:
       'monthly inspection (§7.2), annual maintenance (§7.3), 6-year internal examination of stored-pressure dry chemical (§7.3.3), hydrostatic test every 5 years (water, AFFF, wet chemical, CO2) or 12 years (dry chemical, clean agent, dry powder)'
   });
+
+  // level-wide layout checks (walking travel, area per unit, outside room, mounting)
+  checks.push(...(input.extinguishers.layoutChecks ?? []));
 
   return { catalog: FE_CATALOG.map((u) => ({ ...u })), zones, totals, totalCount, floorsCovered, floorsMissing, checks };
 }

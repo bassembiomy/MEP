@@ -195,6 +195,61 @@ export function calculateBranchLine(args: {
  * lines are assumed identical (same equivalent K) and flow according to cross-main pressure.
  */
 export function calculateSprinklerDemand(input: FireDesignInput): SprinklerDemandResult {
+  const fd = input.floorDemand;
+  if (!fd || fd.cases.length === 0) return calculateSyntheticSprinklerDemand(input);
+  const floor = calculateFloorSprinklerDemand(input, fd.cases);
+  if (!fd.partial) return floor;
+  const synthetic: SprinklerDemandResult = { ...calculateSyntheticSprinklerDemand(input), source: 'synthetic' };
+  return synthetic.pressureAtPumpDischargePsi > floor.pressureAtPumpDischargePsi ? synthetic : floor;
+}
+
+/** Governing real floor case (highest pressure at the pump discharge), continued through the riser and feed main. */
+function calculateFloorSprinklerDemand(input: FireDesignInput, cases: NonNullable<FireDesignInput['floorDemand']>['cases']): SprinklerDemandResult {
+  let best: { c: (typeof cases)[number]; riserRow: HydraulicNodeRow; feedRow: HydraulicNodeRow } | undefined;
+  for (const c of cases) {
+    const rise = (c.fvElevationM - (input.building?.pumpRoomFloorElevationM ?? 0) - 0.6) * 3.28084;
+    const riserRow = calculatePipeSegment({
+      fromNode: 'FV',
+      toNode: 'RB',
+      description: 'Riser',
+      flowAddedGpm: 0,
+      totalFlowGpm: c.flowGpm,
+      startPressurePsi: c.pressureAtFvPsi,
+      run: { ...input.riser, lengthFt: Math.max(Math.abs(rise), 1), elevationRiseFt: rise }
+    });
+    const feedRow = calculatePipeSegment({
+      fromNode: 'RB',
+      toNode: 'PD',
+      description: 'Feed main to pump discharge',
+      flowAddedGpm: 0,
+      totalFlowGpm: c.flowGpm,
+      startPressurePsi: riserRow.ptEndPsi,
+      run: input.feedMain
+    });
+    if (!best || feedRow.ptEndPsi > best.feedRow.ptEndPsi) best = { c, riserRow, feedRow };
+  }
+  const { c, riserRow, feedRow } = best!;
+  const spacing = Math.sqrt(c.coverageFt2);
+  const headsPerBranch = Math.ceil((1.2 * Math.sqrt(c.designAreaFt2)) / spacing - 1e-9);
+  return {
+    densityGpmFt2: c.densityGpmFt2,
+    designAreaFt2: c.designAreaFt2,
+    coverageFt2: c.coverageFt2,
+    spacingFt: spacing,
+    sprinklersInArea: c.flowingHeads,
+    headsPerBranch,
+    branchLines: Math.ceil(c.flowingHeads / headsPerBranch - 1e-9),
+    minHeadFlowGpm: c.minHeadFlowGpm,
+    remoteHeadPressurePsi: c.remoteHeadPressurePsi,
+    sprinklerFlowGpm: c.flowGpm,
+    pressureAtPumpDischargePsi: feedRow.ptEndPsi,
+    rows: [...c.rows, riserRow, feedRow],
+    source: 'floor-piping',
+    governingCase: `${c.levelName} / ${c.systemName}`
+  };
+}
+
+function calculateSyntheticSprinklerDemand(input: FireDesignInput): SprinklerDemandResult {
   const hz = HAZARD_DESIGN[input.hazard];
   const density = input.densityGpmFt2 ?? hz.densityGpmFt2;
   const area = input.designAreaFt2 ?? hz.areaFt2;

@@ -18,6 +18,9 @@ import {
 import { CODE_NOTE } from './standards/codeReferences';
 import { formatPipeSize } from './standards/pipeData';
 import { gpmToLpm, psiToBar } from './hydraulics';
+import type { SystemRiser } from './riser/riserTypes';
+import type { AgentRoomDesign } from './agent/agentTypes';
+import type { DesignCheck } from './fpTypes';
 
 const LINE = '='.repeat(132);
 const SUB = '-'.repeat(132);
@@ -242,8 +245,106 @@ export function buildExtinguisherReport(result: FireDesignResult): string {
   return L.join('\n');
 }
 
+
+export interface FireReportExtras {
+  riser?: SystemRiser | null;
+  agents?: AgentRoomDesign[];
+}
+
+function checkLines(checks: DesignCheck[]): string[] {
+  const out: string[] = [];
+  for (const c of checks) {
+    out.push(`[${c.status.toUpperCase()}] ${pad(c.id, 22)} ${c.title}`, `        ${c.reference}`, `        ${c.detail}`);
+  }
+  return out;
+}
+
+function boosterSection(result: FireDesignResult): string[] {
+  const L: string[] = [...section('BOOSTER PUMP SETS')];
+  L.push('Series booster pump sets (NFPA 20-2019 series fire pump units; NFPA 14-2019 7.9): duty + standby pump, zone jockey, bypass and test loop per zone.');
+  for (const b of result.boosters) {
+    const sp = b.setpoints;
+    L.push('', `Zone ${b.zoneIndex} - ${b.zoneName}`);
+    for (const p of b.pumps) {
+      L.push(
+        `${p.tag} ${p.role.toUpperCase()} ${p.driver} ${p.pumpType}: ${p.ratedFlowGpm} gpm @ ${p.ratedNetPressurePsi} psi, ${p.speedRpm} rpm, churn ${num(p.churnPressurePsi, 1)} psi, 150 % point ${num(p.pressureAt150Psi, 1)} psi, driver ${p.driverHp} HP (${num(p.driverKw, 1)} kW)`,
+        `   suction ${formatPipeSize(p.sizes.suctionIn)}, discharge ${formatPipeSize(p.sizes.dischargeIn)}, circulation relief ${p.circulationReliefIn === null ? 'n/a' : `${p.circulationReliefIn}"`}, controller ${p.controller.tag}`
+      );
+    }
+    L.push(
+      `${b.jockey.tag}: ${b.jockey.ratedFlowGpm} gpm @ ${b.jockey.ratedNetPressurePsi} psi, ${b.jockey.motorHp} HP, ${b.jockey.pipeSizeIn}" pipe, controller ${b.jockey.controller.tag}`,
+      `Setpoints: ${b.jockey.tag} stop ${sp.jockeyStopPsi} psi | start ${sp.jockeyStartPsi} psi | ${b.pumps[0].tag} start ${sp.dutyStartPsi} psi | ${b.pumps[1].tag} start ${sp.standbyStartPsi} psi`,
+      `Suction pressure: ${num(b.suctionPressureAtRatedPsi, 1)} psi at rated flow, ${num(b.suctionPressureAt150Psi, 1)} psi at 150 % flow`,
+      `Maximum static: suction ${num(b.maxSuctionStaticPsi, 1)} psi, discharge ${num(b.maxDischargeStaticPsi, 1)} psi (component rating ${result.input.systemComponentRatingPsi} psi)`,
+      `Bypass BYP-Z${b.zoneIndex} ${formatPipeSize(b.bypassSizeIn)}, zone main HDR-Z${b.zoneIndex} ${formatPipeSize(b.zoneMainSizeIn)}`,
+      'Hookups:',
+      `   suction: OS&Y gate valve with tamper switch + suction gauge from the lower zone header`,
+      `   discharge: gauge, check valve and OS&Y gate valve per pump, circulation relief valve`,
+      `   BYP-Z${b.zoneIndex}: bypass around the set with a check valve and two OS&Y valves (NFPA 20 4.14.4)`,
+      `   TST-Z${b.zoneIndex}: flow meter test loop returned to the tank`,
+      `   sensing line per controller (two check valves, 3/32" orifice); sequential start - ${b.pumps[0].tag} starts only when the supplying pump is running`,
+      `   HDR-Z${b.zoneIndex}: zone header to the express riser through its own north-wall sleeve`,
+      ''
+    );
+    L.push(...checkLines(b.checks));
+  }
+  return L;
+}
+
+function riserSection(r: SystemRiser): string[] {
+  const L = section('System riser & pressure zones');
+  L.push(`Strategy: ${r.strategy}`);
+  for (const st of r.steps) L.push(`Step ${st.step} - ${st.title}: ${st.outcome.toUpperCase()}`, `   ${st.detail}`);
+  L.push('', pad('Zone', 14) + pad('Pump', 8) + lpad('Rated net psi', 15) + lpad('Churn psi', 11) + lpad('Demand psi', 12) + lpad('Max static', 12) + lpad('Height ft', 11) + '  Express');
+  L.push(SUB);
+  for (const z of r.zones) {
+    L.push(
+      pad(`${z.index}. ${z.name}`, 14) + pad(z.pump.tag, 8) + lpad(num(z.pump.ratedNetPressurePsi, 0), 15) + lpad(num(z.pump.churnPressurePsi, 0), 11) +
+        lpad(num(z.demandPsiAtPump, 0), 12) + lpad(num(z.maxStaticPsi, 0), 12) + lpad(num(z.heightFt, 0), 11) + `  ${z.expressRiser ? 'yes' : 'no'}`
+    );
+  }
+  L.push('', 'Zone elements (static pressure against limit)');
+  for (const z of r.zones) {
+    for (const e of z.elements) {
+      L.push(
+        `   ${pad(e.levelName, 14)} ${pad(e.kind, 12)} ${pad(e.tag, 14)} elev ${lpad(num(e.elevationM, 1), 6)} m  static ${lpad(num(e.staticPsi, 0), 4)} psi  limit ${num(e.limitPsi, 0)} psi` +
+          (e.prv ? `  PRV set ${num(e.prv.setPsi, 0)} psi` : '')
+      );
+    }
+  }
+  if (r.floorValves.length > 0) {
+    L.push('', 'Floor valve assemblies');
+    for (const v of r.floorValves) {
+      L.push(
+        `   ${pad(v.levelName, 14)} ${pad(v.systemName, 18)} zone ${v.zoneIndex}  feed ${formatPipeSize(v.feedSizeIn)}  test & drain ${formatPipeSize(v.testAndDrainIn)}  orifice K ${num(v.testOrificeK, 1)}  static ${num(v.staticPsi, 0)} psi  demand ${num(v.demandPsi, 0)} psi` +
+          (v.prv ? `  PRV set ${num(v.prv.setPsi, 0)} psi` : '')
+      );
+    }
+  }
+  L.push('', `Drain riser: ${formatPipeSize(r.drainRiser.sizeIn)} in stair ${r.drainRiser.stairTag}; main drain ${formatPipeSize(r.mainDrainIn)}`);
+  if (r.fdc) L.push(`FDC: ${r.fdc.inlets} x ${r.fdc.inletSizeIn}" inlets, ${formatPipeSize(r.fdc.pipeSizeIn)} pipe, ${r.fdc.heightAboveGradeMm} mm above grade, ${num(r.fdc.distanceToHydrantM, 0)} m to hydrant`);
+  L.push(`Suction: max static ${num(r.suction.maxStaticPsi, 0)} psi, ${num(r.suction.at100Psi, 0)} psi at 100 psi`, '', ...checkLines(r.checks));
+  return L;
+}
+
+function agentsSection(designs: AgentRoomDesign[]): string[] {
+  const L = section('Gaseous agent systems');
+  for (const d of designs) {
+    L.push(
+      `${d.levelName} / ${d.roomName}: ${d.agent === 'fm200' ? 'FM-200 (HFC-227ea, NFPA 2001-2018)' : 'CO2 (NFPA 12-2018)'} - ${d.hazardText}`,
+      `   Volume ${num(d.volumeM3, 1)} m3 (area ${num(d.areaM2, 1)} m2 x ${num(d.heightM, 2)} m), design concentration ${num(d.designConcentrationPct, 2)} %, max ${num(d.maxConcentrationPct, 2)} %`,
+      `   Agent required ${num(d.agentMassKg, 1)} kg, supplied ${num(d.suppliedMassKg, 1)} kg; ${d.cylinders.label}`,
+      `   Nozzles ${d.nozzles.length} @ ${num(d.nozzleFlow, 2)} ${d.flowUnit}, discharge time ${num(d.dischargeTimeS, 0)} s`,
+      ...checkLines(d.checks).map((x) => `   ${x}`),
+      ''
+    );
+  }
+  L.push("Final pipe sizes, nozzle orifices and discharge time must be verified with the manufacturer's listed flow calculation.");
+  return L;
+}
+
 /** Build the full text calculation report (project header, standards, hydraulics, pumps, tank, room, checks). */
-export function buildFireCalcReport(result: FireDesignResult): string {
+export function buildFireCalcReport(result: FireDesignResult, extras?: FireReportExtras): string {
   const { input, demand, pumps, tank, room } = result;
   const L: string[] = [];
   L.push(LINE, 'FIRE PUMP ROOM & WATER TANK - HYDRAULIC CALCULATION REPORT', LINE);
@@ -256,6 +357,7 @@ export function buildFireCalcReport(result: FireDesignResult): string {
   const hz = demand.sprinkler;
   L.push(
     `Hazard class            : ${input.hazard}`,
+    ...(hz.source === 'floor-piping' ? [`Governing floor         : ${hz.governingCase} (generated floor piping)`] : []),
     `Density / design area   : ${num(hz.densityGpmFt2, 3)} gpm/ft2 over ${num(hz.designAreaFt2, 0)} ft2`,
     `Sprinkler K / coverage  : K ${input.sprinklerK} / ${num(hz.coverageFt2, 0)} ft2 per head, spacing ${num(hz.spacingFt, 1)} ft`,
     `Sprinklers in area      : ${hz.sprinklersInArea} (${hz.branchLines} branch lines x ${hz.headsPerBranch} heads)`,
@@ -303,6 +405,7 @@ export function buildFireCalcReport(result: FireDesignResult): string {
     L.push(pad('   P psi', 10) + p.curve.map((c) => lpad(num(c.netPressurePsi, 1), 9)).join(''));
     L.push(pad('   BHP', 10) + p.curve.map((c) => lpad(num(c.bhp, 1), 9)).join(''));
   }
+  if (result.boosters.length > 0) L.push(`Series booster pumps (${result.boosters.map((b) => `${b.pumps.map((q) => q.tag).join(' / ')} + ${b.jockey.tag}`).join('; ')}): see the booster section below.`);
   const rv = pumps.mainReliefValve;
   L.push(
     `Suction: v @150 % = ${num(pumps.suctionVelocityAt150Fps, 2)} fps, pressure @150 % LWL = ${num(pumps.suctionPressureMinPsi, 2)} psi, max static ${num(pumps.maxStaticSuctionPsi, 2)} psi`,
@@ -331,6 +434,7 @@ export function buildFireCalcReport(result: FireDesignResult): string {
     'Connections:'
   );
   for (const c of tank.connections) L.push(`   ${pad(c.name, 28)} ${c.sizeIn > 0 ? lpad(`${c.sizeIn}"`, 6) : lpad('-', 6)}  ${c.note}`);
+  if (tank.fit.given) L.push(`Drawn tank space (NFPA 22 4.1): ${tank.fit.fits ? 'fits' : 'DOES NOT FIT'} - ${tank.fit.detail}; ${tank.materialReason}`);
   L.push('Material specification:');
   for (const m of tank.materialSpec) L.push(`   - ${m}`);
 
@@ -355,6 +459,12 @@ export function buildFireCalcReport(result: FireDesignResult): string {
     `Trench ${room.trench.widthMm} mm @ ${room.trench.slopePercent} %, ${num(room.trench.lengthMm / 1000, 1)} m, depth ${num(room.trench.depthStartMm, 0)}-${num(room.trench.depthEndMm, 0)} mm, capacity ${num(room.trench.capacityGpm, 0)} gpm vs inflow ${num(room.trench.designInflowGpm, 0)} gpm`,
     'Equipment:'
   );
+  if (room.fit.given) {
+    L.push(
+      `Drawn room (NFPA 20 4.14.1 / NFPA 70 110.26): ${room.fit.fits ? 'fits' : 'DOES NOT FIT'}; minimum ${room.fit.minLengthMm} x ${room.fit.minWidthMm} x ${room.fit.minClearHeightMm} mm`,
+      ...room.fit.governing.map((g) => `   ${g}`)
+    );
+  }
   for (const q of room.equipment) L.push(`   ${pad(q.tag, 8)} ${q.label}  [x ${num(q.rect.x, 0)}, y ${num(q.rect.y, 0)}, ${num(q.rect.w, 0)} x ${num(q.rect.h, 0)}]`);
 
   L.push(...section('Wall penetrations - puddle flanges and sleeves'));
@@ -384,8 +494,11 @@ export function buildFireCalcReport(result: FireDesignResult): string {
   );
   for (const c of ds.controls) L.push(`   - ${c}`);
 
+  if (result.boosters.length > 0) L.push(...boosterSection(result));
   if (result.standpipe) L.push(...standpipeSection(result));
   if (result.extinguishers) L.push(...extinguisherSection(result));
+  if (extras?.riser) L.push(...riserSection(extras.riser));
+  if (extras?.agents && extras.agents.length > 0) L.push(...agentsSection(extras.agents));
 
   L.push(...section('Design checks'));
   for (const c of result.checks) {

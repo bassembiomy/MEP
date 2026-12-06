@@ -11,17 +11,29 @@ import { formatPipeSize } from '../engine/fireProtection/standards/pipeData'
 import { gpmToLpm, psiToBar } from '../engine/fireProtection/hydraulics'
 import { PumpCurveChart } from './PumpCurveChart'
 import { downloadText, safeFileName } from './download'
+import { useFireProjectStore } from '../store/fireProjectStore'
+import { projectAgentDesigns } from '../engine/fireProtection/agent/agentDesign'
+import { combinedChecks, freshRiser } from './combinedChecks'
+import { allZoneAssemblyChecksByLevel } from '../engine/fireProtection/floor/zoneAssembly'
+import {
+  extinguisherCoverage,
+  levelExtinguishers
+} from '../engine/fireProtection/floor/extinguisherLayout'
+import type { Id } from '../engine/fireProtection/project/fireProjectTypes'
 
 type R = { result: FireDesignResult }
 
-const Card: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+export const Card: React.FC<{ title: string; children: React.ReactNode }> = ({
+  title,
+  children
+}) => (
   <div className="bg-neutral-900 border border-neutral-850 p-5 rounded-2xl flex flex-col gap-3 shadow-xl">
     <div className="text-xs font-bold text-neutral-300 uppercase tracking-wider">{title}</div>
     {children}
   </div>
 )
 
-const KV: React.FC<{ rows: [string, React.ReactNode][] }> = ({ rows }) => (
+export const KV: React.FC<{ rows: [string, React.ReactNode][] }> = ({ rows }) => (
   <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1.5 text-xs">
     {rows.map(([k, v]) => (
       <React.Fragment key={k}>
@@ -32,7 +44,7 @@ const KV: React.FC<{ rows: [string, React.ReactNode][] }> = ({ rows }) => (
   </dl>
 )
 
-const Table: React.FC<{
+export const Table: React.FC<{
   head: string[]
   rows: React.ReactNode[][]
   dense?: boolean
@@ -72,7 +84,7 @@ const f = (v: number | undefined, d = 1): string =>
 
 // ───────────────────────── Hydraulic calc ─────────────────────────
 
-const nodeHead = [
+export const nodeHead = [
   'From',
   'To',
   'Description',
@@ -93,7 +105,7 @@ const nodeHead = [
   'Pt end',
   'v fps'
 ]
-const nodeRow = (r: HydraulicNodeRow): React.ReactNode[] => [
+export const nodeRow = (r: HydraulicNodeRow): React.ReactNode[] => [
   r.fromNode,
   r.toNode,
   r.description,
@@ -428,7 +440,14 @@ export const PumpsPanel: React.FC<R> = ({ result }) => {
       <Card title="Controllers">
         <Table
           head={['Tag', 'Kind', 'Description', 'Starting', 'Listing', 'W x D x H (mm)', 'Mounting']}
-          rows={[...pumps.mainPumps.map((p) => p.controller), pumps.jockey.controller].map((c) => [
+          rows={[
+            ...pumps.mainPumps.map((p) => p.controller),
+            pumps.jockey.controller,
+            ...result.boosters.flatMap((b) => [
+              ...b.pumps.map((p) => p.controller),
+              b.jockey.controller
+            ])
+          ].map((c) => [
             c.tag,
             c.kind,
             c.description,
@@ -439,6 +458,94 @@ export const PumpsPanel: React.FC<R> = ({ result }) => {
           ])}
         />
       </Card>
+      {result.boosters.map((b) => (
+        <div
+          key={b.zoneIndex}
+          data-testid={`booster-set-${b.zoneIndex}`}
+          className="flex flex-col gap-5"
+        >
+          <Card title={`Booster pump set - zone ${b.zoneIndex} (${b.zoneName})`}>
+            <Table
+              head={[
+                'Tag',
+                'Role',
+                'Rated',
+                'Net psi',
+                'Churn psi',
+                '150 % psi',
+                'Driver',
+                'Suction / Discharge',
+                'Controller',
+                'Start psi'
+              ]}
+              rows={[
+                ...b.pumps.map((p, i) => [
+                  p.tag,
+                  p.role,
+                  `${f(p.ratedFlowGpm, 0)} gpm`,
+                  f(p.ratedNetPressurePsi, 0),
+                  f(p.churnPressurePsi, 1),
+                  f(p.pressureAt150Psi, 1),
+                  `${p.driverHp} HP / ${f(p.driverKw, 1)} kW`,
+                  `${formatPipeSize(p.sizes.suctionIn)} / ${formatPipeSize(p.sizes.dischargeIn)}`,
+                  p.controller.tag,
+                  f(i === 0 ? b.setpoints.dutyStartPsi : b.setpoints.standbyStartPsi, 0)
+                ]),
+                [
+                  b.jockey.tag,
+                  'zone jockey',
+                  `${f(b.jockey.ratedFlowGpm, 0)} gpm`,
+                  f(b.jockey.ratedNetPressurePsi, 0),
+                  '-',
+                  '-',
+                  `${f(b.jockey.motorHp, 1)} HP`,
+                  formatPipeSize(b.jockey.pipeSizeIn),
+                  b.jockey.controller.tag,
+                  `${f(b.setpoints.jockeyStartPsi, 0)} / stop ${f(b.setpoints.jockeyStopPsi, 0)}`
+                ]
+              ]}
+            />
+            <KV
+              rows={[
+                [
+                  'Suction at rated / 150 % flow',
+                  `${f(b.suctionPressureAtRatedPsi, 1)} / ${f(b.suctionPressureAt150Psi, 1)} psi`
+                ],
+                [
+                  'Max suction / discharge static',
+                  `${f(b.maxSuctionStaticPsi, 1)} / ${f(b.maxDischargeStaticPsi, 1)} psi`
+                ],
+                [
+                  `Bypass BYP-Z${b.zoneIndex} / zone main`,
+                  `${formatPipeSize(b.bypassSizeIn)} / ${formatPipeSize(b.zoneMainSizeIn)}`
+                ]
+              ]}
+            />
+            <div className="flex flex-col divide-y divide-neutral-850">
+              {b.checks.map((c) => (
+                <div key={c.id} className="py-2 flex gap-3 items-start">
+                  <div className="pt-0.5 w-16 shrink-0">
+                    <StatusChip status={c.status} />
+                  </div>
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
+                    <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
+                    <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+          {b.pumps.slice(0, 1).map((p) => (
+            <PumpCurveChart
+              key={p.tag}
+              pump={p}
+              demandFlowGpm={p.ratedFlowGpm}
+              demandPressurePsi={p.ratedNetPressurePsi}
+            />
+          ))}
+        </div>
+      ))}
       {pumps.mainPumps.map((p) => (
         <PumpCurveChart
           key={p.tag}
@@ -453,10 +560,38 @@ export const PumpsPanel: React.FC<R> = ({ result }) => {
 
 // ───────────────────────── Tank ─────────────────────────
 
+const FitLine: React.FC<{ testId: string; fits: boolean; text: string }> = ({
+  testId,
+  fits,
+  text
+}) => (
+  <div
+    data-testid={testId}
+    className={`xl:col-span-2 text-xs rounded-xl border px-3 py-2 ${
+      fits
+        ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
+        : 'text-red-400 bg-red-500/10 border-red-500/30'
+    }`}
+  >
+    {text}
+  </div>
+)
+
 export const TankPanel: React.FC<R> = ({ result }) => {
   const t = result.tank
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      {t.fit.given && (
+        <FitLine
+          testId="tank-panel-fit"
+          fits={t.fit.fits}
+          text={
+            t.fit.fits
+              ? `Fits the drawn tank space (effective depth ${f(t.fit.requiredEffectiveDepthM, 2)} m of max ${f(t.fit.maxEffectiveDepthM, 2)} m). ${t.materialReason}`
+              : `Does not fit the drawn tank space: needs at least ${f(t.fit.minFootprintM2, 1)} m² at ${f(t.fit.maxEffectiveDepthM, 2)} m effective depth.`
+          }
+        />
+      )}
       <Card title="Tank dimensions">
         <KV
           rows={[
@@ -513,7 +648,11 @@ export const TankPanel: React.FC<R> = ({ result }) => {
       <Card title="Connections">
         <Table
           head={['Connection', 'Size', 'Note']}
-          rows={t.connections.map((c) => [c.name, formatPipeSize(c.sizeIn), c.note])}
+          rows={t.connections.map((c) => [
+            c.name,
+            c.sizeIn > 0 ? formatPipeSize(c.sizeIn) : '-',
+            c.note
+          ])}
         />
       </Card>
       <div className="xl:col-span-2">
@@ -536,6 +675,17 @@ export const PumpRoomPanel: React.FC<R> = ({ result }) => {
   const e = r.elevations
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      {r.fit.given && (
+        <FitLine
+          testId="room-panel-fit"
+          fits={r.fit.fits}
+          text={
+            r.fit.fits
+              ? `Fits the drawn pump room (NFPA 20 minimum ${f(r.fit.minLengthMm / 1000, 2)} x ${f(r.fit.minWidthMm / 1000, 2)} m).`
+              : `Does not fit the drawn pump room: minimum ${f(r.fit.minLengthMm / 1000, 2)} x ${f(r.fit.minWidthMm / 1000, 2)} m. ${r.fit.governing.join('; ')}`
+          }
+        />
+      )}
       <Card title="Room dimensions">
         <KV
           rows={[
@@ -638,14 +788,68 @@ export const StatusChip: React.FC<{ status: CheckStatus }> = ({ status }) => (
   </span>
 )
 
+/** A check row of the Checks tab; `levelId` is set for the zone control valve assembly checks (location in that level's drawing). */
+interface CheckRow extends DesignCheck {
+  key: string
+  levelId?: Id
+}
+
 export const ChecksPanel: React.FC<R> = ({ result }) => {
   const [filter, setFilter] = useState<CheckStatus | 'all'>('all')
+  const project = useFireProjectStore((s) => s.project)
+  const showPumpRoomAt = useFireProjectStore((s) => s.showPumpRoomAt)
+  const showLevelAt = useFireProjectStore((s) => s.showLevelAt)
+  const checks = useMemo((): CheckRow[] => {
+    const rows: CheckRow[] = combinedChecks(result.checks, project)
+      // the level-layout extinguisher checks are listed live below, not from the (possibly older) design result
+      .filter((c) => !/^fe-(walk-travel|area-per-unit|outside-room|mounting):/.test(c.id))
+      .map((c, i) => ({
+      ...c,
+      key: `${c.id}-${i}`,
+      // agent checks are `<levelId>-<roomId>-<check id>`: their location is in that level's drawing
+      levelId: c.location ? project.levels.find((l) => c.id.startsWith(`${l.id}-`))?.id : undefined
+    }))
+    try {
+      // portable extinguisher checks of the level layout (NFPA 10-2022), one set per owner level
+      for (const lvl of project.levels) {
+        if (lvl.typicalOf !== null) continue
+        if (!lvl.extinguisherLayout && !lvl.systems.some((s) => s.kind === 'extinguishers'))
+          continue
+        if (levelExtinguishers(project, lvl.id).length === 0 && !lvl.extinguisherLayout) continue
+        extinguisherCoverage(project, lvl.id).checks.forEach((c, i) => {
+          rows.push({
+            ...c,
+            key: `fe-${lvl.id}-${c.id}-${i}`,
+            title: c.title.includes(lvl.name) ? c.title : `${lvl.name}: ${c.title}`,
+            levelId: lvl.id
+          })
+        })
+      }
+    } catch {
+      // extinguisher layout unavailable
+    }
+    try {
+      allZoneAssemblyChecksByLevel(project).forEach(({ levelId, check }, i) => {
+        const lvl = project.levels.find((l) => l.id === levelId)
+        rows.push({
+          ...check,
+          key: `zcv-${levelId}-${check.id}-${i}`,
+          title:
+            lvl && !check.title.includes(lvl.name) ? `${lvl.name}: ${check.title}` : check.title,
+          levelId
+        })
+      })
+    } catch {
+      // floor assemblies unavailable: the engine checks only
+    }
+    return rows
+  }, [result.checks, project])
   const counts = useMemo(() => {
-    const c = { all: result.checks.length, pass: 0, warn: 0, fail: 0 }
-    for (const k of result.checks) c[k.status]++
+    const c = { all: checks.length, pass: 0, warn: 0, fail: 0 }
+    for (const k of checks) c[k.status]++
     return c
-  }, [result.checks])
-  const shown: DesignCheck[] = result.checks.filter((c) => filter === 'all' || c.status === filter)
+  }, [checks])
+  const shown = checks.filter((c) => filter === 'all' || c.status === filter)
   return (
     <Card title="Design checks">
       <div className="flex gap-2">
@@ -667,18 +871,41 @@ export const ChecksPanel: React.FC<R> = ({ result }) => {
         {shown.length === 0 && (
           <div className="text-xs text-neutral-500 py-3">No checks in this category.</div>
         )}
-        {shown.map((c) => (
-          <div key={c.id} className="py-2.5 flex gap-3 items-start">
-            <div className="pt-0.5 w-16 shrink-0">
-              <StatusChip status={c.status} />
+        {shown.map((c) => {
+          const loc = c.location
+          const isPr = c.id.startsWith('PR-')
+          const showable = !!loc && (isPr || !!c.levelId)
+          return (
+            <div key={c.key} className="py-2.5 flex gap-3 items-start" data-check-id={c.id}>
+              <div className="pt-0.5 w-16 shrink-0">
+                <StatusChip status={c.status} />
+              </div>
+              <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
+                <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
+                <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
+              </div>
+              {showable && loc && (
+                <button
+                  type="button"
+                  data-testid="check-show"
+                  data-check={c.id}
+                  title={
+                    isPr
+                      ? 'Open the pump room workspace at this location'
+                      : 'Open the level drawing at this location'
+                  }
+                  onClick={() =>
+                    isPr ? showPumpRoomAt(loc.x, loc.y) : showLevelAt(c.levelId!, loc.x, loc.y)
+                  }
+                  className="shrink-0 px-2.5 py-1 rounded-lg bg-neutral-950 border border-neutral-800 text-[10px] font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+                >
+                  Show
+                </button>
+              )}
             </div>
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
-              <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
-              <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </Card>
   )
@@ -687,7 +914,16 @@ export const ChecksPanel: React.FC<R> = ({ result }) => {
 // ───────────────────────── Report ─────────────────────────
 
 export const ReportPanel: React.FC<R> = ({ result }) => {
-  const text = useMemo(() => buildFireCalcReport(result), [result])
+  const project = useFireProjectStore((s) => s.project)
+  const text = useMemo(() => {
+    let agents: ReturnType<typeof projectAgentDesigns> = []
+    try {
+      agents = projectAgentDesigns(project)
+    } catch {
+      agents = []
+    }
+    return buildFireCalcReport(result, { riser: freshRiser(project), agents })
+  }, [result, project])
   return (
     <Card title="Calculation report">
       <div>

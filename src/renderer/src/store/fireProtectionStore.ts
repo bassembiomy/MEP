@@ -5,9 +5,11 @@ import { LEARNING_EXAMPLE_INPUT } from '../engine/fireProtection/learningExample
 import { designFireProtectionSystem } from '../engine/fireProtection/fireProtectionEngine'
 import { generateFireDrawings } from '../engine/fireProtection/drawing/sheets'
 import type { Drawing } from '../engine/fireProtection/drawing/drawingTypes'
+import type { DrawingExtras } from '../engine/fireProtection/drawing/sheets'
 
 export type Discipline = 'hvac' | 'fire'
 export type FireView =
+  | 'project'
   | 'learning'
   | 'drawings'
   | 'calc'
@@ -15,6 +17,9 @@ export type FireView =
   | 'extinguishers'
   | 'pumps'
   | 'tank'
+  | 'floorpiping'
+  | 'systemcheck'
+  | 'agents'
   | 'room'
   | 'checks'
   | 'report'
@@ -25,10 +30,21 @@ interface Computed {
   error: string | null
 }
 
-function compute(input: FireDesignInput): Computed {
+/**
+ * Optional transform applied to the form input before every calculation. The fire project tree installs
+ * one so the NFPA engines are driven by the tree-derived input (treeToFireInput).
+ */
+type InputResolver = (input: FireDesignInput) => FireDesignInput
+let inputResolver: InputResolver | null = null
+
+/** Optional provider of project-derived sheets (the sprinkler plans); installed by the fire project store. */
+let drawingExtras: (() => DrawingExtras) | null = null
+
+function compute(rawInput: FireDesignInput): Computed {
   try {
+    const input = inputResolver ? inputResolver(rawInput) : rawInput
     const result = designFireProtectionSystem(input)
-    const drawing = generateFireDrawings(result)
+    const drawing = generateFireDrawings(result, drawingExtras ? drawingExtras() : undefined)
     return { result, drawing, error: null }
   } catch (e) {
     return { result: null, drawing: null, error: e instanceof Error ? e.message : String(e) }
@@ -56,6 +72,12 @@ interface FireProtectionState extends Computed {
   setLearningStep: (i: number) => void
   /** Replace the current design with the learning example project. */
   loadLearningExample: () => void
+  /** Install (or clear with null) the resolver that derives the engine input from the project tree. */
+  setInputResolver: (fn: InputResolver | null) => void
+  /** Install (or clear with null) the provider of project-derived drawing sheets. */
+  setDrawingExtras: (fn: (() => DrawingExtras) | null) => void
+  /** Replace the form input with saved project settings (no learning example involved). */
+  replaceProjectSettings: (input: FireDesignInput) => void
 }
 
 export const useFireProtectionStore = create<FireProtectionState>((set, get) => {
@@ -87,7 +109,7 @@ export const useFireProtectionStore = create<FireProtectionState>((set, get) => 
     drawing: null,
     error: null,
     pending: false,
-    activeView: 'drawings',
+    activeView: 'project',
     activeSheet: 0,
     setDiscipline: (discipline) => {
       set({ discipline })
@@ -103,6 +125,13 @@ export const useFireProtectionStore = create<FireProtectionState>((set, get) => 
     reset: () => replaceInput(DEFAULT_FIRE_INPUT),
     learningStep: 0,
     setLearningStep: (learningStep) => set({ learningStep }),
-    loadLearningExample: () => replaceInput(LEARNING_EXAMPLE_INPUT)
+    loadLearningExample: () => replaceInput(LEARNING_EXAMPLE_INPUT),
+    setInputResolver: (fn) => {
+      inputResolver = fn
+    },
+    setDrawingExtras: (fn) => {
+      drawingExtras = fn
+    },
+    replaceProjectSettings: (input) => replaceInput(structuredClone(input))
   }
 })

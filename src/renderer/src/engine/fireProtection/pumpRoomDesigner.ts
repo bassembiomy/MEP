@@ -7,6 +7,7 @@
  * IPC 712 drainage sump (plan: pump-room details).
  */
 import {
+  BoosterSetSelection,
   ControlPanelSpec,
   DesignCheck,
   DrainageSumpDesign,
@@ -15,6 +16,7 @@ import {
   PipeSegment2D,
   PlacedEquipment,
   PlacedValve,
+  PumpRoomFit,
   PumpRoomLayout,
   PumpSetSelection,
   Rect,
@@ -27,7 +29,6 @@ import {
 import { velocityFps } from './hydraulics';
 import { NEMA_MOTOR_HP } from './standards/nfpa20';
 import {
-  butterflyValveLengthMm,
   checkValveLengthMm,
   gateValveLengthMm,
   internalDiameterIn,
@@ -114,8 +115,12 @@ function routeSensingLine(tap: [number, number], ctrl: Rect): [number, number][]
 }
 
 /** Design the pump room (NFPA 20-2019 §4.12 location & §4.14 suction; NFPA 70-2020 §110.26; IBC 2021 §913). */
-export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, tank: TankDesign): PumpRoomLayout {
+export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, tank: TankDesign, boosters: BoosterSetSelection[] = []): PumpRoomLayout {
   const main = pumps.mainPumps;
+  const nM = main.length;
+  // Booster pumps follow the main pumps in every per-pump array (BP-2A, BP-2B, BP-3A, …)
+  const bpList: FirePumpSelection[] = boosters.flatMap((b) => b.pumps);
+  const allPumps: FirePumpSelection[] = [...main, ...bpList];
   const jockeys = pumps.jockeys;
   const nJ = jockeys.length;
   const wallN = 250; // north / south / east masonry walls
@@ -131,14 +136,18 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   const hasDiesel = nD > 0;
 
   // ── X chain ──
-  const suctionRun = Math.max(10 * odS, 600);
-  const gateLen = gateValveLengthMm(suctionIn);
-  const xPadW = ceilN(300 + gateLen + suctionRun + odS, 10);
+  const maxSuctionIn = Math.max(suctionIn, ...bpList.map((q) => q.sizes.suctionIn));
+  const odSmax = outsideDiameterMm(maxSuctionIn);
+  const suctionRun = Math.max(10 * odSmax, 600);
+  const gateLen = gateValveLengthMm(maxSuctionIn);
+  const xPadW = ceilN(300 + gateLen + suctionRun + odSmax, 10);
   const nozzleX = xPadW + PAD_MARGIN;
-  const dischargeChain = odD + 200 + checkValveLengthMm(dischargeIn) + 150 + butterflyValveLengthMm(dischargeIn) + 300;
+  const dischargeChain = odD + 200 + checkValveLengthMm(dischargeIn) + 150 + gateValveLengthMm(dischargeIn) + 300;
 
-  const skids = main.map(skidSize);
+  const skids = allPumps.map(skidSize);
   const dischargeX = skids.map((s) => nozzleX + s.wid);
+  const chainOf = (dIn: number): number => outsideDiameterMm(dIn) + 200 + checkValveLengthMm(dIn) + 150 + gateValveLengthMm(dIn) + 300;
+  const bpChain = bpList.length ? Math.max(...bpList.map((q) => chainOf(q.sizes.dischargeIn))) : 0;
 
   // ── Y chain: corridor, [pump pad + 1200]..., jockey row, [1000, fuel row], 1000 ──
   const padRects: Rect[] = [];
@@ -175,16 +184,54 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     eastEdge = Math.max(eastEdge, ...bunds.map((b) => b.x + b.w));
   }
 
+  // Booster rows (NFPA 20-2019 §4.14 series units): per zone BP-iA, BP-iB (1200 mm aisles) then the zone jockey row
+  const zoneJockeyPads: Rect[] = [];
+  const zoneJockeyRects: Rect[] = [];
+  const zoneJockeyY: number[] = [];
+  const zoneJockeyRowY: number[] = [];
+  boosters.forEach((_b, j) => {
+    for (let k = 0; k < 2; k++) {
+      const i = nM + 2 * j + k;
+      cursor += 1200;
+      const pad: Rect = { x: xPadW, y: cursor, w: skids[i].wid + 2 * PAD_MARGIN, h: skids[i].len + 2 * PAD_MARGIN };
+      padRects.push(pad);
+      nozzleY.push(pad.y + PAD_MARGIN + 0.25 * skids[i].len);
+      cursor += pad.h;
+    }
+    cursor += 1200;
+    const jp: Rect = { x: xPadW, y: cursor, w: 500 + 2 * PAD_MARGIN, h: 500 + 2 * PAD_MARGIN };
+    zoneJockeyPads.push(jp);
+    zoneJockeyRects.push({ x: jp.x + PAD_MARGIN, y: jp.y + PAD_MARGIN, w: 500, h: 500 });
+    zoneJockeyY.push(jp.y + jp.h / 2);
+    zoneJockeyRowY.push(cursor);
+    cursor += jp.h;
+  });
+
   // ── Header and room length ──
-  let headerX = ceilN(Math.max(...dischargeX) + dischargeChain, 10);
+  let headerX = ceilN(Math.max(...dischargeX.slice(0, nM)) + dischargeChain, 10);
+  if (bpList.length) headerX = Math.max(headerX, ceilN(Math.max(...dischargeX.slice(nM)) + bpChain, 10));
   if (hasDiesel) headerX = Math.max(headerX, ceilN(eastEdge + 200 + 300 * (nD - 1) + 400, 10));
-  const maxPanelDepth = Math.max(...main.map((p) => p.controller.depthMm), ...jockeys.map((j) => j.controller.depthMm));
-  const L = ceilN(headerX + odD / 2 + 1000 + maxPanelDepth, 100);
+  // Zone headers: vertical, east of the main header; spacing leaves room for the bypass OS&Y + check + OS&Y + 600 mm (NFPA 20 §4.14.4)
+  const zoneX: number[] = [];
+  const bypassSpacing = (b: BoosterSetSelection): number =>
+    Math.max(1500, 2 * gateValveLengthMm(b.bypassSizeIn) + checkValveLengthMm(b.bypassSizeIn) + 600);
+  boosters.forEach((b, j) => zoneX.push(ceilN((j === 0 ? headerX : zoneX[j - 1]) + bypassSpacing(b), 10)));
+  const farX = zoneX.length ? zoneX[zoneX.length - 1] : headerX;
+  const maxPanelDepth = Math.max(...allPumps.map((p) => p.controller.depthMm), ...jockeys.map((j) => j.controller.depthMm), ...boosters.map((b) => b.jockey.controller.depthMm));
+  const Lmin = ceilN(farX + odD / 2 + 1000 + maxPanelDepth, 100);
+  // Drawn room (NFPA 20 §4.14 / NFPA 70 §110.26): never smaller than the computed minimum; L is final before anything keyed to the east wall is placed.
+  const given = input.givenPumpRoom;
+  const L = given ? Math.max(given.lengthMm, Lmin) : Lmin;
 
   // ── Controllers: flush against the east wall at their pump's nozzle / jockey y, shifted north on conflict ──
-  const ctrlDefs: { c: ControlPanelSpec; cy: number; pumpTag: string; isJockey: boolean; idx: number }[] = [
+  const ctrlDefs: { c: ControlPanelSpec; cy: number; pumpTag: string; isJockey: boolean; idx: number; zone?: number }[] = [
     ...main.map((p, i) => ({ c: p.controller, cy: nozzleY[i], pumpTag: p.tag, isJockey: false, idx: i })),
-    ...jockeys.map((j, k) => ({ c: j.controller, cy: jockeyY, pumpTag: j.tag, isJockey: true, idx: k }))
+    ...jockeys.map((j, k) => ({ c: j.controller, cy: jockeyY, pumpTag: j.tag, isJockey: true, idx: k })),
+    ...boosters.flatMap((b, j) => [
+      { c: b.pumps[0].controller, cy: nozzleY[nM + 2 * j], pumpTag: b.pumps[0].tag, isJockey: false, idx: nM + 2 * j },
+      { c: b.pumps[1].controller, cy: nozzleY[nM + 2 * j + 1], pumpTag: b.pumps[1].tag, isJockey: false, idx: nM + 2 * j + 1 },
+      { c: b.jockey.controller, cy: zoneJockeyY[j], pumpTag: b.jockey.tag, isJockey: true, idx: j, zone: j }
+    ])
   ];
   const ctrlRects: Rect[] = [];
   let prevEnd = 0;
@@ -193,7 +240,8 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     ctrlRects.push({ x: L - c.depthMm, y, w: c.depthMm, h: c.widthMm });
     prevEnd = y + c.widthMm;
   });
-  const W = ceilN(Math.max(cursor + 1000, prevEnd + 300), 100);
+  const Wmin = ceilN(Math.max(cursor + 1000, prevEnd + 300), 100);
+  const W = given ? Math.max(given.widthMm, Wmin) : Wmin;
 
   // ── Drainage sump pit (IPC §712) at the south end of the trench ──
   const trenchX = xPadW - 450;
@@ -201,7 +249,11 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   const pitRect: Rect = { x: pitC.x - 600, y: pitC.y - 500, w: 1200, h: 1000 };
   const pitDepth = 1200;
   const inflow =
-    main.filter((p) => p.driver === 'electric').reduce((s, p) => s + 0.02 * p.ratedFlowGpm, 0) + 5 * main.length + jockeys[0].ratedFlowGpm;
+    main.filter((p) => p.driver === 'electric').reduce((s, p) => s + 0.02 * p.ratedFlowGpm, 0) +
+    5 * main.length +
+    jockeys[0].ratedFlowGpm +
+    bpList.reduce((s, p) => s + 0.02 * p.ratedFlowGpm + 5, 0) +
+    boosters.reduce((s, b) => s + b.jockey.ratedFlowGpm, 0);
   const ffl = input.building ? input.building.pumpRoomFloorElevationM : input.tankPlacement === 'underground' ? -4.0 : 0;
   const sumpRequired = ffl < -0.5;
   const levels = { offMm: 300, leadOnMm: 700, lagOnMm: 850, alarmMm: 1000 };
@@ -242,6 +294,31 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
       label: `FT-${k + 1} Diesel fuel tank ${main[mi].fuelTankLiters ?? 0} L with bund (${main[mi].tag}, NFPA 20 §11.4.1)`
     });
   });
+  bpList.forEach((p, bi) => {
+    const i = nM + bi;
+    const skid: Rect = { x: nozzleX, y: padRects[i].y + PAD_MARGIN, w: skids[i].wid, h: skids[i].len };
+    equipment.push({
+      tag: p.tag,
+      kind: 'fire-pump',
+      rect: skid,
+      pad: padRects[i],
+      suctionNozzle: { x: nozzleX, y: nozzleY[i], sizeIn: p.sizes.suctionIn },
+      dischargeNozzle: { x: dischargeX[i], y: nozzleY[i], sizeIn: p.sizes.dischargeIn },
+      label: `${p.tag} Electric ${p.role} booster pump (zone ${boosters[Math.floor(bi / 2)].zoneIndex}) ${p.ratedFlowGpm} gpm @ ${p.ratedNetPressurePsi} psi, ${p.driverHp} HP`
+    });
+  });
+  boosters.forEach((b, j) => {
+    const jr = zoneJockeyRects[j];
+    equipment.push({
+      tag: b.jockey.tag,
+      kind: 'jockey-pump',
+      rect: jr,
+      pad: zoneJockeyPads[j],
+      suctionNozzle: { x: jr.x, y: zoneJockeyY[j], sizeIn: b.jockey.pipeSizeIn },
+      dischargeNozzle: { x: jr.x + jr.w, y: zoneJockeyY[j], sizeIn: b.jockey.pipeSizeIn },
+      label: `${b.jockey.tag} Zone ${b.zoneIndex} jockey pump ${b.jockey.ratedFlowGpm} gpm @ ${b.jockey.ratedNetPressurePsi} psi, ${b.jockey.motorHp} HP`
+    });
+  });
   ctrlDefs.forEach(({ c }, i) => equipment.push({ tag: c.tag, kind: 'controller', rect: ctrlRects[i], label: `${c.tag} ${c.description}` }));
   equipment.push({
     tag: sump.tag,
@@ -258,8 +335,8 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     valves.push({ tag: `V-${String(vn).padStart(2, '0')}`, kind, sizeIn, x: Math.round(x), y: Math.round(y), angleDeg, service });
   };
   const checkX: number[] = [];
-  const bflyX: number[] = [];
-  main.forEach((p, i) => {
+  const dischX: number[] = [];
+  const addPumpValves = (p: FirePumpSelection, i: number): void => {
     const y = nozzleY[i];
     const sIn = p.sizes.suctionIn;
     const dIn = p.sizes.dischargeIn;
@@ -277,16 +354,17 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     if (p.circulationReliefIn !== null) addValve('circulation-relief', p.circulationReliefIn, dx + odd + 100, y - 300, 90, 'discharge');
     const chk = checkValveLengthMm(dIn);
     checkX.push(dx + odd + 200 + chk / 2);
-    bflyX.push(dx + odd + 200 + chk + 150 + butterflyValveLengthMm(dIn) / 2);
+    dischX.push(dx + odd + 200 + chk + 150 + gateValveLengthMm(dIn) / 2);
     addValve('check', dIn, checkX[i], y, 0, 'discharge');
-    addValve('butterfly', dIn, bflyX[i], y, 0, 'discharge');
-  });
+    addValve('os&y-gate', dIn, dischX[i], y, 0, 'discharge');
+  };
+  main.forEach(addPumpValves);
   if (pumps.mainReliefValve.required) addValve('relief', pumps.mainReliefValve.sizeIn, headerX - 350, 1400, 180, 'relief');
-  addValve('butterfly', dischargeIn, headerX, jockeyY + (nJ > 1 ? 1000 : 600), 90, 'discharge');
-  addValve('butterfly', pumps.flowMeterIn, headerX - 350, 600, 180, 'test');
+  addValve('os&y-gate', dischargeIn, headerX, jockeyY + (nJ > 1 ? 1000 : 600), 90, 'discharge');
+  addValve('os&y-gate', pumps.flowMeterIn, headerX - 350, 600, 180, 'test');
   addValve('flow-meter', pumps.flowMeterIn, headerX - 1100, 600, 180, 'test');
-  addValve('butterfly', pumps.flowMeterIn, headerX - 1900, 600, 180, 'test');
-  addValve('butterfly', pumps.testHeaderIn, headerX - 1500, 300, 90, 'test');
+  addValve('os&y-gate', pumps.flowMeterIn, headerX - 1900, 600, 180, 'test');
+  addValve('os&y-gate', pumps.testHeaderIn, headerX - 1500, 300, 90, 'test');
   for (let k = 0; k < pumps.testHeaderHoseValves; k++) {
     const dx = (k - (pumps.testHeaderHoseValves - 1) / 2) * 300;
     addValve('hose-valve', 2.5, headerX - 1500 + dx, -wallN, 90, 'test');
@@ -302,6 +380,36 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     addValve('ball-valve', j.pipeSizeIn, jr.x + jr.w + 700, jockeyY, 0, 'jockey');
   });
 
+  // Booster sets: pump valves, zone jockey valves, bypass (check + two OS&Y) and test-loop valves
+  const aisleY = (i: number): number => padRects[i].y - 350; // suction line in the 1200 mm aisle south of the pad
+  const bypassY = boosters.map((_b, j) => zoneJockeyRowY[j] + 500 + 2 * PAD_MARGIN + 400);
+  const testY = boosters.map((_b, j) => padRects[nM + 2 * j + 1].y - 850);
+  const srcX = (j: number): number => (j === 0 ? headerX : zoneX[j - 1]);
+  bpList.forEach((p, bi) => addPumpValves(p, nM + bi));
+  boosters.forEach((b, j) => {
+    const jr = zoneJockeyRects[j];
+    const jy = zoneJockeyY[j];
+    addValve('ball-valve', b.jockey.pipeSizeIn, jr.x - 300, zoneJockeyRowY[j] - 300, 90, 'jockey');
+    addValve('check', b.jockey.pipeSizeIn, jr.x + jr.w + 300, jy, 0, 'jockey');
+    addValve('ball-valve', b.jockey.pipeSizeIn, jr.x + jr.w + 700, jy, 0, 'jockey');
+    // bypass BYP-Zi: OS&Y, check, OS&Y between the source header and the zone header
+    const bIn = b.bypassSizeIn;
+    const gv = gateValveLengthMm(bIn);
+    const ck = checkValveLengthMm(bIn);
+    const gap = (zoneX[j] - srcX(j) - 2 * gv - ck) / 4;
+    const x1 = srcX(j) + gap + gv / 2;
+    const x2 = x1 + gv / 2 + gap + ck / 2;
+    const x3 = x2 + ck / 2 + gap + gv / 2;
+    addValve('os&y-gate', bIn, x1, bypassY[j], 0, 'discharge');
+    addValve('check', bIn, x2, bypassY[j], 0, 'discharge');
+    addValve('os&y-gate', bIn, x3, bypassY[j], 0, 'discharge');
+    // zone flow-meter test loop TST-Zi back to the tank
+    const mIn = b.pumps[0].sizes.meterDeviceIn;
+    addValve('os&y-gate', mIn, 1900, testY[j], 180, 'test');
+    addValve('flow-meter', mIn, 1200, testY[j], 180, 'test');
+    addValve('os&y-gate', mIn, 500, testY[j], 180, 'test');
+  });
+
   // ── Pipes ──
   const pipes: PipeSegment2D[] = [];
   main.forEach((p, i) => {
@@ -312,7 +420,35 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   pipes.push({ id: 'OUT-1', service: 'discharge', sizeIn: dischargeIn, points: [[headerX, jockeyY], [headerX, W + wallN]] });
   pipes.push({ id: 'TST-1', service: 'test', sizeIn: pumps.flowMeterIn, points: [[headerX, 600], [-wallW, 600]] });
   pipes.push({ id: 'TST-2', service: 'test', sizeIn: pumps.testHeaderIn, points: [[headerX - 1500, 600], [headerX - 1500, -wallN]] });
-  const lastY = nozzleY[nozzleY.length - 1];
+  // Booster sets: suction from the source header along the aisle south of each pad, discharge to the zone header,
+  // zone jockey, bypass BYP-Zi (north of the zone's rows) and test loop TST-Zi to the tank wall
+  boosters.forEach((b, j) => {
+    const sx = srcX(j);
+    b.pumps.forEach((p, k) => {
+      const i = nM + 2 * j + k;
+      pipes.push({
+        id: `SUC-${p.tag}`,
+        service: 'suction',
+        sizeIn: p.sizes.suctionIn,
+        points: [[sx, aisleY(i)], [100, aisleY(i)], [100, nozzleY[i]], [nozzleX, nozzleY[i]]]
+      });
+      pipes.push({ id: `DIS-${p.tag}`, service: 'discharge', sizeIn: p.sizes.dischargeIn, points: [[dischargeX[i], nozzleY[i]], [zoneX[j], nozzleY[i]]] });
+    });
+    const jr = zoneJockeyRects[j];
+    const jy = zoneJockeyY[j];
+    const sy = zoneJockeyRowY[j] - 600;
+    pipes.push({
+      id: `JKY-S${b.jockey.tag}`,
+      service: 'jockey',
+      sizeIn: b.jockey.pipeSizeIn,
+      points: [[sx, sy], [jr.x - 300, sy], [jr.x - 300, jy], [jr.x, jy]]
+    });
+    pipes.push({ id: `JKY-D${b.jockey.tag}`, service: 'jockey', sizeIn: b.jockey.pipeSizeIn, points: [[jr.x + jr.w, jy], [zoneX[j], jy]] });
+    pipes.push({ id: `HDR-Z${b.zoneIndex}`, service: 'discharge', sizeIn: b.zoneMainSizeIn, points: [[zoneX[j], nozzleY[nM + 2 * j]], [zoneX[j], W + wallN]] });
+    pipes.push({ id: `BYP-Z${b.zoneIndex}`, service: 'discharge', sizeIn: b.bypassSizeIn, points: [[sx, bypassY[j]], [zoneX[j], bypassY[j]]] });
+    pipes.push({ id: `TST-Z${b.zoneIndex}`, service: 'test', sizeIn: b.pumps[0].sizes.meterDeviceIn, points: [[zoneX[j], testY[j]], [-wallW, testY[j]]] });
+  });
+  const lastY = nozzleY[nM - 1];
   jockeys.forEach((j, k) => {
     const jr = jockeyRects[k];
     const sy = jockeySuctionY(k);
@@ -338,10 +474,13 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
 
   // Sensing lines (NFPA 20-2019 §4.32 / §10.5.2.1): one per controller, tapped between the discharge check and isolation valve
   const sensingLines: SensingLine[] = [];
-  ctrlDefs.forEach(({ c, pumpTag, isJockey, idx }, i) => {
-    const tap: [number, number] = isJockey
-      ? [headerX - 300, jockeyHdrY(idx)]
-      : [(checkX[idx] + bflyX[idx]) / 2, nozzleY[idx]];
+  ctrlDefs.forEach(({ c, pumpTag, isJockey, idx, zone }, i) => {
+    const tap: [number, number] =
+      zone !== undefined
+        ? [zoneX[zone] - 300, zoneJockeyY[zone]]
+        : isJockey
+          ? [headerX - 300, jockeyHdrY(idx)]
+          : [(checkX[idx] + dischX[idx]) / 2, nozzleY[idx]];
     const pts = routeSensingLine(tap, ctrlRects[i]);
     const checkPts = [pointAlong(pts, 300), pointAlong(pts, 1800)];
     sensingLines.push({
@@ -392,7 +531,7 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     });
   });
   // Pump drains (casing drain, packing-gland drip, circulation relief) to the floor trench centre-line (NFPA 20 §4.12; IPC §802)
-  main.forEach((p, i) => {
+  allPumps.forEach((p, i) => {
     // Taken from the base-plate drip rim at the south end of the skid (clear of the suction pipe, which runs at the nozzle line).
     const dripY = padRects[i].y + PAD_MARGIN + 100;
     pipes.push({ id: `DRN-${p.tag}`, service: 'drain', sizeIn: 0.75, points: [[nozzleX, dripY], [trenchX, dripY]] });
@@ -402,6 +541,12 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     const cx = jr.x + jr.w / 2;
     const dy = jockeyRowY - 250 - 150 * k;
     pipes.push({ id: `DRN-${j.tag}`, service: 'drain', sizeIn: 0.75, points: [[cx, jr.y], [cx, dy], [trenchX, dy]] });
+  });
+  boosters.forEach((b, j) => {
+    const jr = zoneJockeyRects[j];
+    const cx = jr.x + jr.w / 2;
+    const dy = zoneJockeyRowY[j] - 250;
+    pipes.push({ id: `DRN-${b.jockey.tag}`, service: 'drain', sizeIn: 0.75, points: [[cx, jr.y], [cx, dy], [trenchX, dy]] });
   });
   pipes.push({ id: 'DRN-1', service: 'drain', sizeIn: sump.dischargeSizeIn, points: [[pitC.x, pitC.y], [pitC.x, -wallN]] });
 
@@ -432,7 +577,7 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   };
 
   // ── Doors & louvers ──
-  const doors: PumpRoomLayout['doors'] = [{ x: L - 1400, y: 0, widthMm: 1800, wall: 'south' }];
+  const doors: PumpRoomLayout['doors'] = [{ x: given && L > Lmin ? L - 1800 : L - 1400, y: 0, widthMm: 1800, wall: 'south' }];
   const louvers: PumpRoomLayout['louvers'] = [];
   if (hasDiesel) {
     louvers.push({ x: Math.max(900, xPadW - 900), y: 0, widthMm: 1200, wall: 'south', purpose: 'Diesel engine combustion / cooling air intake (NFPA 20 §11.3)' });
@@ -443,7 +588,9 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   const padTop = 0.15;
   const pumpCL = pumpCenterlineHeightM(rated);
   const highLevel = 2.4;
-  const roofSoffit = Math.max(3.5, r3(highLevel + 0.9));
+  const roofSoffitMin = Math.max(3.5, r3(highLevel + 0.9));
+  const Hmin = roofSoffitMin * 1000;
+  const roofSoffit = given ? Math.max(roofSoffitMin, r3(given.clearHeightMm / 1000)) : roofSoffitMin;
   const elevations: PumpRoomLayout['elevations'] = {
     roomFloorM: 0,
     padTopM: padTop,
@@ -495,21 +642,25 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   addFlange('test', pumps.flowMeterIn, 600, highLevel);
   // (the relief valve discharges into the test return line - no separate relief return penetration)
   addSleeve('discharge', dischargeIn, 'north', headerX, highLevel);
+  boosters.forEach((b, j) => {
+    addSleeve('discharge', b.zoneMainSizeIn, 'north', zoneX[j], highLevel);
+    addFlange('test', b.pumps[0].sizes.meterDeviceIn, testY[j], highLevel);
+  });
   addSleeve('test', pumps.testHeaderIn, 'south', headerX - 1500, highLevel);
   if (sump.required) addSleeve('drain', sump.dischargeSizeIn, 'south', pitC.x, highLevel);
   dieselIdx.forEach((mi, k) => addSleeve('exhaust', main[mi].driverHp <= 200 ? 4 : 6, 'north', exhaustXs[k], highLevel));
 
   // ── Checks ──
   const checks: DesignCheck[] = [];
-  const workSpace = Math.min(...ctrlRects.map((r) => r.x - (headerX + odD / 2)));
+  const workSpace = Math.min(...ctrlRects.map((r) => r.x - (farX + odD / 2)));
   checks.push({
     id: 'room-working-space',
     title: 'Working space in front of controllers',
     reference: 'NFPA 70-2020 §110.26(A) / NFPA 20-2019 §10.3.1 (≥ 1000 mm)',
     status: workSpace >= 1000 ? 'pass' : 'fail',
-    detail: `Minimum clear distance from the discharge header to the controller faces = ${workSpace.toFixed(0)} mm (required 1000 mm); controllers flush to the east wall at x = ${L} mm`
+    detail: `Minimum clear distance from the (farthest) discharge header to the controller faces = ${workSpace.toFixed(0)} mm (required 1000 mm); controllers flush to the east wall at x = ${L} mm`
   });
-  const runs = main.map((p) => {
+  const runs = allPumps.map((p) => {
     const od = outsideDiameterMm(p.sizes.suctionIn);
     return { run: xPadW - od - (300 + gateValveLengthMm(p.sizes.suctionIn)), need: 10 * od };
   });
@@ -521,13 +672,13 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     status: worst.run >= worst.need - 1e-6 ? 'pass' : 'fail',
     detail: `Straight run between suction gate valve and eccentric reducer = ${worst.run.toFixed(0)} mm vs 10 × OD ${odS.toFixed(1)} mm = ${worst.need.toFixed(0)} mm`
   });
-  const bflySuction = valves.some((v) => v.kind === 'butterfly' && v.service === 'suction');
+  const suctionGates = valves.filter((v) => v.kind === 'os&y-gate' && v.service === 'suction').length;
   checks.push({
-    id: 'no-butterfly-on-suction',
-    title: 'OS&Y gate valve (not butterfly) on pump suction',
+    id: 'osy-valve-on-suction',
+    title: 'OS&Y gate valve on pump suction',
     reference: 'NFPA 20-2019 §4.14.5 (suction valves); IBC 2021 §913.4',
-    status: bflySuction ? 'fail' : 'pass',
-    detail: `${valves.filter((v) => v.kind === 'os&y-gate' && v.service === 'suction').length} OS&Y gate valve(s) with tamper switch on suction; no butterfly valve on suction`
+    status: suctionGates >= main.length ? 'pass' : 'fail',
+    detail: `${suctionGates} OS&Y gate valve(s) with tamper switch on suction, one per main pump; OS&Y gate valves are used for every isolating valve (suction, discharge, test and bypass)`
   });
   checks.push({
     id: 'room-rating',
@@ -550,7 +701,7 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     status: capacityGpm >= inflow ? 'pass' : 'fail',
     detail: `Trench 300 mm @ 1 %, Manning n = 0.013: ${capacityGpm.toFixed(0)} gpm vs design inflow ${inflow.toFixed(0)} gpm; ${sump.dischargeSizeIn}" ${sump.required ? 'pumped discharge' : 'drain'} from ${sump.tag} ${pitRect.w} x ${pitRect.h} mm pit via air gap`
   });
-  const pads = [...padRects, ...jockeyPads, ...bunds];
+  const pads = [...padRects, ...jockeyPads, ...zoneJockeyPads, ...bunds];
   let minGap = Infinity;
   for (let i = 0; i < pads.length; i++) {
     for (let j = i + 1; j < pads.length; j++) {
@@ -599,6 +750,36 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     detail: `${drainCount} 3/4 in drain line(s) (one per pump: ${ctrlDefs.map((d) => d.pumpTag).join(', ')}) carry casing drain, packing-gland drip${main.some((p) => p.driver === 'electric') ? ' and circulation relief discharge' : ''} to the trench centre-line at x = ${trenchX} mm, then to ${sump.tag}`
   });
 
+  const governing: string[] = [];
+  if (given) {
+    if (given.lengthMm < Lmin) {
+      governing.push(
+        `Length ${given.lengthMm} mm < ${Lmin} mm: suction straight run ≥ 10 D (NFPA 20 §4.14.6.3.1) + pump skid + discharge check/isolation valves + header + 1.0 m controller working space (NFPA 70 §110.26)`
+      );
+    }
+    if (given.widthMm < Wmin) {
+      governing.push(
+        `Width ${given.widthMm} mm < ${Wmin} mm: 1.2 m access aisles between pump pads + jockey row${hasDiesel ? ' + fuel tank row' : ''} + 1.0 m north clearance`
+      );
+    }
+    if (given.clearHeightMm < Hmin) {
+      governing.push(`Height ${given.clearHeightMm} mm < ${Hmin} mm: clear height for overhead discharge piping, lifting and ventilation`);
+    }
+  }
+  const fits = governing.length === 0;
+  const fit: PumpRoomFit = { given: !!given, fits, minLengthMm: Lmin, minWidthMm: Wmin, minClearHeightMm: Hmin, governing };
+  if (given) {
+    checks.push({
+      id: 'room-fit',
+      title: 'Pump room fits the drawn area',
+      reference: 'NFPA 20-2019 §4.14.1 / NFPA 70-2020 §110.26',
+      status: fits ? 'pass' : 'fail',
+      detail: fits
+        ? `Drawn ${given.lengthMm} × ${given.widthMm} × ${given.clearHeightMm} mm holds the NFPA 20 layout (minimum ${Lmin} × ${Wmin} × ${Hmin} mm)`
+        : `Drawn ${given.lengthMm} × ${given.widthMm} × ${given.clearHeightMm} mm is too small; minimum ${Lmin} × ${Wmin} × ${Hmin} mm. ${governing.join('; ')}`
+    });
+  }
+
   return {
     lengthMm: L,
     widthMm: W,
@@ -612,13 +793,16 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     doors,
     louvers,
     elevations,
-    suctionLineY: nozzleY,
+    suctionLineY: nozzleY.slice(0, nM),
     headerX,
     systemOutlet: { x: headerX, y: W + wallN, sizeIn: dischargeIn },
+    zoneOutlets: boosters.map((b, j) => ({ zoneIndex: b.zoneIndex, x: zoneX[j], y: W + wallN, sizeIn: b.zoneMainSizeIn })),
     penetrations,
     sensingLines,
     drainageSump: sump,
-    checks
+    fit,
+    checks,
+    customized: []
   };
 }
 

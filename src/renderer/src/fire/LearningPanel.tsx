@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useFireProtectionStore, type FireView } from '../store/fireProtectionStore'
 import { useShallow } from 'zustand/react/shallow'
+import { useFireProjectStore } from '../store/fireProjectStore'
 import type { FireDesignInput, FireDesignResult } from '../engine/fireProtection/fpTypes'
 import { LEARNING_EXAMPLE_INPUT } from '../engine/fireProtection/learningExample'
 import { HAZARD_DESIGN } from '../engine/fireProtection/standards/nfpa13'
@@ -57,9 +58,13 @@ const open = (view: FireView): StepAction => ({
 })
 
 const VIEW_LABEL: Record<FireView, string> = {
+  project: 'Project',
   learning: 'Learning',
   drawings: 'Drawings',
   calc: 'Hydraulic Calc',
+  floorpiping: 'Floor Piping',
+  systemcheck: 'System Check',
+  agents: 'Agents',
   standpipe: 'Standpipe',
   extinguishers: 'Extinguishers',
   pumps: 'Pumps',
@@ -336,7 +341,7 @@ const STEPS: LearningStep[] = [
     title: 'Step 8 - The pump room layout',
     where: 'Pump Room tab and drawing FP-101',
     body: [
-      'The room is laid out automatically: suction pipes from the tank wall with OS&Y gate valve, ≥ 10 pipe diameters straight run and eccentric reducer; pumps on concrete pads; discharge with check and butterfly valves into the header; test line with flow meter back to the tank and a test header outside.',
+      'The room is laid out automatically: suction pipes from the tank wall with OS&Y gate valve, ≥ 10 pipe diameters straight run and eccentric reducer; pumps on concrete pads; discharge with check and OS&Y gate valves into the header; test line with flow meter back to the tank and a test header outside.',
       'Controllers stand on the east wall with at least 1.0 m clear working space (NFPA 70 §110.26). A 300 mm grated trench at 1 % slope collects drips into a drain pit. A high-rise building gets a 2-hour rated pump room (IBC §913.2.1).'
     ],
     live: (r) => {
@@ -524,7 +529,7 @@ export const LearningPanel: React.FC = () => {
     setInput,
     setActiveView,
     setActiveSheet,
-    loadLearningExample
+    loadLearningExample: loadExampleRaw
   } = useFireProtectionStore(
     useShallow((s) => ({
       result: s.result,
@@ -538,6 +543,18 @@ export const LearningPanel: React.FC = () => {
     }))
   )
   const [visited, setVisited] = React.useState<Set<number>>(() => new Set([0]))
+  // The example replaces the form inputs; a project tree would override them, so start a new project first.
+  const loadLearningExample = (): void => {
+    const proj = useFireProjectStore.getState()
+    if (proj.project.levels.length > 0) {
+      const ok = window.confirm(
+        'Loading the learning example starts a new empty fire project and discards the current project tree. Continue?'
+      )
+      if (!ok) return
+      proj.newProject()
+    }
+    loadExampleRaw()
+  }
 
   const stepIndex = Math.min(Math.max(learningStep, 0), STEPS.length - 1)
   const step = STEPS[stepIndex]

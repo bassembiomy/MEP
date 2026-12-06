@@ -130,10 +130,23 @@ export interface ExtinguisherZoneInput {
   fryers: number;
   maxFryerOilLb: number;
   mounting: 'bracket' | 'cabinet';
+  /** Real room outline, flat [x0, y0, …] in m relative to the zone origin (the room's bounding-box minimum). */
+  polygonM?: number[];
+  /** Zone origin (bounding-box minimum) in level metres: floor plans draw the rooms at their true places. */
+  originM?: { x: number; y: number };
+  /**
+   * Units of the level layout in this room (sub-project 10). When present (even empty) they replace the grid points:
+   * `count` and the extinguisher list come from them; ratings and the schedule still come from the selection.
+   */
+  placed?: { tag: string; unitId: string; xM: number; yM: number }[];
+  /** Floor of this room beyond the walking travel limit of the layout, rectangles in m relative to the zone origin. */
+  gapsM?: { xM: number; yM: number; wM: number; hM: number }[];
 }
 
 export interface ExtinguisherDesignInput {
   zones: ExtinguisherZoneInput[];
+  /** Level-wide layout checks (fe-walk-travel, fe-area-per-unit, fe-outside-room, fe-mounting) joined to the system checks. */
+  layoutChecks?: DesignCheck[];
 }
 
 export interface StandpipeDesignInput {
@@ -241,6 +254,97 @@ export interface FireDesignInput {
 
   /** Portable fire extinguisher design (NFPA 10). Optional; when absent result.extinguishers is null. */
   extinguishers?: ExtinguisherDesignInput;
+
+  // ── Fit into the user's drawn areas (sub-project 2). All optional; absent → behaviour unchanged. ──
+  /** Drawn pump room, internal clear size. lengthMm is perpendicular to the tank wall (room x), widthMm along it (room y). */
+  givenPumpRoom?: { lengthMm: number; widthMm: number; clearHeightMm: number };
+  /**
+   * Drawn tank space: reinforced concrete → outer face of walls; sectional (GRP / steel) → the room the tank stands in.
+   * material 'auto' → selectTankMaterial() picks it (replaces tankMaterial); otherwise the user's override.
+   * When present, the effective depth is derived from the footprint (replaces tankEffectiveDepthM).
+   */
+  givenTank?: { footprintLengthM: number; footprintWidthM: number; availableHeightM: number; material: TankMaterial | 'auto'; /** Plan area of the drawn tank polygon, m² (sub-project 9); replaces length × width when it is smaller. */ footprintAreaM2?: number };
+  /**
+   * Pump room outline drawn as a polygon (sub-project 9). Polygons are in the level drawing orientation, millimetres.
+   * `givenPumpRoom` is its bounding size along the tank wall edge.
+   */
+  pumpRoomOutline?: PumpRoomOutlineInput;
+  /** Tank internal floor above the pump-room FFL, m; when present tankFloorToPumpCLm = this − pumpCenterlineHeightM(rated). */
+  tankFloorAbovePumpRoomFloorM?: number;
+  /** Extra suction piping between a remote tank and the pump room (added to the suction friction length). */
+  suctionExtra?: { lengthFt: number; elbows90: number };
+  /**
+   * Floor valve target pressure, psi (sub-project 3): the floor piping is upsized until the demand at the floor
+   * control valve outlet is at or below this. Undefined = 60.
+   */
+  floorValveTargetPsi?: number;
+  /**
+   * Real floor demands from generated floor piping (sub-project 3). When present, calculateSprinklerDemand uses the
+   * governing case (highest pressure at the pump discharge) instead of the synthetic remote area. `partial` = some
+   * sprinklered levels have no fresh piping yet: then the larger of the synthetic and the governing case governs.
+   */
+  floorDemand?: { cases: FloorDemandCase[]; partial: boolean };
+  /**
+   * Pressure zones above the first (sub-project 4 addendum): one series booster set (duty + standby) per entry, placed
+   * in the pump room. Set by treeToFireInput from a fresh SystemRiser; absent = no boosters.
+   */
+  boosterZones?: BoosterZoneInput[];
+  /**
+   * Zoned system (set with boosterZones): demand of the lowest pressure zone at the main pump discharge, psi
+   * (SystemRiser zone 1). The main pumps are rated for this zone; the series boosters supply the zones above
+   * (NFPA 14-2019 §7.9; NFPA 20-2019 §4.14). Absent = the whole-system demand governs.
+   */
+  mainZoneDemandPsi?: number;
+}
+
+/** One zone served by a series booster set (zone index ≥ 2). */
+export interface BoosterZoneInput {
+  zoneIndex: number;
+  zoneName: string;
+  ratedFlowGpm: number;
+  /** The zone pump's rated net pressure from the system riser, psi. */
+  ratedNetPressurePsi: number;
+  /** Σ rated net / Σ churn of the pumps below (suction side), psi. */
+  netBelowPsi: number;
+  churnBelowPsi: number;
+  levelNames: string[];
+}
+
+/** Series booster set of one pressure zone (NFPA 14-2019 §7.9; NFPA 20-2019 series fire pump units). */
+export interface BoosterSetSelection {
+  zoneIndex: number;
+  zoneName: string;
+  /** [BP-iA duty, BP-iB standby], electric. Controllers BPC-iA / BPC-iB. */
+  pumps: FirePumpSelection[];
+  /** JP-Zi with controller JPC-Zi. */
+  jockey: JockeyPumpSelection;
+  setpoints: PressureSetpoints;
+  suctionPressureAtRatedPsi: number;
+  suctionPressureAt150Psi: number;
+  maxSuctionStaticPsi: number;
+  maxDischargeStaticPsi: number;
+  bypassSizeIn: number;
+  zoneMainSizeIn: number;
+  checks: DesignCheck[];
+}
+
+/** One floor / sprinkler-system demand at its floor control valve outlet (sub-project 3). */
+export interface FloorDemandCase {
+  levelName: string;
+  systemName: string;
+  /** Absolute elevation of the floor valve outlet = level elevation + pipe elevation, m (same datum as FloorLevel). */
+  fvElevationM: number;
+  flowGpm: number;
+  pressureAtFvPsi: number;
+  densityGpmFt2: number;
+  designAreaFt2: number;
+  /** Design coverage per sprinkler used for the area (largest Voronoi coverage of the hazard's heads), ft². */
+  coverageFt2: number;
+  flowingHeads: number;
+  minHeadFlowGpm: number;
+  remoteHeadPressurePsi: number;
+  /** Node-by-node rows from the remote head to the floor valve. */
+  rows: HydraulicNodeRow[];
 }
 
 // ─────────────────────────────── Hydraulic results ───────────────────────────────
@@ -300,6 +404,10 @@ export interface SprinklerDemandResult {
   /** Pressure required at the pump discharge flange for the sprinkler demand. */
   pressureAtPumpDischargePsi: number;
   rows: HydraulicNodeRow[];
+  /** 'floor-piping' when a generated floor case governs (sub-project 3); undefined/'synthetic' otherwise. */
+  source?: 'synthetic' | 'floor-piping';
+  /** "Level 3 / Sprinkler 1" when source = 'floor-piping'. */
+  governingCase?: string;
 }
 
 export interface StandpipeDemandResult {
@@ -564,6 +672,8 @@ export interface PumpSetSelection {
   setpoints: PressureSetpoints;
   mainReliefValve: ReliefValveSpec;
   suctionPressureMinPsi: number; // at 150 % flow, at low water level
+  /** Suction pressure at 100 % rated flow, low water level — the value the rated net pressure was sized with. */
+  suctionPressureAtRatedPsi: number;
   maxStaticSuctionPsi: number;
   suctionVelocityAt150Fps: number;
   maxSystemPressurePsi: number; // churn + max static suction
@@ -615,7 +725,57 @@ export interface TankDesign {
   materialSpec: string[];
   refillHours: number;
   access: TankAccessDesign;
+  /** Why this tank type (auto-pick reason, "Selected by the user", or "Project input"). */
+  materialReason: string;
+  /** Fit into the drawn tank space (given = false when no footprint was given). */
+  fit: TankFit;
   checks: DesignCheck[];
+}
+
+export interface TankFit {
+  given: boolean;
+  fits: boolean;
+  /** Effective depth needed to store the required volume in the usable plan, m (0 when not given). */
+  requiredEffectiveDepthM: number;
+  /** Largest effective depth the available height allows, m (0 when not given). */
+  maxEffectiveDepthM: number;
+  /** Drawn footprint area needed at maxEffectiveDepthM, m² (0 when not given). */
+  minFootprintM2: number;
+  detail: string;
+}
+
+/** Where the engine's room frame sits on the polygon: tank wall edge, mirror, and the slide along the tank wall (mm). */
+export interface LayoutPose {
+  edge: number;
+  mirror: boolean;
+  offsetMm: number;
+}
+
+/** A user move of one piece of equipment in the room frame (mm), then a rotation about its footprint centre. */
+export interface EquipmentOverride {
+  dxMm: number;
+  dyMm: number;
+  rotDeg: 0 | 90 | 180 | 270;
+}
+
+export interface PumpRoomOutlineInput {
+  polygonMm: [number, number][];
+  tankWallEdge: number | 'auto';
+  tankPolygonMm?: [number, number][];
+  pose?: LayoutPose;
+  mirror: boolean;
+  overrides: Record<string, EquipmentOverride>;
+}
+
+export interface PumpRoomFit {
+  given: boolean;
+  fits: boolean;
+  /** Minimum internal size of the NFPA 20 / NFPA 70 layout (the size computed when no room is given). */
+  minLengthMm: number;
+  minWidthMm: number;
+  minClearHeightMm: number;
+  /** One line per short dimension naming its governing chain (empty when it fits / not given). */
+  governing: string[];
 }
 
 // ─────────────────────────────── Pump room layout ───────────────────────────────
@@ -637,6 +797,8 @@ export interface PlacedEquipment {
   suctionNozzle?: { x: number; y: number; sizeIn: number };
   dischargeNozzle?: { x: number; y: number; sizeIn: number };
   label: string;
+  /** Sub-project 9: the user's rotation about the footprint centre (absent = as laid out; a controller's front faces −x at 0). */
+  rotDeg?: 0 | 90 | 180 | 270;
 }
 
 export interface PipeSegment2D {
@@ -644,11 +806,12 @@ export interface PipeSegment2D {
   service: 'suction' | 'discharge' | 'test' | 'relief' | 'jockey' | 'drain' | 'sensing' | 'fuel' | 'exhaust';
   sizeIn: number;
   points: [number, number][];
+  /** Sub-project 9: no orthogonal route was found inside the outline; the points are a straight line (PR-ROUTE fails). */
+  unrouted?: boolean;
 }
 
 export type ValveKind =
   | 'os&y-gate'
-  | 'butterfly'
   | 'check'
   | 'relief'
   | 'circulation-relief'
@@ -757,8 +920,12 @@ export interface PumpRoomLayout {
   pipes: PipeSegment2D[];
   valves: PlacedValve[];
   trench: TrenchDesign;
-  doors: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south' }[];
-  louvers: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south'; purpose: string }[];
+  /**
+   * Doors and louvers. Legacy (rectangular) layouts: south / north x is the left end of the opening, east y the centre.
+   * With `edge` (sub-project 9, polygon outlines): (x, y) is the centre of the opening on that outline edge.
+   */
+  doors: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south'; edge?: number }[];
+  louvers: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south'; purpose: string; edge?: number }[];
   /** Elevations in metres relative to pump-room finished floor level (FFL ±0.00). */
   elevations: { roomFloorM: number; padTopM: number; pumpCLM: number; tankFloorM: number; highLevelPipeM: number; roofSoffitM: number };
   /** Y coordinate (room mm) of the suction centre-line of each main pump, in mainPumps order. */
@@ -767,10 +934,20 @@ export interface PumpRoomLayout {
   headerX: number;
   /** Point where the system discharge main leaves the room. */
   systemOutlet: { x: number; y: number; sizeIn: number };
+  /** Booster zone headers leaving the room (one per booster set, north wall). */
+  zoneOutlets: { zoneIndex: number; x: number; y: number; sizeIn: number }[];
   penetrations: WallPenetration[];
   sensingLines: SensingLine[];
   drainageSump: DrainageSumpDesign;
+  /** Fit into the drawn pump room (given = false when no room was given). */
+  fit: PumpRoomFit;
   checks: DesignCheck[];
+  /** The drawn polygon in room frame mm (sub-project 9); absent when no polygon was given. lengthMm / widthMm are its bounding box. */
+  outline?: [number, number][];
+  /** Where the room frame sits on the polygon (the fitter's choice, or the stored pose). */
+  pose?: LayoutPose;
+  /** Tags of the equipment the user moved or rotated; [] when none (and when no polygon was given). */
+  customized: string[];
 }
 
 // ─────────────────────────────── Checks & aggregate ───────────────────────────────
@@ -781,6 +958,11 @@ export interface DesignCheck {
   reference: string; // e.g. "NFPA 20-2022 §4.14.3.1"
   status: CheckStatus;
   detail: string;
+  /**
+   * Where the finding is (sub-project 9): pump room checks (PR-*) in pump room frame mm, zone control valve
+   * assembly checks (ZCV-*) in the level's drawing units. Absent for checks without a location.
+   */
+  location?: { x: number; y: number };
 }
 
 export interface FireDesignResult {
@@ -793,6 +975,8 @@ export interface FireDesignResult {
   standpipe: StandpipeSystemDesign | null;
   /** Present when input.extinguishers is given. */
   extinguishers: ExtinguisherSystemDesign | null;
+  /** Series booster sets, one per input.boosterZones entry ([] when none). */
+  boosters: BoosterSetSelection[];
   checks: DesignCheck[]; // all checks concatenated
   standardsReferences: { code: string; edition: string; scope: string }[];
 }

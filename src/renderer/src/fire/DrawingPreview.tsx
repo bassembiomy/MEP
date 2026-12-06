@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, FileImage, Maximize } from 'lucide-react'
+import { Download, FileImage, Maximize, Package } from 'lucide-react'
 import { useFireProtectionStore } from '../store/fireProtectionStore'
 import { useShallow } from 'zustand/react/shallow'
 import { renderSvg } from '../engine/fireProtection/drawing/svgRenderer'
 import { writeDxf } from '../engine/fireProtection/drawing/dxfWriter'
-import { downloadText, safeFileName } from './download'
+import { useFireProjectStore, projectDrawingExtras } from '../store/fireProjectStore'
+import { buildExportPackage, cleanFileName } from '../engine/fireProtection/export/exportPackage'
+import { makeZip } from '../engine/fireProtection/export/zipWriter'
+import { downloadBytes, downloadText, safeFileName } from './download'
 import { exportDwgFromApp, type DwgExportStatus } from './dwgExport'
 
 const BASE_WIDTH = 1200
@@ -167,6 +170,23 @@ export const DrawingPreview: React.FC = () => {
           className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-gradient-to-r from-red-600 to-orange-500 text-white shadow-lg shadow-red-500/20 cursor-pointer"
         >
           <Download size={13} /> Export DXF
+        </button>
+        <button
+          data-testid="export-package"
+          title="Sheet set DXF, one DXF per level with background, IFC model and README in one zip"
+          onClick={() => {
+            const project = useFireProjectStore.getState().project
+            const result = useFireProtectionStore.getState().result
+            const files = buildExportPackage(project, result, projectDrawingExtras(project))
+            downloadBytes(
+              `FP_${cleanFileName(project.info.number || project.info.name || 'PROJECT')}_package.zip`,
+              makeZip(files),
+              'application/zip'
+            )
+          }}
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-neutral-900 text-neutral-300 hover:bg-neutral-850 cursor-pointer"
+        >
+          <Package size={13} /> Export package (.zip)
         </button>
         <button
           disabled={dwgBusy}

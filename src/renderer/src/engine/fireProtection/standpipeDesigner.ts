@@ -247,7 +247,23 @@ export function analyzeStandpipeOutlets(design: StandpipeSystemDesign, input: Fi
   const main = pumps.mainPumps[0];
   const x = design.demandFlowGpm / main.ratedFlowGpm;
   const pNet = main.ratedNetPressurePsi * (1.2 + 0.066667 * x - 0.266667 * x * x);
-  const discharge = pNet + pumps.suctionPressureMinPsi;
+  // Suction at the standpipe demand flow, low water level: the 100 % value (used to size the pump) up to rated
+  // flow — conservative below it — then interpolated toward the 150 % value.
+  const s100 = pumps.suctionPressureAtRatedPsi;
+  const suction = x <= 1 ? s100 : s100 + ((pumps.suctionPressureMinPsi - s100) * Math.min(x - 1, 0.5)) / 0.5;
+  const discharge = pNet + suction;
+  // Zoned system: an outlet in zone k also receives the series boosters of zones 2…k (same flow, same curve shape).
+  const curve = (1.2 + 0.066667 * x - 0.266667 * x * x);
+  const boost = (floorName: string): { net: number; churn: number } => {
+    const zs = input.boosterZones ?? [];
+    const k = zs.findIndex((z) => z.levelNames.includes(floorName));
+    if (k < 0) return { net: 0, churn: 0 };
+    const upTo = zs.slice(0, k + 1);
+    return {
+      net: upTo.reduce((a, z) => a + z.ratedNetPressurePsi * curve, 0),
+      churn: upTo.reduce((a, z) => a + z.ratedNetPressurePsi * 1.2, 0)
+    };
+  };
   const govRows = design.rows;
   const govMainPf = govRows.length > 0 ? govRows[govRows.length - 1].pfPsi : 0;
 
@@ -257,7 +273,8 @@ export function analyzeStandpipeOutlets(design: StandpipeSystemDesign, input: Fi
     const outlets = r.outlets.map((o, m) => {
       const i = k - m; // 1 = topmost outlet
       const z = (o.elevationM - design.pumpCLElevationM) * FT_PER_M;
-      const staticPsi = pumps.maxSystemPressurePsi - elevationPsi(z);
+      const bz = boost(o.floorName);
+      const staticPsi = pumps.maxSystemPressurePsi + bz.churn - elevationPsi(z);
       let friction = govMainPf;
       let flowGpm = 0;
       if (isGov) {
@@ -268,7 +285,7 @@ export function analyzeStandpipeOutlets(design: StandpipeSystemDesign, input: Fi
         if (i === 1) flowGpm = hr.totalFlowGpm;
         else if (i === 2) flowGpm = govRows[2] ? govRows[2].flowAddedGpm : 0;
       }
-      const residualPsi = discharge - elevationPsi(z) - friction;
+      const residualPsi = discharge + bz.net - elevationPsi(z) - friction;
       let prvRequired = false;
       let prvSetPsi: number | null = null;
       if (o.sizeIn >= 2.5) {
@@ -349,7 +366,7 @@ function standpipeChecks(
     title: 'Residual pressure at the topmost outlet',
     reference: 'NFPA 14-2019 §7.8.1 (100 psi at 2½" outlet, 65 psi at 1½")',
     status: topRes >= d.topOutletResidualPsi ? 'pass' : 'fail',
-    detail: `${gov.tag} top outlet (${topOutlet?.floorName ?? '-'}) residual ${f1(topRes)} psi at ${d.demandFlowGpm} gpm vs required ${d.topOutletResidualPsi} psi with the selected pump (${pumps.mainPumps[0].ratedFlowGpm} gpm @ ${pumps.mainPumps[0].ratedNetPressurePsi} psi)`
+    detail: `${gov.tag} top outlet (${topOutlet?.floorName ?? '-'}) residual ${f1(topRes)} psi at ${d.demandFlowGpm} gpm vs required ${d.topOutletResidualPsi} psi with the selected pump (${pumps.mainPumps[0].ratedFlowGpm} gpm @ ${pumps.mainPumps[0].ratedNetPressurePsi} psi${(input.boosterZones ?? []).map((z) => ` + BP-${z.zoneIndex} ${z.ratedNetPressurePsi} psi`).join('')})`
   });
 
   const maxStatic = Math.max(...d.risers.flatMap((r) => r.outlets).map((o) => o.staticPsi));
