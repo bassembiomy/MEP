@@ -160,7 +160,7 @@ export function generateFloorPiping(p: FireProject, levelId: Id): FloorPiping {
       const feed = fv ? s.network.segments.filter((g) => g.to === fv.id && g.role !== 'drop').sort((a, b) => b.nominalIn - a.nominalIn)[0] : undefined;
       if (!built || s.calc.flowAtFvGpm <= 0) return { built, lossPsi: 0 };
       const lossPsi = assemblyLossPsi({
-        pathLengthMm: pathLengthMm(built.path, s.network.metresPerUnit ?? 1),
+        pathLengthMm: pathLengthMm(built.path, s.network.metresPerUnit ?? 1) + pathLengthMm(built.connector, s.network.metresPerUnit ?? 1),
         feedIn: built.feedIn,
         schedule: feed?.schedule ?? 'sch40',
         c: feed?.c ?? 120,

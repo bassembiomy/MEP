@@ -57,6 +57,15 @@ export interface ZoneAssembly {
   checks: DesignCheck[];
   /** Feed size, in. */
   feedIn: number;
+  /**
+   * Where the floor piping leaves the assembly: the downstream end of the path, after the flow switch and the ITD branch
+   * (the control valve and the flow switch see all floor flow). `sMm` = path length.
+   */
+  feedConnection?: { x: number; y: number; sMm: number };
+  /** Orthogonal connector pipe from `feedConnection` to the far node of the floor feed leg's first segment, drawing units. */
+  connector?: [number, number][];
+  /** The floor segment the connector replaces (the feed leg's first segment out of the floor valve node). */
+  feedSegmentId?: Id;
   /** Test orifice K (smallest K on the floor). */
   orificeK: number;
   /** End of the ITD drain run (the drain riser marker), drawing units; null without an ITD. */
@@ -223,6 +232,9 @@ function bodyMm(table: (nominalIn: number) => number, sizeIn: number): number {
 }
 
 export interface BuiltAssembly {
+  feedConnection: { x: number; y: number; sMm: number };
+  connector: [number, number][];
+  feedSegmentId?: Id;
   path: P2[];
   items: AssemblyItem[];
   feedIn: number;
@@ -293,7 +305,7 @@ export function buildFloorAssembly(net: FloorNetwork, levelName: string, stairPo
 
   // path ends 100 mm after the last item
   const last = placed[placed.length - 1];
-  const endMm = last.s + Math.max(last.spec.lengthMm / 2, 0) + 100;
+  const endMm = last.s + Math.max(last.spec.lengthMm / 2, 0) + 250;
   const cum = cumulativeMm(full, mpu);
   const path: P2[] = [full[0]];
   for (let i = 1; i < full.length; i++) {
@@ -324,7 +336,23 @@ export function buildFloorAssembly(net: FloorNetwork, levelName: string, stairPo
       items.push({ tag: `TS-${tag}`, kind: 'tamper-switch', sizeIn: 0, x, y, sMm: s, lengthMm: 0, branch: false, reference: REF.ts });
     }
   }
-  return { path, items, feedIn, orificeK, drainAt };
+  // floor connection: the downstream end of the path; a connector pipe runs from it to the feed leg's far node, offset to the
+  // roomier side so that it does not lie on the assembly
+  const endAt = locate(path, mpu, endMm);
+  const fc = { x: endAt.x, y: endAt.y, sMm: pathLengthMm(path, mpu) };
+  let connector: P2[] = [];
+  if (from) {
+    const left: P2 = [-endAt.dy, endAt.dx];
+    const right: P2 = [endAt.dy, -endAt.dx];
+    const n = room(endAt.x, endAt.y, left[0], left[1]) >= room(endAt.x, endAt.y, right[0], right[1]) ? left : right;
+    const off = 900 / (1000 * mpu);
+    const p1: P2 = [fc.x + n[0] * off, fc.y + n[1] * off];
+    const t = (from.x - p1[0]) * endAt.dx + (from.y - p1[1]) * endAt.dy;
+    const p2: P2 = [p1[0] + endAt.dx * t, p1[1] + endAt.dy * t];
+    connector = [[fc.x, fc.y], p1, p2, [from.x, from.y]];
+    connector = connector.filter((q, i) => i === 0 || Math.hypot(q[0] - connector[i - 1][0], q[1] - connector[i - 1][1]) > 1e-9);
+  }
+  return { path, items, feedIn, orificeK, drainAt, feedConnection: fc, connector, feedSegmentId: feedSeg?.id };
 }
 
 const TRIM_KINDS = new Set<AssemblyKind>(['control-valve', 'tamper-switch', 'check-valve', 'flow-switch', 'pressure-gauge', 'test-drain']);
@@ -519,6 +547,10 @@ export function assemblyOverlay(a: ZoneAssembly): AssemblyOverlay {
     core.push({ kind: 'polyline', levelId, layer: 'FP-PIPE-MAIN', points: pts });
     if (!longest || s1 - s0 > longest.len) longest = { p: A, q: B, len: s1 - s0 };
   }
+  if (a.connector && a.connector.length >= 2) {
+    // the floor feed leaves the assembly downstream of the flow switch: connector from the floor connection to the feed leg
+    core.push({ kind: 'polyline', levelId, layer: 'FP-PIPE-MAIN', points: a.connector.flat() });
+  }
   if (longest && longest.len >= 600) {
     core.push({ kind: 'text', levelId, layer: 'FP-SIZE', center: { x: (longest.p.x + longest.q.x) / 2, y: (longest.p.y + longest.q.y) / 2 }, text: feed, height: u(0.15) });
   }
@@ -561,6 +593,7 @@ export function zoneAssemblyChecks(a: ZoneAssembly, o: AssemblyCheckOptions): De
   // ZCV-ORDER
   {
     const problems: { text: string; item?: AssemblyItem }[] = [];
+    let locOverride: { x: number; y: number } | undefined;
     const hasPrv = a.items.some((i) => i.kind === 'prv');
     if (o.prvRequired && !hasPrv) problems.push({ text: 'the riser chose a PRV for this floor valve but the assembly has none' });
     if (!o.prvRequired && (hasPrv || a.items.some((i) => i.kind === 'relief-valve'))) problems.push({ text: 'a PRV or relief valve is present although the riser did not choose a PRV', item: a.items.find((i) => i.kind === 'prv' || i.kind === 'relief-valve') });
@@ -571,6 +604,17 @@ export function zoneAssemblyChecks(a: ZoneAssembly, o: AssemblyCheckOptions): De
       if (!bad) bad = got[got.length - 1];
       problems.push({ text: `flow order is ${got.map((i) => i.tag).join(' > ')}; expected ${want.join(' > ')}`, item: bad });
     }
+    const fcPoint = a.feedConnection;
+    if (a.path.length >= 2) {
+      const fsI = a.items.find((i) => i.kind === 'flow-switch');
+      const cvI = a.items.find((i) => i.kind === 'check-valve');
+      const late = Math.max(...a.items.filter((i) => i.kind !== 'tamper-switch').map((i) => i.sMm), 0);
+      if (!fcPoint) problems.push({ text: 'the assembly has no floor connection downstream of it', item: zcv });
+      else if ((fsI && fcPoint.sMm < fsI.sMm) || (cvI && fcPoint.sMm < cvI.sMm) || (zcv && fcPoint.sMm < zcv.sMm) || fcPoint.sMm < late - 1e-6) {
+        problems.push({ text: `the floor connection (${fcPoint.sMm.toFixed(0)} mm) is upstream of the assembly items: the floor branch must leave downstream of the control valve, check valve, flow switch and test connection` });
+        locOverride = { x: fcPoint.x, y: fcPoint.y };
+      }
+    }
     const ts = a.items.find((i) => i.kind === 'tamper-switch');
     if (!ts || !zcv || Math.hypot(ts.x - zcv.x, ts.y - zcv.y) * mpu > 0.001) problems.push({ text: 'the tamper switch is not on the control valve', item: ts ?? zcv });
     checks.push({
@@ -579,7 +623,7 @@ export function zoneAssemblyChecks(a: ZoneAssembly, o: AssemblyCheckOptions): De
       reference: 'NFPA 13-2019 §16.9.3, §16.11, §16.14.1.3, §16.15.2.2 (flow order: control valve, [PRV with gauges and relief valve,] check valve, waterflow switch, gauge, inspector\'s test and drain)',
       status: problems.length === 0 ? 'pass' : 'fail',
       detail: problems.length === 0 ? `${got.map((i) => i.tag).join(' > ')}; tamper switch on the control valve; ITD downstream of the flow switch.` : problems.map((p) => p.text).join('; '),
-      location: at(problems.find((p) => p.item)?.item ?? zcv)
+      location: locOverride ?? at(problems.find((p) => p.item)?.item ?? zcv)
     });
   }
 
@@ -746,7 +790,7 @@ function buildFor(p: FireProject, levelId: Id, systemId: Id): ZoneAssembly {
   const prv = sr?.floorValves.find((f) => f.levelId === levelId && f.systemName === systemName)?.prv ?? null;
   const b = buildFloorAssembly(sys, rl.level.name, stair, prv);
   if (!b) return emptyAssembly(levelId, systemId, mpu);
-  const a: ZoneAssembly = { levelId, systemId, metresPerUnit: mpu, path: b.path, items: b.items, checks: [], feedIn: b.feedIn, orificeK: b.orificeK, drainAt: b.drainAt, prvSetPsi: prv?.setPsi };
+  const a: ZoneAssembly = { levelId, systemId, metresPerUnit: mpu, path: b.path, items: b.items, checks: [], feedIn: b.feedIn, orificeK: b.orificeK, drainAt: b.drainAt, feedConnection: b.feedConnection, connector: b.connector, feedSegmentId: b.feedSegmentId, prvSetPsi: prv?.setPsi };
   a.checks = zoneAssemblyChecks(a, { prvRequired: !!prv, combinedRiser: sr ? sr.standpipes.length > 0 : true, stairPolygon: stair, drainRiser: sr ? !!sr.drainRiser : undefined });
   return a;
 }

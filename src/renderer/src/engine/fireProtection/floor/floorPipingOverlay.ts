@@ -79,9 +79,12 @@ export function floorPipingOverlay(p: FireProject, levelId: Id): OverlayPrimitiv
 
   for (const sys of fp.systems) {
     const byId = new Map<Id, PipeNode>(sys.nodes.map((n) => [n.id, n]));
-    const asm = assemblyOverlay(zoneValveAssembly(p, levelId, sys.systemId));
+    const model = zoneValveAssembly(p, levelId, sys.systemId);
+    const asm = assemblyOverlay(model);
     for (const seg of sys.segments) {
       if (seg.role === 'drop') continue;
+      // the feed leg's first segment is replaced by the connector from the assembly's downstream end
+      if (model.feedSegmentId === seg.id && model.connector && model.connector.length >= 2) continue;
       const a = byId.get(seg.from);
       const b = byId.get(seg.to);
       if (!a || !b) continue;

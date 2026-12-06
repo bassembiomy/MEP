@@ -459,7 +459,7 @@ function systemChecks(r: SystemRiser, input: FireDesignInput): DesignCheck[] {
     detail:
       fvPrv.length === 0
         ? `${fvs.length} floor valve(s), highest static ${f1(maxFv)} psi, none above 175 psi: no floor PRV required`
-        : `${fvPrv.length} floor valve(s) above 175 psi static carry a PRV set ${FLOOR_PRV_SET_PSI} psi with a ½" relief valve set at 175 psi and inlet and outlet gauges: ${fvPrv.map((e) => `${e.tag} ${e.levelName} (${f1(e.staticPsi)} psi)`).join('; ')}`
+        : `${fvPrv.length} floor valve(s) above 175 psi static carry a PRV set ${FLOOR_PRV_SET_PSI} psi with a ½" relief valve set at 175 psi and inlet and outlet gauges: ${fvPrv.map((e) => `${e.tag} ${e.levelName} (${f1(e.staticPsi)} psi)`).join('; ')}. PRV loss in the floor valve demand is taken as swing-check equivalent length; use the selected PRV's published loss`
   });
   const maxDischarge = Math.max(...r.zones.map((z) => z.maxStaticPsi));
   checks.push({
