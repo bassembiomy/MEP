@@ -191,6 +191,11 @@ export interface PumpRoomNode {
 export interface DrawingAlignment {
   from: [{ x: number; y: number }, { x: number; y: number }];
   to: [{ x: number; y: number }, { x: number; y: number }];
+  /**
+   * Level drawing units per pump room drawing unit, fixed by the two drawings' units (never by the picked points, which
+   * would resize the room). Set by the model; absent = 1.
+   */
+  scale?: number;
 }
 
 export interface TankNode {

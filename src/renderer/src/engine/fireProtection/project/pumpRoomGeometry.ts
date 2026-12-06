@@ -16,14 +16,19 @@ export function normalizeCcw(flat: number[]): number[] {
   return signedArea(pts) < 0 ? ptsToFlat([...pts].reverse()) : [...flat];
 }
 
-/** Complex-number similarity z' = m·z + t from two point pairs; the identity when the points coincide. */
+/**
+ * Rotation + translation z' = m·z + t from two point pairs: the angle from the pairs' directions, the first pair pinned,
+ * |m| = the units ratio `a.scale` (never the picked distances, so the room keeps its real size). Identity when the
+ * points coincide.
+ */
 function similarity(a: DrawingAlignment): { mr: number; mi: number; tx: number; ty: number } | null {
   const fx = a.from[1].x - a.from[0].x, fy = a.from[1].y - a.from[0].y;
   const tx = a.to[1].x - a.to[0].x, ty = a.to[1].y - a.to[0].y;
-  const den = fx * fx + fy * fy;
-  if (den < 1e-18) return null;
-  const mr = (tx * fx + ty * fy) / den;
-  const mi = (ty * fx - tx * fy) / den;
+  if (Math.hypot(fx, fy) < 1e-9 || Math.hypot(tx, ty) < 1e-9) return null;
+  const ang = Math.atan2(ty, tx) - Math.atan2(fy, fx);
+  const k = a.scale && a.scale > 0 ? a.scale : 1;
+  const mr = k * Math.cos(ang);
+  const mi = k * Math.sin(ang);
   return { mr, mi, tx: a.to[0].x - (mr * a.from[0].x - mi * a.from[0].y), ty: a.to[0].y - (mi * a.from[0].x + mr * a.from[0].y) };
 }
 

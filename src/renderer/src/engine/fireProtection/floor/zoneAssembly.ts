@@ -795,14 +795,19 @@ function buildFor(p: FireProject, levelId: Id, systemId: Id): ZoneAssembly {
   return a;
 }
 
-/** ZCV-* checks of every floor control assembly of the project (the Checks tab). Empty without floor piping. */
-export function allZoneAssemblyChecks(p: FireProject): DesignCheck[] {
-  const out: DesignCheck[] = [];
+/** The same checks with the level whose drawing their `location` is in (a covered level has its owner's drawing). */
+export function allZoneAssemblyChecksByLevel(p: FireProject): { levelId: Id; check: DesignCheck }[] {
+  const out: { levelId: Id; check: DesignCheck }[] = [];
   for (const l of p.levels) {
     const owner = (l.typicalOf !== null ? p.levels.find((o) => o.id === l.typicalOf) : null) ?? l;
     const fp = owner.generated.floorPiping;
     if (!fp || owner.generated.stale) continue;
-    for (const s of fp.systems) out.push(...zoneValveAssembly(p, l.id, s.systemId).checks);
+    for (const s of fp.systems) for (const check of zoneValveAssembly(p, l.id, s.systemId).checks) out.push({ levelId: l.id, check });
   }
   return out;
+}
+
+/** ZCV-* checks of every floor control assembly of the project (the Checks tab). Empty without floor piping. */
+export function allZoneAssemblyChecks(p: FireProject): DesignCheck[] {
+  return allZoneAssemblyChecksByLevel(p).map((x) => x.check);
 }

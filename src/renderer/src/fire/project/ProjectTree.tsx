@@ -19,6 +19,7 @@ import {
 import { useShallow } from 'zustand/react/shallow'
 import { useFireProjectStore } from '../../store/fireProjectStore'
 import { useFireProtectionStore } from '../../store/fireProtectionStore'
+import { modeText, nfpaText, pumpRoomStatus } from './pumpRoomUi'
 import { resolveLevel } from '../../engine/fireProtection/project/fireProjectModel'
 import type {
   FireProject,
@@ -370,6 +371,8 @@ export const ProjectTree: React.FC = () => {
     })
   }
 
+  const prResult = useFireProtectionStore((s) => s.result)
+  const prStatus = useMemo(() => pumpRoomStatus(project, prResult), [project, prResult])
   const tankMaterial = useFireProtectionStore((s) =>
     project.tank && s.result ? s.result.tank.material : null
   )
@@ -622,11 +625,7 @@ export const ProjectTree: React.FC = () => {
           testId="tree-pumproom"
           depth={1}
           selected={selection.kind === 'pumpRoom' || selection.kind === 'pumpRoomRect'}
-          onSelect={() =>
-            project.pumpRoom.rect && project.pumpRoom.levelId
-              ? select({ kind: 'pumpRoomRect', levelId: project.pumpRoom.levelId })
-              : select({ kind: 'pumpRoom' })
-          }
+          onSelect={() => select({ kind: 'pumpRoom' })}
           onMenu={(e) => openMenu(e, { kind: 'pumpRoom' })}
           onAdd={(e) => openAddMenu(e, { kind: 'pumpRoom' })}
           addTitle="Add system to the pump room"
@@ -640,6 +639,14 @@ export const ProjectTree: React.FC = () => {
           >
             {rectLabel(project.pumpRoom.levelId, project.pumpRoom.rect)}
           </span>
+          {prStatus.designed && (
+            <span
+              className={`text-[10px] font-mono truncate ${prStatus.violations === 0 ? 'text-emerald-500' : 'text-red-400'}`}
+              data-testid="tree-pumproom-status"
+            >
+              {modeText(prStatus)} · {nfpaText(prStatus)}
+            </span>
+          )}
         </NodeRow>
         {project.tank && (
           <NodeRow

@@ -9,7 +9,7 @@
 import type { FireDesignResult, LayoutPose, PipeSegment2D, TankPlacement, ValveKind } from '../fpTypes';
 import type { FireProject, Id, Level, OverlayLayer, OverlayPrimitive, RectEdge, RectPlacement, SuctionRoute } from './fireProjectTypes';
 import { resolveLevel } from './fireProjectModel';
-import { alignMap, flatToPts, resolveEdge } from './pumpRoomGeometry';
+import { alignAngleDeg, alignInverse, alignMap, alignScale, flatToPts, resolveEdge } from './pumpRoomGeometry';
 import type { Pt } from '../pumpRoom/geom';
 import { givenSizeForEdge, poseFrame } from '../pumpRoom/pumpRoomFrame';
 
@@ -530,4 +530,74 @@ export function pumpRoomOverlay(p: FireProject, result: FireDesignResult): Overl
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// pump room workspace: the layout on the pump room drawing (sub-project 9 UI)
+// ---------------------------------------------------------------------------------------------
+
+/** Room frame (mm) ↔ pump room drawing units (the drawing the room polygon is drawn on; the level drawing when there is none). */
+export interface FrameDrawingMap {
+  levelId: Id;
+  /** Pump room drawing units per metre. */
+  unitsPerM: number;
+  /** Room frame mm → pump room drawing units. */
+  toDrawing: (xMm: number, yMm: number) => [number, number];
+  /** Pump room drawing units → room frame mm. */
+  fromDrawing: (x: number, y: number) => [number, number];
+}
+
+export function frameDrawingMap(p: FireProject, pose?: LayoutPose): FrameDrawingMap | null {
+  const f = roomFrame(p, pose);
+  if (!f) return null;
+  const al = p.pumpRoom.alignment;
+  const inv = alignInverse(al);
+  const fwd = alignMap(al);
+  return {
+    levelId: f.levelId,
+    unitsPerM: 1 / (f.mpu * alignScale(al)),
+    toDrawing: (x, y) => {
+      const q = f.to(x, y);
+      return inv([q.x, q.y]);
+    },
+    fromDrawing: (x, y) => {
+      const l = fwd([x, y]);
+      const dx = l[0] - f.origin.x;
+      const dy = l[1] - f.origin.y;
+      return [(dx * f.ex.x + dy * f.ex.y) * f.mpu * 1000, (dx * f.ey.x + dy * f.ey.y) * f.mpu * 1000];
+    }
+  };
+}
+
+/**
+ * The pump room / tank overlay of the pump room level, mapped from level drawing units onto the pump room drawing
+ * (the inverse of the alignment). Symbol sizes stay in metres: scale them with `unitsPerM`.
+ */
+export function pumpRoomDrawingOverlay(p: FireProject, result: FireDesignResult): { prims: OverlayPrimitive[]; unitsPerM: number } | null {
+  const m = frameDrawingMap(p, result.room.pose);
+  if (!m) return null;
+  const al = p.pumpRoom.alignment;
+  const inv = alignInverse(al);
+  const s = alignScale(al) || 1;
+  const rot = alignAngleDeg(al);
+  const flat = (pts: number[]): number[] => {
+    const out: number[] = [];
+    for (let i = 0; i + 1 < pts.length; i += 2) out.push(...inv([pts[i], pts[i + 1]]));
+    return out;
+  };
+  const prims: OverlayPrimitive[] = [];
+  for (const o of pumpRoomOverlay(p, result)) {
+    if (o.levelId !== m.levelId) continue;
+    const q: OverlayPrimitive = { ...o };
+    if (o.points) q.points = flat(o.points);
+    if (o.center) {
+      const c = inv([o.center.x, o.center.y]);
+      q.center = { x: c[0], y: c[1] };
+    }
+    if (o.radius !== undefined) q.radius = o.radius / s;
+    if (o.height !== undefined) q.height = o.height / s;
+    if (o.rotationDeg !== undefined) q.rotationDeg = o.rotationDeg - rot;
+    prims.push(q);
+  }
+  return { prims, unitsPerM: m.unitsPerM };
 }

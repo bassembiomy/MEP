@@ -18,6 +18,7 @@ import { defaultRoutingSettings } from '../../engine/fireProtection/project/fire
 import { useLevelEditState } from './levelEditState'
 import { ConfirmDialog, inputCls } from './Dialogs'
 import { StatusGlyph } from './ProjectTree'
+import { PumpRoomWorkspace } from './PumpRoomWorkspace'
 
 const Card: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <div className="bg-neutral-900 border border-neutral-850 rounded-2xl p-4 flex flex-col gap-3">
@@ -414,8 +415,8 @@ export const ProjectPane: React.FC = () => {
   const { selection, project } = useFireProjectStore(
     useShallow((s) => ({ selection: s.selection, project: s.project }))
   )
-  if (selection.kind === 'pumpRoom' || (selection.kind === 'system' && !selection.levelId))
-    return <PumpRoomView />
+  if (selection.kind === 'pumpRoom') return <PumpRoomWorkspace />
+  if (selection.kind === 'system' && !selection.levelId) return <PumpRoomView />
   if (
     selection.kind !== 'project' &&
     selection.levelId &&

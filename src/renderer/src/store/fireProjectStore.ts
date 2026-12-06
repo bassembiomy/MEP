@@ -8,6 +8,8 @@ import { useFireProtectionStore } from './fireProtectionStore'
 import type { FireDesignInput } from '../engine/fireProtection/fpTypes'
 import type {
   BuildingInfo,
+  DrawingAlignment,
+  EquipmentOverride,
   FireProject,
   FireSystem,
   Id,
@@ -35,6 +37,10 @@ import {
 import { parseDxfText } from '../engine/dxfParser'
 import { parseDwgBuffer } from '../engine/dwgParser'
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO'
+import {
+  roomPolygonUnits,
+  tankPolygonUnits
+} from '../engine/fireProtection/project/pumpRoomPlacement'
 import { upgradeGeneratedData } from '../engine/fireProtection/project/upgradeGenerated'
 
 export type SelectionKind =
@@ -55,6 +61,28 @@ export type FireTool =
   | 'calibrate'
   | 'pumproom'
   | 'tank'
+  /** Pick the two alignment points on the level (the pump room drawing's two points are already picked). */
+  | 'align'
+
+/** Tools of the pump room workspace. */
+export type PrTool = 'select' | 'room' | 'tank' | 'wall' | 'align'
+
+/** Alignment of the pump room drawing in progress: two points here, then two on the level. */
+export interface AlignDraft {
+  from: { x: number; y: number }[]
+  to: { x: number; y: number }[]
+}
+
+/** The level the pump room is on: the drawn one, else the user's choice, else the level of the pump room floor / the lowest level. */
+export function pumpRoomLevelId(project: FireProject, choice: Id | null): Id | null {
+  if (project.pumpRoom.levelId) return project.pumpRoom.levelId
+  const owners = project.levels.filter((l) => l.typicalOf === null)
+  if (choice && owners.some((l) => l.id === choice)) return choice
+  const ffl = project.building.pumpRoomFloorElevationM
+  const byElev =
+    ffl !== null && ffl !== undefined ? owners.find((l) => l.elevationM === ffl) : undefined
+  return (byElev ?? owners.find((l) => l.drawing) ?? owners[0])?.id ?? null
+}
 
 interface FireProjectState {
   project: FireProject
@@ -63,6 +91,44 @@ interface FireProjectState {
   filePath: string | null
   dirty: boolean
   lastError: string | null
+
+  // ── pump room workspace (sub-project 9) ──
+  prTool: PrTool
+  /** Equipment tag selected on the pump room canvas. */
+  prSelected: string | null
+  /** Level chosen for the pump room before it is drawn. */
+  prLevelChoice: Id | null
+  alignDraft: AlignDraft | null
+  /** Snapshots of `pumpRoom.overrides` before each edit (Ctrl+Z). */
+  overrideHistory: Record<string, EquipmentOverride>[]
+  /** Pump room canvas: centre on a point of the room frame (mm); `nonce` makes repeated requests distinct. */
+  pumpFocus: { xMm: number; yMm: number; nonce: number } | null
+  /** Level canvas: centre on a point of a level (drawing units). */
+  levelFocus: { levelId: Id; x: number; y: number; nonce: number } | null
+
+  setPrTool: (t: PrTool) => void
+  setPrSelected: (tag: string | null) => void
+  setPrLevelChoice: (id: Id | null) => void
+  setAlignDraft: (d: AlignDraft | null) => void
+  importPumpRoomDrawing: (file: File) => Promise<void>
+  removePumpRoomDrawing: () => void
+  setPumpRoomAlignment: (a: DrawingAlignment | null) => void
+  /** Draw the pump room polygon (flat, pump room drawing units) on the pump room level. */
+  setPumpRoomPolygon: (polygon: number[], levelId?: Id) => void
+  setTankPolygon: (polygon: number[]) => void
+  setTankWallEdge: (edge: 'auto' | number) => void
+  /** Move / rotate equipment (null removes the override); `record` false while dragging. */
+  setEquipmentOverride: (tag: string, o: EquipmentOverride | null) => void
+  resetEquipmentOverrides: () => void
+  undoOverride: () => void
+  /** Rotate the selected equipment 90 degrees about its centre. */
+  rotatePrSelected: () => void
+  /** Drop the override of the selected equipment. */
+  resetPrSelected: () => void
+  /** Fit the NFPA 20 layout again (drops the stored pose). */
+  refitPumpRoom: () => void
+  showPumpRoomAt: (xMm: number, yMm: number) => void
+  showLevelAt: (levelId: Id, x: number, y: number) => void
 
   select: (s: Selection) => void
   setTool: (t: FireTool) => void
@@ -254,6 +320,117 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
     filePath: null,
     dirty: false,
     lastError: null,
+    prTool: 'select',
+    prSelected: null,
+    prLevelChoice: null,
+    alignDraft: null,
+    overrideHistory: [],
+    pumpFocus: null,
+    levelFocus: null,
+
+    setPrTool: (prTool) =>
+      set({ prTool, alignDraft: prTool === 'align' ? get().alignDraft : null }),
+    setPrSelected: (prSelected) => set({ prSelected }),
+    setPrLevelChoice: (prLevelChoice) => set({ prLevelChoice }),
+    setAlignDraft: (alignDraft) => set({ alignDraft }),
+    importPumpRoomDrawing: async (file) => {
+      try {
+        const lower = file.name.toLowerCase()
+        const isDwg = lower.endsWith('.dwg')
+        if (!isDwg && !lower.endsWith('.dxf')) {
+          throw new Error('Choose a .dxf or .dwg drawing file.')
+        }
+        const parsed = isDwg
+          ? await parseDwgBuffer(new Uint8Array(await file.arrayBuffer()))
+          : parseDxfText(await file.text())
+        if (parsed.entities.length === 0)
+          throw new Error('The drawing contains no supported entities.')
+        apply((p) =>
+          M.setPumpRoomDrawing(p, {
+            fileName: file.name,
+            sourceFormat: isDwg ? 'dwg' : 'dxf',
+            entities: parsed.entities,
+            layers: buildLayers(parsed.entities),
+            insUnits: parsed.insUnits ?? null
+          })
+        )
+      } catch (e) {
+        set({ lastError: `Could not import the pump room drawing: ${errMsg(e)}` })
+      }
+    },
+    removePumpRoomDrawing: () => {
+      apply((p) => M.setPumpRoomDrawing(p, null))
+    },
+    setPumpRoomAlignment: (a) => {
+      if (apply((p) => M.setPumpRoomAlignment(p, a))) set({ alignDraft: null })
+    },
+    setPumpRoomPolygon: (polygon, levelId) => {
+      const lid = levelId ?? pumpRoomLevelId(get().project, get().prLevelChoice)
+      if (!lid) {
+        set({ lastError: 'Add a level with a drawing first; the pump room is placed on a level.' })
+        return
+      }
+      if (apply((p) => M.setPumpRoomPolygon(p, lid, polygon)))
+        set({ overrideHistory: [], prSelected: null, prTool: 'select' })
+    },
+    setTankPolygon: (polygon) => {
+      // the stored pose belongs to the old tank position: the layout is fitted again
+      if (
+        apply((p) => {
+          const next = M.setTankPolygon(p, polygon)
+          return next.pumpRoom.layoutPose ? M.updatePumpRoom(next, { layoutPose: null }) : next
+        })
+      )
+        set({ prTool: 'select' })
+    },
+    setTankWallEdge: (edge) => {
+      apply((p) => M.updatePumpRoom(p, { tankWallEdge: edge }))
+    },
+    setEquipmentOverride: (tag, o) => {
+      const before = get().project.pumpRoom.overrides
+      if (apply((p) => M.setEquipmentOverride(p, tag, o)))
+        set((s) => ({ overrideHistory: [...s.overrideHistory, before].slice(-100) }))
+    },
+    resetEquipmentOverrides: () => {
+      const before = get().project.pumpRoom.overrides
+      if (Object.keys(before).length === 0) return
+      if (apply((p) => M.resetEquipmentOverrides(p)))
+        set((s) => ({ overrideHistory: [...s.overrideHistory, before].slice(-100) }))
+    },
+    undoOverride: () => {
+      const hist = get().overrideHistory
+      if (hist.length === 0) return
+      const prev = hist[hist.length - 1]
+      if (apply((p) => ({ ...p, pumpRoom: { ...p.pumpRoom, overrides: { ...prev } } })))
+        set({ overrideHistory: hist.slice(0, -1) })
+    },
+    rotatePrSelected: () => {
+      const tag = get().prSelected
+      if (!tag || /^(DOOR|LVR)-\d+$/.test(tag)) return
+      const cur = get().project.pumpRoom.overrides[tag] ?? { dxMm: 0, dyMm: 0, rotDeg: 0 }
+      get().setEquipmentOverride(tag, {
+        ...cur,
+        rotDeg: ((cur.rotDeg + 90) % 360) as EquipmentOverride['rotDeg']
+      })
+    },
+    resetPrSelected: () => {
+      const tag = get().prSelected
+      if (tag && get().project.pumpRoom.overrides[tag]) get().setEquipmentOverride(tag, null)
+    },
+    refitPumpRoom: () => {
+      apply((p) => M.updatePumpRoom(p, { layoutPose: null }))
+    },
+    showPumpRoomAt: (xMm, yMm) => {
+      useFireProtectionStore.getState().setActiveView('project')
+      set({ selection: { kind: 'pumpRoom' }, pumpFocus: { xMm, yMm, nonce: Date.now() } })
+    },
+    showLevelAt: (levelId, x, y) => {
+      useFireProtectionStore.getState().setActiveView('project')
+      set({
+        selection: { kind: 'level', levelId },
+        levelFocus: { levelId, x, y, nonce: Date.now() }
+      })
+    },
 
     select: (selection) => set({ selection }),
     setTool: (tool) => set({ tool }),
@@ -267,7 +444,12 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
         selection: { kind: 'project' },
         tool: 'select',
         filePath: null,
-        lastError: null
+        lastError: null,
+        prTool: 'select',
+        prSelected: null,
+        prLevelChoice: null,
+        alignDraft: null,
+        overrideHistory: []
       })
       syncResolver(project)
       set({ dirty: false })
@@ -559,7 +741,12 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
           selection: { kind: 'project' },
           tool: 'select',
           filePath: res.path ?? null,
-          lastError: null
+          lastError: null,
+          prTool: 'select',
+          prSelected: null,
+          prLevelChoice: null,
+          alignDraft: null,
+          overrideHistory: []
         })
         syncResolver(project)
         useFireProtectionStore.getState().replaceProjectSettings(settings)
@@ -575,5 +762,51 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
 useFireProtectionStore.subscribe((s, prev) => {
   if (s.input !== prev.input && !useFireProjectStore.getState().dirty) {
     useFireProjectStore.setState({ dirty: true })
+  }
+})
+
+/** The result was designed from the pump room outline the project holds now (not a stale result). */
+function resultMatchesPumpRoom(
+  project: FireProject,
+  outline: NonNullable<FireDesignInput['pumpRoomOutline']>
+): boolean {
+  const poly = roomPolygonUnits(project)
+  const lid = project.pumpRoom.levelId
+  if (!poly || !lid) return false
+  const l = project.levels.find((x) => x.id === lid)
+  if (!l) return false
+  let mpu = 0.001
+  try {
+    mpu = M.resolveLevel(project, lid).drawing?.metresPerUnit ?? 0.001
+  } catch {
+    /* default scale */
+  }
+  const mm = mpu * 1000
+  if (outline.polygonMm.length !== poly.length) return false
+  for (let i = 0; i < poly.length; i++) {
+    if (Math.abs(outline.polygonMm[i][0] - poly[i][0] * mm) > 0.5) return false
+    if (Math.abs(outline.polygonMm[i][1] - poly[i][1] * mm) > 0.5) return false
+  }
+  if (outline.tankWallEdge !== project.pumpRoom.tankWallEdge) return false
+  const tank = tankPolygonUnits(project)
+  if ((outline.tankPolygonMm?.length ?? 0) !== (tank?.length ?? 0)) return false
+  return JSON.stringify(outline.overrides) === JSON.stringify(project.pumpRoom.overrides)
+}
+
+// The fitter's pose is stored on the pump room the first time (the layout then stays put until Re-fit or a new polygon).
+useFireProtectionStore.subscribe((s, prev) => {
+  if (s.result === prev.result || !s.result) return
+  const st = useFireProjectStore.getState()
+  const pr = st.project.pumpRoom
+  const pose = s.result.room.pose
+  const outline = s.result.input.pumpRoomOutline
+  if (!pose || !outline || pr.layoutPose || !pr.roomPolygon) return
+  if (!resultMatchesPumpRoom(st.project, outline)) return
+  try {
+    const next = M.updatePumpRoom(st.project, { layoutPose: pose })
+    useFireProjectStore.setState({ project: next })
+    syncResolver(next)
+  } catch {
+    // finished project: the pose stays unstored
   }
 })

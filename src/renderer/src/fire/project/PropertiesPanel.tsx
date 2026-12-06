@@ -18,6 +18,7 @@ import type {
 import { btnGhost, inputCls } from './Dialogs'
 import { CommitInput, Field } from './propFields'
 import { PumpRoomRectProps, TankProps } from './PumpRoomTankProps'
+import { PumpRoomProps } from './PumpRoomProps'
 import { RoomHeadsProps } from './RoomHeadsProps'
 import { RoomAgentProps } from './RoomAgentProps'
 import { LevelRiserProps } from './LevelRiserProps'
@@ -137,13 +138,7 @@ export const PropertiesPanel: React.FC = () => {
       </div>
     )
   } else if (selection.kind === 'pumpRoom') {
-    const n = project.pumpRoom.systems.length
-    body = (
-      <div className="text-[11px] text-neutral-400">
-        Pump room - {n} system{n === 1 ? '' : 's'}. The pump room layout is designed in the next
-        stage.
-      </div>
-    )
+    body = <PumpRoomProps />
   } else if (selection.kind === 'pumpRoomRect') {
     body = <PumpRoomRectProps />
   } else if (selection.kind === 'tank') {

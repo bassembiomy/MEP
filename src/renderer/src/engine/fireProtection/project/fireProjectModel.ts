@@ -669,7 +669,11 @@ function levelMpu(p: P, levelId: Id): number {
  * (the automatic edge when 'auto'), mapped to level coordinates through the alignment, and the tank's bounding rectangle in
  * the same frame. The legacy tank wall of the derived rect is edge 3 (its own tank wall edge frame).
  */
-function rederive(p: P): P {
+function rederive(p0: P): P {
+  const sc = alignUnitsScale(p0);
+  const p: P = p0.pumpRoom.alignment && (p0.pumpRoom.alignment.scale ?? 1) !== (sc ?? 1)
+    ? { ...p0, pumpRoom: { ...p0.pumpRoom, alignment: { ...p0.pumpRoom.alignment, scale: sc } } }
+    : p0;
   const pr = p.pumpRoom;
   const t = p.tank;
   const tankLevelId = pr.levelId ?? t?.levelId;
@@ -760,6 +764,15 @@ export function setPumpRoomAlignment(p: P, a: DrawingAlignment | null): P {
   guardProjectOpen(p);
   const alignment = a ? { from: [{ ...a.from[0] }, { ...a.from[1] }] as DrawingAlignment['from'], to: [{ ...a.to[0] }, { ...a.to[1] }] as DrawingAlignment['to'] } : null;
   return rederive({ ...p, pumpRoom: { ...p.pumpRoom, alignment } });
+}
+
+/** Units ratio of the alignment: level drawing units per pump room drawing unit (1 when either drawing is unknown). */
+function alignUnitsScale(p: P): number | undefined {
+  const pr = p.pumpRoom;
+  if (!pr.alignment || !pr.drawing) return undefined;
+  const lid = pr.levelId ?? p.levels.find((l) => l.drawing)?.id;
+  if (!lid) return undefined;
+  return pr.drawing.metresPerUnit / levelMpu(p, lid);
 }
 
 /** Move / rotate one piece of equipment (key = its tag); null removes the override. */

@@ -324,6 +324,9 @@ const auto = design(lp.p).room;
   const rc = rectCorners(p.pumpRoom.rect!, 0.001);
   assert(flatToPts(mapped).every(([x, y]) => insideOrWithin(x, y, rc, 1)), 'derived rect (level coords) holds the mapped polygon');
   assert(near(Math.abs(polygonArea(rc)), 8000 * 14000, 100), 'derived rect = bounding rect along the tank wall');
+  // imprecise picks (1.5 m apart on the level vs 1 m on the pump room drawing) rotate and shift, never resize the room
+  const sloppy = setPumpRoomAlignment(p, { from: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], to: [{ x: 50000, y: 20000 }, { x: 50000, y: 21500 }] });
+  assert(near(Math.abs(polygonArea(rectCorners(sloppy.pumpRoom.rect!, 0.001))), 8000 * 14000, 100), 'alignment scale comes from the drawing units, not the picks');
   const input = treeToFireInput(p);
   assert(near(input.givenTank!.footprintAreaM2!, 9.6 * 14, 0.01), `tank plan area from the polygon (${input.givenTank!.footprintAreaM2})`);
   const res = design(p);

@@ -9,7 +9,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Circle, Layer, Line, Shape, Stage, Text } from 'react-konva'
 import { useShallow } from 'zustand/react/shallow'
-import { useFireProjectStore } from '../../store/fireProjectStore'
+import { pumpRoomLevelId, useFireProjectStore } from '../../store/fireProjectStore'
 import { useFireProtectionStore } from '../../store/fireProtectionStore'
 import { pumpRoomOverlay, rectCorners } from '../../engine/fireProtection/project/pumpRoomPlacement'
 import { floorPipingOverlay } from '../../engine/fireProtection/floor/floorPipingOverlay'
@@ -18,9 +18,9 @@ import { agentOverlay } from '../../engine/fireProtection/agent/agentOverlay'
 import { feedMainOverlay } from '../../engine/fireProtection/routing/feedMainOverlay'
 import { obstacleOverlay } from '../../engine/fireProtection/routing/obstacleOverlay'
 import { autoRiserPoint } from '../../engine/fireProtection/floor/riserPlacement'
-import { FLOOR_OVERLAY_COLOR } from './floorLayers'
-import { expandInsert } from '../../engine/fireProtection/drawing/symbolLibrary'
-import type { DrawEntity } from '../../engine/fireProtection/drawing/drawingTypes'
+import { allZoneAssemblyChecksByLevel } from '../../engine/fireProtection/floor/zoneAssembly'
+import { DrawingShapes, OverlayShapes, OverlayTexts } from './overlayRender'
+import { entityBounds, groupOverlay, symbolTextsOf } from './overlayModel'
 import { findRoomType } from '../../engine/fireProtection/project/roomTypes'
 import {
   pointInPolygon,
@@ -28,11 +28,9 @@ import {
   polygonAreaM2,
   polygonBounds
 } from '../../engine/fireProtection/project/levelGeometry'
-import type { DxfEntity } from '../../store/projectStore'
 import type { HazardClass } from '../../engine/fireProtection/fpTypes'
 import type {
   Id,
-  OverlayLayer,
   OverlayPrimitive,
   RectPlacement,
   Room,
@@ -43,43 +41,6 @@ import { useLevelEditState } from './levelEditState'
 import { ConfirmDialog, ValueDialog } from './Dialogs'
 
 const SNAP_PX = 8
-const OVERLAY_COLOR: Record<OverlayLayer, string> = {
-  'FP-ROOM': '#f5f5f5',
-  'FP-EQUIP': '#fb923c',
-  'FP-PIPE-SUCTION': '#3b82f6',
-  'FP-PIPE-DISCHARGE': '#ef4444',
-  'FP-PIPE-TEST': '#22c55e',
-  'FP-PIPE-DRAIN': '#22d3ee',
-  'FP-PIPE-SENSING': '#facc15',
-  'FP-VALVE': '#e879f9',
-  'FP-TANK': '#38bdf8',
-  'FP-DIM': '#9ca3af',
-  'FP-MIN': '#ef4444',
-  'FP-SPKR': '#fb923c',
-  'FP-PIPE-MAIN': '#ef4444',
-  'FP-PIPE-BRANCH': '#f97316',
-  'FP-REMOTE': '#f43f5e',
-  'FP-SIZE': '#fde68a',
-  'FP-CHECK': '#ff2d2d',
-  'FP-STANDPIPE': '#ef4444',
-  'FP-AGENT': '#a3e635',
-  'FP-FEED': '#ef4444',
-  'FP-OBST': '#6b7280',
-  ...FLOOR_OVERLAY_COLOR
-}
-const OVERLAY_FILL: Partial<Record<OverlayLayer, string>> = {
-  'FP-SPKR': '#fb923c66',
-  // 25 % fill for the remote area
-  'FP-REMOTE': '#f43f5e40'
-}
-const OVERLAY_WIDTH: Partial<Record<OverlayLayer, number>> = {
-  'FP-MIN': 1.8,
-  'FP-PIPE-MAIN': 2.4,
-  'FP-PIPE-BRANCH': 1.6,
-  'FP-CHECK': 2.2,
-  'FP-STANDPIPE': 2.0,
-  'FP-FEED': 3.0
-}
 const RISER_COLOR = '#e879f9'
 /** Smallest overlay text height: 150 mm in drawing units (× 1 / metresPerUnit). */
 const MIN_TEXT_M = 0.15
@@ -130,34 +91,6 @@ interface View {
   /** Screen position of the world origin; screen y = y0 - worldY * zoom (y axis flipped). */
   x: number
   y: number
-}
-
-function entityBounds(
-  entities: DxfEntity[]
-): { minX: number; minY: number; maxX: number; maxY: number } | null {
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  const add = (x: number, y: number): void => {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return
-    if (x < minX) minX = x
-    if (x > maxX) maxX = x
-    if (y < minY) minY = y
-    if (y > maxY) maxY = y
-  }
-  for (const e of entities) {
-    if (e.type === 'LINE') {
-      add(e.x ?? 0, e.y ?? 0)
-      add(e.points?.[0] ?? 0, e.points?.[1] ?? 0)
-    } else if ((e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') && e.points) {
-      for (let i = 0; i + 1 < e.points.length; i += 2) add(e.points[i], e.points[i + 1])
-    } else if ((e.type === 'CIRCLE' || e.type === 'ARC') && typeof e.radius === 'number') {
-      add((e.x ?? 0) - e.radius, (e.y ?? 0) - e.radius)
-      add((e.x ?? 0) + e.radius, (e.y ?? 0) + e.radius)
-    }
-  }
-  return minX <= maxX ? { minX, minY, maxX, maxY } : null
 }
 
 function polygonCentroid(poly: number[]): Vec {
@@ -231,6 +164,11 @@ export const FireLevelCanvas: React.FC<{
     moveHead,
     removeHead,
     setRiserPoint,
+    alignDraft,
+    setAlignDraft,
+    setPumpRoomAlignment,
+    levelFocus,
+    prLevelChoice,
     project
   } = useFireProjectStore(
     useShallow((s) => ({
@@ -256,6 +194,11 @@ export const FireLevelCanvas: React.FC<{
       moveHead: s.moveHead,
       removeHead: s.removeHead,
       setRiserPoint: s.setRiserPoint,
+      alignDraft: s.alignDraft,
+      setAlignDraft: s.setAlignDraft,
+      setPumpRoomAlignment: s.setPumpRoomAlignment,
+      levelFocus: s.levelFocus,
+      prLevelChoice: s.prLevelChoice,
       project: s.project
     }))
   )
@@ -325,50 +268,27 @@ export const FireLevelCanvas: React.FC<{
       return null
     }
   }, [project, levelId, stairs.length])
-  const overlayShapes = useMemo(() => {
-    const m = new Map<
-      string,
-      { layer: OverlayLayer; dashed: boolean; prims: OverlayPrimitive[]; symbols: DrawEntity[] }
-    >()
-    for (const p of overlay) {
-      if (p.kind === 'text') continue
-      const key = `${p.layer}|${p.dashed ? 1 : 0}`
-      let g = m.get(key)
-      if (!g) {
-        g = { layer: p.layer, dashed: !!p.dashed, prims: [], symbols: [] }
-        m.set(key, g)
-      }
-      if (p.kind === 'symbol') {
-        // library block expanded to plain entities in level units (scale = metres per symbol unit / metres per level unit)
-        if (p.block && p.center && p.sizeM && mpu > 0) {
-          try {
-            g.symbols.push(
-              ...expandInsert({
-                kind: 'insert',
-                layer: p.layer,
-                block: p.block,
-                x: p.center.x,
-                y: p.center.y,
-                rotationDeg: p.rotationDeg ?? 0,
-                scale: p.sizeM / mpu,
-                attrs: p.attrs ?? {}
-              })
-            )
-          } catch {
-            // unknown block: draw nothing
-          }
-        }
-      } else g.prims.push(p)
+  const overlayShapes = useMemo(() => groupOverlay(overlay, mpu > 0 ? 1 / mpu : 0), [overlay, mpu])
+  const symbolTexts = useMemo(() => symbolTextsOf(overlayShapes), [overlayShapes])
+
+  /** Failed zone control valve assembly checks (ZCV-*) of this level, numbered, at their location. */
+  const zcvMarks = useMemo(() => {
+    try {
+      return allZoneAssemblyChecksByLevel(project)
+        .filter((x) => x.levelId === levelId && x.check.status === 'fail' && x.check.location)
+        .map((x, i) => ({
+          n: i + 1,
+          id: x.check.id,
+          x: x.check.location!.x,
+          y: x.check.location!.y
+        }))
+    } catch {
+      return []
     }
-    return [...m.entries()]
-  }, [overlay, mpu])
-  /** Text of the expanded symbols (block text such as FS / PG, and visible attributes), drawn in screen space. */
-  const symbolTexts = useMemo(() => {
-    const out: { layer: OverlayLayer; e: Extract<DrawEntity, { kind: 'text' }> }[] = []
-    for (const [, g] of overlayShapes)
-      for (const e of g.symbols) if (e.kind === 'text') out.push({ layer: g.layer, e })
-    return out
-  }, [overlayShapes])
+  }, [project, levelId])
+  /** Aligning the pump room drawing: the two points on this (the pump room) level. */
+  const aligning =
+    tool === 'align' && !!alignDraft && levelId === pumpRoomLevelId(project, prLevelChoice)
 
   const containerRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -457,6 +377,25 @@ export const FireLevelCanvas: React.FC<{
     if (ready) fit()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, levelId, drawing?.entities, fitSignal])
+
+  // Centre on a point asked by the Checks tab (a zone control valve assembly violation).
+  const focusDone = useRef(0)
+  useEffect(() => {
+    if (
+      !ready ||
+      !levelFocus ||
+      levelFocus.levelId !== levelId ||
+      levelFocus.nonce === focusDone.current
+    )
+      return
+    focusDone.current = levelFocus.nonce
+    const zoom = Math.min(size.width, size.height) / (8 / mpu)
+    setView({
+      zoom,
+      x: size.width / 2 - levelFocus.x * zoom,
+      y: size.height / 2 + levelFocus.y * zoom
+    })
+  }, [ready, levelFocus, levelId, size, mpu])
 
   // Reset transient drawing state when the level or tool changes (adjusting state during render).
   const scopeKey = `${levelId}|${tool}`
@@ -681,6 +620,24 @@ export const FireLevelCanvas: React.FC<{
     if (e.button !== 0) return
     const w = toWorld(p.x, p.y)
 
+    if (tool === 'align') {
+      if (!aligning || !alignDraft) return
+      const { pt } = snap(w, [])
+      const to = [...alignDraft.to, pt]
+      if (to.length < 2) {
+        setAlignDraft({ ...alignDraft, to })
+        return
+      }
+      if (Math.hypot(to[1].x - to[0].x, to[1].y - to[0].y) < 1e-9) return
+      setPumpRoomAlignment({
+        from: [alignDraft.from[0], alignDraft.from[1]],
+        to: [to[0], to[1]]
+      })
+      setTool('select')
+      select({ kind: 'pumpRoom' })
+      return
+    }
+
     if (isPolyTool) {
       if (!canEdit) return
       const { pt } = snap(w, otherPolys().concat([draft]))
@@ -839,7 +796,9 @@ export const FireLevelCanvas: React.FC<{
       setDrag({ ...dg, poly, moved: true })
       return
     }
-    if (tool === 'pumproom' || tool === 'tank' || tool === 'fdc') {
+    if (tool === 'align') {
+      setCursor(snap(w, []))
+    } else if (tool === 'pumproom' || tool === 'tank' || tool === 'fdc') {
       setCursor(snap(w, otherPolys()))
     } else if (isPolyTool || tool === 'calibrate') {
       setCursor(snap(w, tool === 'calibrate' ? [] : otherPolys().concat([draft])))
@@ -897,6 +856,7 @@ export const FireLevelCanvas: React.FC<{
       setDrag(null)
       setHeadDrag(null)
       setRiserDrag(null)
+      if (tool === 'align') setAlignDraft(null)
       if (tool !== 'select') setTool('select')
       return
     }
@@ -950,39 +910,6 @@ export const FireLevelCanvas: React.FC<{
 
   // ------------------------------------------------------------------ rendering
   const lw = 1 / view.zoom
-  const layerColors = useMemo(() => {
-    const m = new Map<string, string>()
-    for (const l of drawing?.layers ?? []) m.set(l.name, l.color ?? '#94a3b8')
-    return m
-  }, [drawing])
-
-  const geometryByLayer = useMemo(() => {
-    const m = new Map<string, DxfEntity[]>()
-    if (!drawing) return m
-    for (const e of drawing.entities) {
-      if (e.type === 'TEXT' || e.type === 'MTEXT') continue
-      const name = e.layer || '0'
-      if (hiddenLayers.has(name)) continue
-      const arr = m.get(name)
-      if (arr) arr.push(e)
-      else m.set(name, [e])
-    }
-    return m
-  }, [drawing, hiddenLayers])
-
-  const textEntities = useMemo(
-    () =>
-      drawing
-        ? drawing.entities.filter(
-            (e) =>
-              (e.type === 'TEXT' || e.type === 'MTEXT') &&
-              e.text &&
-              !hiddenLayers.has(e.layer || '0')
-          )
-        : [],
-    [drawing, hiddenLayers]
-  )
-
   const roomShape = (r: Room, poly: number[], selected: boolean): React.ReactNode => {
     const special = r.protection === 'clean-agent-fm200' || r.protection === 'co2'
     return (
@@ -1108,27 +1035,32 @@ export const FireLevelCanvas: React.FC<{
         ? 'default'
         : 'crosshair'
 
-  const hint = isPolyTool
-    ? draft.length === 0
-      ? `Click to place the first ${tool === 'nogo' ? 'no-go area' : tool} vertex. Snaps to drawing endpoints.`
-      : 'Click more vertices - double-click, Enter or click the first point to close - Esc cancels.'
-    : tool === 'calibrate'
-      ? calPts.length === 0
-        ? 'Click the first point of a known distance.'
-        : 'Click the second point.'
-      : tool === 'fdc'
-        ? 'Click where the fire department connection is (snaps to drawing endpoints) - Esc cancels.'
-        : tool === 'pumproom' || tool === 'tank'
-          ? rectPts.length === 0
-            ? `Click the first corner of the ${tool === 'tank' ? 'tank' : 'pump room'}. Snaps to drawing endpoints.`
-            : rectPts.length === 1
-              ? 'Click along one wall (sets the angle and the length).'
-              : 'Click on the opposite side (sets the width) - Esc cancels.'
-          : tool === 'sprinkler'
-            ? 'Select a sprinkler room, then click inside it to add a head; drag a head to move it; Delete removes the selected head. Drag the magenta riser handle inside a stair to place the floor valve.'
-            : tool === 'select'
-              ? 'Click a room, stair, the pump room or the tank to select it; drag its vertices; Delete removes it. Wheel zooms, middle-mouse / Space drags.'
-              : 'Drag to pan, wheel to zoom.'
+  const hint =
+    tool === 'align'
+      ? !aligning
+        ? 'Align the pump room drawing: open the pump room level, then pick the same two points here (Esc cancels).'
+        : `Pump room drawing alignment: click point ${(alignDraft?.to.length ?? 0) + 1} of 2 - the same point you picked on the pump room drawing. Snaps to drawing endpoints. Esc cancels.`
+      : isPolyTool
+        ? draft.length === 0
+          ? `Click to place the first ${tool === 'nogo' ? 'no-go area' : tool} vertex. Snaps to drawing endpoints.`
+          : 'Click more vertices - double-click, Enter or click the first point to close - Esc cancels.'
+        : tool === 'calibrate'
+          ? calPts.length === 0
+            ? 'Click the first point of a known distance.'
+            : 'Click the second point.'
+          : tool === 'fdc'
+            ? 'Click where the fire department connection is (snaps to drawing endpoints) - Esc cancels.'
+            : tool === 'pumproom' || tool === 'tank'
+              ? rectPts.length === 0
+                ? `Click the first corner of the ${tool === 'tank' ? 'tank' : 'pump room'}. Snaps to drawing endpoints.`
+                : rectPts.length === 1
+                  ? 'Click along one wall (sets the angle and the length).'
+                  : 'Click on the opposite side (sets the width) - Esc cancels.'
+              : tool === 'sprinkler'
+                ? 'Select a sprinkler room, then click inside it to add a head; drag a head to move it; Delete removes the selected head. Drag the magenta riser handle inside a stair to place the floor valve.'
+                : tool === 'select'
+                  ? 'Click a room, stair, the pump room or the tank to select it; drag its vertices; Delete removes it. Wheel zooms, middle-mouse / Space drags.'
+                  : 'Drag to pan, wheel to zoom.'
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -1141,6 +1073,8 @@ export const FireLevelCanvas: React.FC<{
           0
         )}
         data-nogos={noGos.length}
+        data-zcv-markers={zcvMarks.length}
+        data-aligning={aligning ? 1 : undefined}
         data-fdc={manualFdc ? 'manual' : undefined}
         data-riser={
           riserPt
@@ -1168,67 +1102,12 @@ export const FireLevelCanvas: React.FC<{
         {ready && (
           <Stage width={size.width} height={size.height} listening={false}>
             <Layer listening={false} x={view.x} y={view.y} scaleX={view.zoom} scaleY={-view.zoom}>
-              {[...geometryByLayer.entries()].map(([name, ents]) => (
-                <Shape
-                  key={`g-${name}`}
-                  listening={false}
-                  stroke={layerColors.get(name) ?? '#94a3b8'}
-                  strokeWidth={lw}
-                  opacity={0.6}
-                  sceneFunc={(ctx, shape) => {
-                    ctx.beginPath()
-                    for (const ent of ents) {
-                      if (ent.type === 'LINE') {
-                        ctx.moveTo(ent.x ?? 0, ent.y ?? 0)
-                        ctx.lineTo(ent.points?.[0] ?? 0, ent.points?.[1] ?? 0)
-                      } else if (
-                        (ent.type === 'LWPOLYLINE' || ent.type === 'POLYLINE') &&
-                        ent.points &&
-                        ent.points.length >= 4
-                      ) {
-                        const pts = ent.points
-                        ctx.moveTo(pts[0], pts[1])
-                        for (let i = 2; i + 1 < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1])
-                      } else if (
-                        (ent.type === 'CIRCLE' || ent.type === 'ARC') &&
-                        typeof ent.radius === 'number'
-                      ) {
-                        ctx.moveTo((ent.x ?? 0) + ent.radius, ent.y ?? 0)
-                        ctx.arc(ent.x ?? 0, ent.y ?? 0, ent.radius, 0, Math.PI * 2)
-                      }
-                    }
-                    ctx.fillStrokeShape(shape)
-                  }}
-                />
-              ))}
-              {textEntities.length > 0 && (
-                <Shape
-                  listening={false}
-                  opacity={0.7}
-                  sceneFunc={(ctx) => {
-                    const minX = -view.x / view.zoom
-                    const maxX = (size.width - view.x) / view.zoom
-                    const minY = (view.y - size.height) / view.zoom
-                    const maxY = view.y / view.zoom
-                    ctx.save()
-                    ctx.setAttr('fillStyle', '#94a3b8')
-                    ctx.setAttr('font', `${10 / view.zoom}px sans-serif`)
-                    let drawn = 0
-                    for (const ent of textEntities) {
-                      const x = ent.x ?? 0
-                      const y = ent.y ?? 0
-                      if (x < minX || x > maxX || y < minY || y > maxY) continue
-                      if (++drawn > 1500) break
-                      ctx.save()
-                      ctx.translate(x, y)
-                      ctx.scale(1, -1)
-                      ctx.fillText(ent.text ?? '', 0, 0)
-                      ctx.restore()
-                    }
-                    ctx.restore()
-                  }}
-                />
-              )}
+              <DrawingShapes
+                drawing={drawing}
+                hiddenLayers={hiddenLayers}
+                view={view}
+                size={size}
+              />
               {stairs.map((s) =>
                 stairShape(
                   s,
@@ -1268,60 +1147,7 @@ export const FireLevelCanvas: React.FC<{
                   />
                 ) : null
               )}
-              {overlayShapes.map(([key, g]) => (
-                <Shape
-                  key={`ov-${key}`}
-                  listening={false}
-                  stroke={OVERLAY_COLOR[g.layer]}
-                  fill={OVERLAY_FILL[g.layer]}
-                  strokeWidth={(OVERLAY_WIDTH[g.layer] ?? 1.2) / view.zoom}
-                  dash={g.dashed ? [6 / view.zoom, 4 / view.zoom] : undefined}
-                  sceneFunc={(ctx, shape) => {
-                    ctx.beginPath()
-                    for (const p of g.prims) {
-                      if (p.kind === 'circle' && p.center) {
-                        const r = p.radius ?? 0
-                        ctx.moveTo(p.center.x + r, p.center.y)
-                        ctx.arc(p.center.x, p.center.y, r, 0, Math.PI * 2)
-                      } else if (p.points && p.points.length >= 4) {
-                        ctx.moveTo(p.points[0], p.points[1])
-                        for (let i = 2; i + 1 < p.points.length; i += 2)
-                          ctx.lineTo(p.points[i], p.points[i + 1])
-                        if (p.kind === 'polygon') ctx.closePath()
-                      }
-                    }
-                    // expanded library symbols (level units, y up like the rest of the level)
-                    for (const e of g.symbols) {
-                      if (e.kind === 'line') {
-                        ctx.moveTo(e.x1, e.y1)
-                        ctx.lineTo(e.x2, e.y2)
-                      } else if (e.kind === 'polyline') {
-                        e.points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)))
-                        if (e.closed) ctx.closePath()
-                      } else if (e.kind === 'circle') {
-                        ctx.moveTo(e.cx + e.r, e.cy)
-                        ctx.arc(e.cx, e.cy, e.r, 0, Math.PI * 2)
-                      } else if (e.kind === 'arc') {
-                        const a0 = (e.startDeg * Math.PI) / 180
-                        let a1 = (e.endDeg * Math.PI) / 180
-                        while (a1 <= a0) a1 += Math.PI * 2
-                        ctx.moveTo(e.cx + e.r * Math.cos(a0), e.cy + e.r * Math.sin(a0))
-                        ctx.arc(e.cx, e.cy, e.r, a0, a1)
-                      }
-                    }
-                    ctx.fillStrokeShape(shape)
-                    // solid fills (arrowheads, filled discs) in the layer colour
-                    ctx.setAttr('fillStyle', OVERLAY_COLOR[g.layer])
-                    for (const e of g.symbols) {
-                      if (e.kind !== 'solid') continue
-                      ctx.beginPath()
-                      e.points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)))
-                      ctx.closePath()
-                      ctx.fill()
-                    }
-                  }}
-                />
-              ))}
+              <OverlayShapes groups={overlayShapes} zoom={view.zoom} />
             </Layer>
             <Layer listening={false}>
               {rooms.map((r) =>
@@ -1351,56 +1177,12 @@ export const FireLevelCanvas: React.FC<{
                     />
                   )
                 })}
-              {overlay.map((p, i) => {
-                if (p.kind !== 'text' || !p.center || !p.text) return null
-                const hu = Math.max(p.height ?? 0, MIN_TEXT_M / mpu)
-                const px = Math.min(hu * view.zoom, 48)
-                if (px < 5) return null
-                const c = toScreen(p.center.x, p.center.y)
-                const width = p.text.length * px * 0.62
-                return (
-                  <Text
-                    key={`ot-${i}`}
-                    listening={false}
-                    x={c.x - width / 2}
-                    y={c.y - px / 2}
-                    width={width}
-                    align="center"
-                    text={p.text}
-                    fontSize={px}
-                    fill={OVERLAY_COLOR[p.layer]}
-                    shadowColor="#000"
-                    shadowBlur={3}
-                    shadowOpacity={0.9}
-                  />
-                )
-              })}
-              {symbolTexts.map(({ layer, e }, i) => {
-                const px = e.height * view.zoom * 1.1
-                if (px < 4 || px > 60) return null
-                const c = toScreen(e.x, e.y)
-                const w = e.text.length * px * 0.62
-                const ox = e.align === 'left' ? 0 : e.align === 'center' ? w / 2 : w
-                return (
-                  <Text
-                    key={`st-${i}`}
-                    listening={false}
-                    x={c.x}
-                    y={c.y}
-                    offsetX={ox}
-                    offsetY={e.vAlign === 'middle' ? px / 2 : px}
-                    rotation={-e.rotationDeg}
-                    width={w}
-                    align={e.align}
-                    text={e.text}
-                    fontSize={px}
-                    fill={OVERLAY_COLOR[layer]}
-                    shadowColor="#000"
-                    shadowBlur={3}
-                    shadowOpacity={0.9}
-                  />
-                )
-              })}
+              <OverlayTexts
+                overlay={overlay}
+                symbolTexts={symbolTexts}
+                view={view}
+                minTextUnits={mpu > 0 ? MIN_TEXT_M / mpu : 0}
+              />
               {(() => {
                 const sh = selectedHead
                   ? rooms
@@ -1583,6 +1365,64 @@ export const FireLevelCanvas: React.FC<{
                     />
                   )
                 })()}
+              {aligning &&
+                alignDraft &&
+                alignDraft.to.length === 1 &&
+                cursor &&
+                (() => {
+                  const a = toScreen(alignDraft.to[0].x, alignDraft.to[0].y)
+                  const c = toScreen(cursor.pt.x, cursor.pt.y)
+                  return (
+                    <Line
+                      points={[a.x, a.y, c.x, c.y]}
+                      stroke="#e879f9"
+                      strokeWidth={1.5}
+                      dash={[5, 4]}
+                      listening={false}
+                    />
+                  )
+                })()}
+              {aligning &&
+                alignDraft?.to.map((pt, i) => {
+                  const s = toScreen(pt.x, pt.y)
+                  return (
+                    <Circle
+                      key={`al-${i}`}
+                      x={s.x}
+                      y={s.y}
+                      radius={4}
+                      fill="#e879f9"
+                      listening={false}
+                    />
+                  )
+                })}
+              {zcvMarks.map((m) => {
+                const s = toScreen(m.x, m.y)
+                return (
+                  <React.Fragment key={`zcv-${m.n}`}>
+                    <Circle
+                      x={s.x}
+                      y={s.y}
+                      radius={11}
+                      stroke="#ef4444"
+                      strokeWidth={2}
+                      fill="#ef444433"
+                      listening={false}
+                    />
+                    <Text
+                      listening={false}
+                      x={s.x - 11}
+                      y={s.y - 6}
+                      width={22}
+                      align="center"
+                      text={String(m.n)}
+                      fontSize={11}
+                      fontStyle="bold"
+                      fill="#fecaca"
+                    />
+                  </React.Fragment>
+                )
+              })}
               {cursor?.snapped &&
                 (() => {
                   const s = toScreen(cursor.pt.x, cursor.pt.y)
