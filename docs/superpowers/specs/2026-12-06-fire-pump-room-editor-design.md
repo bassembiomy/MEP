@@ -159,6 +159,48 @@ New folder `engine/fireProtection/pumpRoom/`:
 - **IFC:** walls from the polygon.
 - **Checks tab:** the PR-* checks with a "Show" button that opens the pump room workspace at the location.
 
+## 5. Out of scope
+
+- Hand-editing single pipe runs or fittings. The user picked drag and re-pipe, not full manual editing.
+- A 3D view.
+- Several pump rooms per project.
+
+## 6. Tests
+
+**Red test, written first by Opus:** `engine/__tests__/firePumpRoomEditor.test.ts`.
+
+1. **Migration:** an old `.mepfire` file with a rect becomes a 4-point polygon, and the layout keeps its equipment and pipe coordinates within 1 mm.
+2. **L-shaped room** (8 × 6 m with a 3 × 2 m corner cut away), with the tank touching the west edge and 2 electric fire pumps plus a jockey pump:
+   - the fitter chooses the tank wall edge;
+   - every footprint is inside the polygon;
+   - no PR check fails.
+3. **Drag:** FP-2 is moved 1.2 m along y and rotated 180°.
+   - Its trim moves with it.
+   - The suction route ends in a straight run of at least 10 × the suction diameter.
+   - The discharge header still connects every pump.
+   - All pipes are orthogonal and inside the polygon.
+   - No pipe crosses a footprint.
+4. **Controller blocked:** a pump dragged into the controller's working space fails PR-CLEAR-CTRL, at a location inside that space.
+5. **Room too small** (4 × 3 m):
+   - the outline is kept, with no growing;
+   - the outline in the layout equals the polygon;
+   - PR-INSIDE and/or PR-CLEAR fail with locations.
+6. **Alignment:** the 2-point transform maps the pump room drawing onto the level, and the derived `rect` and the tank's polygon area reach `treeToFireInput`.
+7. **Reset:** clearing the overrides gives the same result as the auto layout.
+8. **Outputs:**
+   - FP-104 draws polygon walls;
+   - the package contains `PumpRoom-model.dxf`, which reads in ezdxf with 0 audit errors.
+
+**E2E (Playwright):**
+1. Import a pump room DXF.
+2. Align it to the level.
+3. Draw an L-shaped room and a tank.
+4. Check that the layout appears.
+5. Drag a pump, then check that the piping changes and the violation list updates.
+6. Undo.
+7. Save, then reopen, then check that the overrides were kept.
+8. Check that the Drawings tab FP-104 shows the polygon.
+
 ## 7. Zone control valve assembly: arrangement, positions and spacing (added by the user 2026-12-06)
 
 The user asked: "check that the hookups for the zone control are in the right arrangement, each in its right position, and with the distance between each other that the standards say".
@@ -226,45 +268,3 @@ The checks appear in the Checks tab and as markers on the level canvas.
 - **Non-PRV floor:** no PRV and no RV.
 - **Views:** the overlay and FP-201 positions equal the model's.
 - **Bad order:** moving FS behind the ITD in a hand-built assembly fails ZCV-ORDER.
-
-## 5. Out of scope
-
-- Hand-editing single pipe runs or fittings. The user picked drag and re-pipe, not full manual editing.
-- A 3D view.
-- Several pump rooms per project.
-
-## 6. Tests
-
-**Red test, written first by Opus:** `engine/__tests__/firePumpRoomEditor.test.ts`.
-
-1. **Migration:** an old `.mepfire` file with a rect becomes a 4-point polygon, and the layout keeps its equipment and pipe coordinates within 1 mm.
-2. **L-shaped room** (8 × 6 m with a 3 × 2 m corner cut away), with the tank touching the west edge and 2 electric fire pumps plus a jockey pump:
-   - the fitter chooses the tank wall edge;
-   - every footprint is inside the polygon;
-   - no PR check fails.
-3. **Drag:** FP-2 is moved 1.2 m along y and rotated 180°.
-   - Its trim moves with it.
-   - The suction route ends in a straight run of at least 10 × the suction diameter.
-   - The discharge header still connects every pump.
-   - All pipes are orthogonal and inside the polygon.
-   - No pipe crosses a footprint.
-4. **Controller blocked:** a pump dragged into the controller's working space fails PR-CLEAR-CTRL, at a location inside that space.
-5. **Room too small** (4 × 3 m):
-   - the outline is kept, with no growing;
-   - the outline in the layout equals the polygon;
-   - PR-INSIDE and/or PR-CLEAR fail with locations.
-6. **Alignment:** the 2-point transform maps the pump room drawing onto the level, and the derived `rect` and the tank's polygon area reach `treeToFireInput`.
-7. **Reset:** clearing the overrides gives the same result as the auto layout.
-8. **Outputs:**
-   - FP-104 draws polygon walls;
-   - the package contains `PumpRoom-model.dxf`, which reads in ezdxf with 0 audit errors.
-
-**E2E (Playwright):**
-1. Import a pump room DXF.
-2. Align it to the level.
-3. Draw an L-shaped room and a tank.
-4. Check that the layout appears.
-5. Drag a pump, then check that the piping changes and the violation list updates.
-6. Undo.
-7. Save, then reopen, then check that the overrides were kept.
-8. Check that the Drawings tab FP-104 shows the polygon.
