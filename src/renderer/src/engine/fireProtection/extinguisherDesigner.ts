@@ -252,6 +252,7 @@ export function designExtinguisherZone(zone: ExtinguisherZoneInput): Extinguishe
   if (zone.classA) {
     // with a level layout the units actually placed count (the user may change the unit type of a unit)
     const actual = layout && layoutUnits.length > 0 ? layoutUnits : selected ? [selected] : [];
+    // with a level layout the area rule is checked per connected walkable region (level check fe-area-per-unit)
     const ratingOk = actual.length > 0 && actual.every((u) => u.aRating >= hz.minA);
     const minR = actual.length ? Math.min(...actual.map((u) => u.aRating)) : 0;
     const ruleAreaFt2 = layout && zone.polygonM && zone.polygonM.length >= 6 ? polyAreaM2(zone.polygonM) * M2_TO_FT2 : areaFt2;
@@ -262,7 +263,7 @@ export function designExtinguisherZone(zone: ExtinguisherZoneInput): Extinguishe
       selected
         ? `${selected.id} is ${selected.aRating}-A${layout && minR !== selected.aRating ? `; lowest rating placed ${minR}-A` : ''}; minimum single rating for ${hz.label} is ${hz.minA}-A`
         : `minimum ${hz.minA}-A required — ${noUnit}`);
-    mk('fe-a-area', 'Class A floor area per extinguisher', REF_A,
+    if (!layout) mk('fe-a-area', 'Class A floor area per extinguisher', REF_A,
       actual.length > 0 && (layout ? true : selectedMaxArea !== null) && coveredFt2 + EPS >= ruleAreaFt2 ? 'pass' : 'fail',
       selected
         ? `${count} × ${Math.round(selectedMaxArea ?? 0)} ft² (min(${selected.aRating}-A × ${hz.areaPerAFt2} ft² per A, ${FE_MAX_AREA_PER_UNIT_FT2} ft²)) = ${Math.round(coveredFt2)} ft² ≥ zone area ${Math.round(ruleAreaFt2)} ft²`

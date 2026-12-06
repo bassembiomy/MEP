@@ -116,8 +116,6 @@ interface RoomReq {
   travelFt: number;
   /** Max floor area per unit, ft² (≤ 11 250). */
   maxAreaFt2: number;
-  /** Units required by the area rule. */
-  minUnits: number;
   areaM2: number;
   unitId: string;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
@@ -161,7 +159,6 @@ function getCtx(p: FireProject, levelId: Id): Ctx {
       room,
       travelFt,
       maxAreaFt2,
-      minUnits: valid ? Math.max(1, Math.ceil((areaM2 * M2_TO_FT2) / maxAreaFt2 - 1e-9)) : 0,
       areaM2,
       unitId: d?.selectedUnitId ?? 'ABC-10',
       bounds: valid ? polygonBounds(room.polygon) : { minX: 0, minY: 0, maxX: 0, maxY: 0 },
@@ -190,6 +187,9 @@ interface Grid {
   links: Map<number, number[]>;
   R: number;
   dist: Int32Array;
+  /** Polygon adjacency (rooms 0…R−1, stairs R…): N × N, 1 = shared edge. */
+  touch: Uint8Array;
+  N: number;
 }
 
 interface Poly {
@@ -266,7 +266,9 @@ function buildGrid(ctx: Ctx, cellM: number): Grid | null {
     offs: Int32Array.from(OFFS_DX.map((dx, k) => dx + OFFS_DY[k] * nx)),
     links,
     R,
-    dist: new Int32Array(nx * ny).fill(INF)
+    dist: new Int32Array(nx * ny).fill(INF),
+    touch,
+    N
   };
   const tol = TOUCH_GAP_M / ctx.mpu;
   const minOv = MIN_SHARED_EDGE_M / ctx.mpu;
@@ -934,14 +936,14 @@ function refineStage(ctx: Ctx, cands: Cand[], picked: number[]): FinePlacement {
       if (isUncovered(u)) skip[u] = 1;
     }
   }
-  // area rule per room (farthest-point sampling)
-  for (let r = 0; r < R; r++) {
-    const rq = ctx.reqs[r];
-    if (!rq.valid) continue;
-    const mine = cands.map((c, i) => ({ c, i })).filter((q) => q.c.room === r);
+  // area rule per connected region (farthest-point sampling); a room without a unit is fine when it is covered
+  for (const grp of areaGroups(ctx)) {
+    const inGroup = new Set(grp.rooms);
+    const need = Math.max(1, Math.ceil(grp.areaFt2 / grp.maxAreaFt2 - 1e-9));
+    const mine = cands.map((c, i) => ({ c, i })).filter((q) => inGroup.has(q.c.room));
     if (mine.length === 0) continue;
-    const have = (): number[] => units.filter((i) => cands[i].room === r);
-    while (have().length < rq.minUnits) {
+    const have = (): number[] => units.filter((i) => inGroup.has(cands[i].room));
+    while (have().length < need) {
       const cur = have();
       let pick = -1;
       let bestD = -1;
@@ -949,7 +951,7 @@ function refineStage(ctx: Ctx, cands: Cand[], picked: number[]): FinePlacement {
         if (cur.includes(q.i)) continue;
         let d = Infinity;
         for (const u of cur) d = Math.min(d, Math.hypot(cands[u].x - q.c.x, cands[u].y - q.c.y));
-        if (cur.length === 0) d = q.c.bonus; // first unit of the room: best bonus, then reading order
+        if (cur.length === 0) d = q.c.bonus;
         if (d > bestD + 1e-9 || (Math.abs(d - bestD) <= 1e-9 && pick >= 0 && q.c.order < cands[pick].order)) {
           bestD = d;
           pick = q.i;
@@ -1008,6 +1010,56 @@ function autoUnits(ctx: Ctx): LevelExtinguisher[] {
   }
   ctx.auto = units;
   return units;
+}
+
+interface AreaGroup {
+  rooms: number[];
+  maxAreaFt2: number;
+  areaFt2: number;
+  names: string;
+  centroid: { x: number; y: number };
+}
+
+/**
+ * Connected walkable regions (rooms joined through shared edges, directly or through a stair area), grouped by the
+ * governing max floor area per unit. The area rule (NFPA 10-2022 Table 6.2.1.1) applies per group.
+ */
+function areaGroups(ctx: Ctx): AreaGroup[] {
+  const g = fineGrid(ctx);
+  const R = ctx.rooms.length;
+  const N = g ? g.N : R;
+  const parent = Array.from({ length: N }, (_, i) => i);
+  const find = (a: number): number => (parent[a] === a ? a : (parent[a] = find(parent[a])));
+  if (g) for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) if (g.touch[a * N + b]) parent[find(a)] = find(b);
+  const map = new Map<string, number[]>();
+  ctx.reqs.forEach((q, i) => {
+    if (!q.valid) return;
+    const key = `${find(i)}|${q.maxAreaFt2}`;
+    const l = map.get(key);
+    if (l) l.push(i);
+    else map.set(key, [i]);
+  });
+  return [...map.values()]
+    .map((rooms) => {
+      let area = 0;
+      let cx = 0;
+      let cy = 0;
+      for (const i of rooms) {
+        const q = ctx.reqs[i];
+        area += q.areaM2 * M2_TO_FT2;
+        cx += ((q.bounds.minX + q.bounds.maxX) / 2) * q.areaM2;
+        cy += ((q.bounds.minY + q.bounds.maxY) / 2) * q.areaM2;
+      }
+      const tot = rooms.reduce((s, i) => s + ctx.reqs[i].areaM2, 0) || 1;
+      return {
+        rooms,
+        maxAreaFt2: ctx.reqs[rooms[0]].maxAreaFt2,
+        areaFt2: area,
+        names: rooms.map((i) => ctx.reqs[i].room.name).slice(0, 3).join(', ') + (rooms.length > 3 ? ` +${rooms.length - 3}` : ''),
+        centroid: { x: cx / tot, y: cy / tot }
+      };
+    })
+    .sort((a, b) => a.rooms[0] - b.rooms[0]);
 }
 
 const hasExtinguisherSystem = (l: Level): boolean => l.systems.some((s) => s.kind === 'extinguishers');
@@ -1282,17 +1334,15 @@ export function extinguisherCoverage(p: FireProject, levelId: Id): ExtinguisherC
     travelLoc
   );
 
-  // ── area per unit (per room)
+  // ── area per unit (per connected walkable region, grouped by the governing max area per unit)
   const perRoom = new Map<Id, number>();
   for (const u of units) if (u.roomId !== null) perRoom.set(u.roomId, (perRoom.get(u.roomId) ?? 0) + 1);
+  const groups = areaGroups(ctx);
   const short: { name: string; have: number; need: number; maxArea: number; at: { x: number; y: number } }[] = [];
-  for (const q of ctx.reqs) {
-    if (!q.valid) continue;
-    const have = perRoom.get(q.room.id) ?? 0;
-    const need = Math.ceil((q.areaM2 * M2_TO_FT2) / q.maxAreaFt2 - 1e-9);
-    if (have < Math.max(1, need)) {
-      short.push({ name: q.room.name, have, need: Math.max(1, need), maxArea: q.maxAreaFt2, at: { x: (q.bounds.minX + q.bounds.maxX) / 2, y: (q.bounds.minY + q.bounds.maxY) / 2 } });
-    }
+  for (const grp of groups) {
+    const have = grp.rooms.reduce((s, i) => s + (perRoom.get(ctx.reqs[i].room.id) ?? 0), 0);
+    const need = Math.max(1, Math.ceil(grp.areaFt2 / grp.maxAreaFt2 - 1e-9));
+    if (have < need) short.push({ name: grp.names, have, need, maxArea: grp.maxAreaFt2, at: grp.centroid });
   }
   mk(
     'fe-area-per-unit',
@@ -1300,11 +1350,11 @@ export function extinguisherCoverage(p: FireProject, levelId: Id): ExtinguisherC
     'NFPA 10-2022 Table 6.2.1.1 (max floor area per extinguisher, not more than 11 250 ft²)',
     short.length ? 'fail' : 'pass',
     short.length
-      ? `${short.length} room(s) have fewer units than the area rule needs: ${short
+      ? `${short.length} connected region(s) have fewer units than the area rule needs: ${short
           .slice(0, 6)
-          .map((s) => `"${s.name}" ${s.have} of ${s.need} (≤ ${Math.round(s.maxArea)} ft² each)`)
+          .map((s) => `[${s.name}] ${s.have} of ${s.need} (≤ ${Math.round(s.maxArea)} ft² each)`)
           .join('; ')}${short.length > 6 ? '; …' : ''}.`
-      : `Every room has at least ceil(room area / max area per unit) units (max ${FE_MAX_AREA_PER_UNIT_FT2} ft² per extinguisher; the limit of the selected unit applies).`,
+      : `Each of the ${groups.length} connected region(s) has at least ceil(region area / max area per unit) units (max ${FE_MAX_AREA_PER_UNIT_FT2} ft² per extinguisher; the limit of the selected unit applies).`,
     short.length ? short[0].at : undefined
   );
 
