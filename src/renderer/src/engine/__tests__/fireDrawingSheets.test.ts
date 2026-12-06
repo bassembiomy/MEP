@@ -145,7 +145,7 @@ const drawing = generateFireDrawings(result);
 // 5. DXF + SVG export
 {
   const dxf = writeDxf(drawing);
-  assert(dxf.includes('AC1009') && dxf.trimEnd().endsWith('EOF'), 'DXF R12');
+  assert(dxf.includes('AC1015') && dxf.trimEnd().endsWith('EOF'), 'DXF AC1015');
   const outDir = process.env.FIRE_DXF_OUT;
   if (outDir) {
     mkdirSync(outDir, { recursive: true });

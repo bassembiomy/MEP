@@ -28,7 +28,7 @@ writeFileSync(
   `#!/usr/bin/env node
 const fs=require('fs'),path=require('path');const [inDir,out,ver,type,rec,audit,filter]=process.argv.slice(2);
 if(type!=='DWG'||ver!=='${ODA_OUTPUT_VERSION}'||rec!=='0'||audit!=='1'||filter!=='*.DXF'){console.error('bad args '+process.argv.slice(2));process.exit(2)}
-for(const f of fs.readdirSync(inDir)) if(/\\.dxf$/i.test(f)){const d=fs.readFileSync(path.join(inDir,f),'latin1');if(!d.includes('AC1009'))process.exit(3);fs.writeFileSync(path.join(out,f.replace(/\\.dxf$/i,'.dwg')),'${DWG_MAGIC}'+'\\0'.repeat(200))}
+for(const f of fs.readdirSync(inDir)) if(/\\.dxf$/i.test(f)){const d=fs.readFileSync(path.join(inDir,f),'latin1');if(!d.includes('AC1015'))process.exit(3);fs.writeFileSync(path.join(out,f.replace(/\\.dxf$/i,'.dwg')),'${DWG_MAGIC}'+'\\0'.repeat(200))}
 `
 )
 // Fake AutoCAD core console: /i in.dxf /s script.scr /l en-US — script must SAVEAS 2018 "<path>"
@@ -55,7 +55,7 @@ for (const f of ['ODAFileConverter', 'accoreconsole', 'dxf2dwg', 'broken-ODAFile
   chmodSync(join(bin, f), 0o755)
 
 const DXF =
-  '  0\r\nSECTION\r\n  2\r\nHEADER\r\n  9\r\n$ACADVER\r\n  1\r\nAC1009\r\n  0\r\nENDSEC\r\n  0\r\nEOF\r\n'
+  '  0\r\nSECTION\r\n  2\r\nHEADER\r\n  9\r\n$ACADVER\r\n  1\r\nAC1015\r\n  0\r\nENDSEC\r\n  0\r\nEOF\r\n'
 
 ;(async () => {
   console.log('=== DWG export bridge ===')

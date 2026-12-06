@@ -1,20 +1,22 @@
 /**
- * AutoCAD R12 (AC1009) ASCII DXF writer — millimetre model space.
+ * AutoCAD 2000 (AC1015) ASCII DXF writer — millimetre model space, paper-space layouts, symbol blocks.
  *
- * The file mirrors the structure AutoCAD itself writes for "Save As → AutoCAD R12/LT2 DXF", so it opens
- * with AutoCAD's strict DXFIN as well as with BricsCAD, LibreCAD, DraftSight, QCAD, etc.:
- *   - HEADER with $ACADVER, $DWGCODEPAGE, extents/limits, current layer/style/linetype/colour,
- *     units, $HANDLING = 1 and $HANDSEED above every handle used;
- *   - all eight symbol tables in AutoCAD order (VPORT, LTYPE, LAYER, STYLE, VIEW, UCS, APPID, DIMSTYLE),
- *     each record with a unique handle (group 5; DIMSTYLE uses group 105);
- *   - BLOCKS with the $MODEL_SPACE / $PAPER_SPACE block definitions;
- *   - every entity with a handle, AutoCAD group order (TEXT: 72, 11/21/31, 73) and real numbers written
- *     with a decimal point;
- *   - plain 7-bit ASCII text (AutoCAD control codes %%c %%d %%p kept, other symbols transliterated),
- *     CRLF line endings, no string longer than 255 characters.
+ *   - HEADER ($ACADVER AC1015, $INSUNITS 4, $LWDISPLAY, $LTSCALE, $HANDSEED, extents), empty CLASSES;
+ *   - TABLES: VPORT, LTYPE, LAYER (colour, linetype, 370 lineweight), STYLE, VIEW, UCS, APPID, DIMSTYLE,
+ *     BLOCK_RECORD — every record with a handle (5), owner (330) and subclass markers (100);
+ *   - BLOCKS: *Model_Space, *Paper_Space, *Paper_Space0..n and one BLOCK per used symbol with an ATTDEF per attribute;
+ *   - ENTITIES: INSERT + ATTRIB + SEQEND, LWPOLYLINE, LINE, CIRCLE, ARC, TEXT, SOLID;
+ *   - one paper-space layout per sheet (named by the sheet number) with the mandatory overall VIEWPORT (id 1) and a
+ *     VIEWPORT showing the sheet's model-space frame at 1:scale;
+ *   - OBJECTS: root DICTIONARY, ACAD_GROUP, ACAD_LAYOUT (LAYOUT objects), ACAD_MLINESTYLE, ACAD_PLOTSETTINGS,
+ *     ACAD_PLOTSTYLENAME.
+ * Plain 7-bit ASCII text (AutoCAD control codes %%c %%d %%p kept), CRLF line endings, strings <= 255 characters.
  */
 import { entitiesBBox } from './drawingBuilder';
-import type { BBox, Drawing, DrawEntity, LayerDef, Linetype } from './drawingTypes';
+import { attribPlacement, symbolDef } from './symbolLibrary';
+import type { BBox, Drawing, DrawEntity, LayerDef, Linetype, SymbolDef } from './drawingTypes';
+
+type Ins = Extract<DrawEntity, { kind: 'insert' }>;
 
 const LTYPES: { name: Linetype; description: string; pattern: number[] }[] = [
   { name: 'CONTINUOUS', description: 'Solid line', pattern: [] },
@@ -70,9 +72,48 @@ function normDeg(a: number): number {
   return ((a % 360) + 360) % 360;
 }
 
+/** Valid AutoCAD lineweights in 1/100 mm. */
+const VALID_LW = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
+function lineweight(mm: number): number {
+  const v = Math.round((Number.isFinite(mm) ? mm : 0.25) * 100);
+  return VALID_LW.reduce((best, c) => (Math.abs(c - v) < Math.abs(best - v) ? c : best), 25);
+}
+
+/** AutoCAD tag: upper case, no spaces. */
+function cleanTag(t: string): string {
+  const c = t.toUpperCase().replace(/[^A-Z0-9$_-]/g, '_');
+  return c.length > 0 ? c.slice(0, 31) : '_';
+}
+
+const PAPER_NAMES: Record<string, string> = {
+  A1: 'ISO_A1_(841.00_x_594.00_MM)',
+  A2: 'ISO_A2_(594.00_x_420.00_MM)',
+  A3: 'ISO_A3_(420.00_x_297.00_MM)'
+};
+
+interface Ctx {
+  /** BLOCK_RECORD handle of the owning block (group 330). */
+  owner: string;
+  /** Entity belongs to a paper-space layout (group 67 = 1). */
+  paper?: boolean;
+  /** Entity lives in a symbol block definition: layer 0, colour BYBLOCK. */
+  block?: boolean;
+}
+
+interface LayoutInfo {
+  name: string;
+  record: string;
+  recordName: string;
+  layoutHandle: string;
+  paperW: number;
+  paperH: number;
+  paperKey: string;
+  sheetIndex: number; // -1 = default / model
+}
+
 export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string {
   const out: string[] = [];
-  let handle = 0x20; // AutoCAD starts user handles above the reserved range
+  let handle = 0x10;
   const nextHandle = (): string => (handle++).toString(16).toUpperCase();
 
   const g = (code: number, value: string): void => {
@@ -89,7 +130,21 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
     gr(c + 10, y);
     gr(c + 20, z);
   };
-  const h5 = (): void => g(5, nextHandle());
+  const section = (fn: () => void): string[] => {
+    fn();
+    return out.splice(0);
+  };
+
+  // ── used symbol blocks (insert entities), unique by cleaned name
+  const used: SymbolDef[] = [];
+  const usedNames = new Set<string>();
+  for (const e of drawing.entities) {
+    if (e.kind !== 'insert') continue;
+    const n = cleanName(e.block);
+    if (usedNames.has(n)) continue;
+    usedNames.add(n);
+    used.push(drawing.blocks?.find((b) => b.name === e.block) ?? symbolDef(e.block));
+  }
 
   // ── extents over entities and sheet frames
   const bb: BBox = entitiesBBox(drawing.entities);
@@ -125,44 +180,134 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
   drawing.layers.forEach(addLayer);
   for (const e of drawing.entities) addLayer({ name: e.layer, color: 7, linetype: 'CONTINUOUS', lineweightMm: 0.25, description: '' });
 
-  // ── ENTITIES are generated first (into a separate buffer) so $HANDSEED is known for the header
-  const head = out.splice(0); // empty
-  void head;
-
-  /** Entity-level linetype override (group 6, after the layer); omitted for BYLAYER / CONTINUOUS. */
-  const ltype = (e: DrawEntity): void => {
-    if ((e.kind === 'line' || e.kind === 'polyline' || e.kind === 'circle') && e.linetype && e.linetype !== 'CONTINUOUS') {
-      if (LTYPES.some((t) => t.name === e.linetype)) g(6, e.linetype);
-    }
+  // ── pre-allocated structural handles
+  const H = {
+    rootDict: nextHandle(),
+    groupDict: nextHandle(),
+    layoutDict: nextHandle(),
+    plotSetDict: nextHandle(),
+    plotStyleDict: nextHandle(),
+    placeholder: nextHandle(),
+    mlineDict: nextHandle(),
+    mlineStyle: nextHandle(),
+    tVport: nextHandle(),
+    tLtype: nextHandle(),
+    tLayer: nextHandle(),
+    tStyle: nextHandle(),
+    tView: nextHandle(),
+    tUcs: nextHandle(),
+    tAppid: nextHandle(),
+    tDim: nextHandle(),
+    tBlockRec: nextHandle(),
+    vport: nextHandle(),
+    styleStd: nextHandle()
   };
 
-  const writeEntity = (e: DrawEntity): void => {
+  // layouts: Model + one paper layout per sheet (or one default)
+  const modelRecord = nextHandle();
+  const modelLayout = nextHandle();
+  const layouts: LayoutInfo[] = [];
+  const usedLayoutNames = new Set<string>(['Model']);
+  const paperSpecs =
+    drawing.sheets.length > 0
+      ? drawing.sheets.map((s, i) => ({ name: s.number, w: s.paperWidthMm, h: s.paperHeightMm, key: s.paper, i }))
+      : [{ name: 'Layout1', w: 420, h: 297, key: 'A3', i: -1 }];
+  paperSpecs.forEach((s, k) => {
+    let name = s.name.replace(/[<>/\\":;?*|,=`]/g, '_').slice(0, 255) || `Layout${k + 1}`;
+    for (let n = 2; usedLayoutNames.has(name); n++) name = `${s.name}_${n}`;
+    usedLayoutNames.add(name);
+    layouts.push({
+      name,
+      record: nextHandle(),
+      recordName: k === 0 ? '*Paper_Space' : `*Paper_Space${k - 1}`,
+      layoutHandle: nextHandle(),
+      paperW: s.w,
+      paperH: s.h,
+      paperKey: s.key,
+      sheetIndex: s.i
+    });
+  });
+  const symRecords = new Map<string, string>(used.map((d) => [cleanName(d.name), nextHandle()]));
+
+  // ── entity writers
+  const head = (type: string, layer: string, ctx: Ctx, ltype?: string): void => {
+    g(0, type);
+    g(5, nextHandle());
+    g(330, ctx.owner);
+    g(100, 'AcDbEntity');
+    if (ctx.paper) gi(67, 1);
+    g(8, ctx.block ? '0' : layer);
+    if (ltype) g(6, ltype);
+    if (ctx.block) gi(62, 0);
+  };
+
+  const ltypeOf = (e: DrawEntity): string | undefined => {
+    if ((e.kind === 'line' || e.kind === 'polyline' || e.kind === 'circle') && e.linetype && e.linetype !== 'CONTINUOUS') {
+      if (LTYPES.some((t) => t.name === e.linetype)) return e.linetype;
+    }
+    return undefined;
+  };
+
+  const hAlign = (a: 'left' | 'center' | 'right'): number => (a === 'left' ? 0 : a === 'center' ? 1 : 2);
+
+  const writeInsert = (e: Ins, ctx: Ctx): void => {
+    const name = cleanName(e.block);
+    const def = used.find((d) => cleanName(d.name) === name);
+    if (!def) return;
+    const layer = cleanName(e.layer);
+    const withAttribs = def.attributes.length > 0;
+    head('INSERT', layer, ctx);
+    g(100, 'AcDbBlockReference');
+    if (withAttribs) gi(66, 1);
+    g(2, name);
+    pt(10, e.x, e.y);
+    gr(41, e.scale);
+    gr(42, e.scale);
+    gr(43, e.scale);
+    if (e.rotationDeg) gr(50, normDeg(e.rotationDeg));
+    if (!withAttribs) return;
+    for (const a of def.attributes) {
+      const p = attribPlacement(e, a);
+      const hj = hAlign(p.align);
+      head('ATTRIB', layer, ctx);
+      g(100, 'AcDbText');
+      pt(10, p.x, p.y);
+      gr(40, p.height);
+      g(1, p.text ? cleanText(p.text) : '');
+      if (p.rotationDeg) gr(50, normDeg(p.rotationDeg));
+      if (hj !== 0) gi(72, hj);
+      pt(11, p.x, p.y);
+      g(100, 'AcDbAttribute');
+      g(2, cleanTag(a.tag));
+      gi(70, a.visible ? 0 : 1);
+      gi(74, 2);
+    }
+    head('SEQEND', layer, ctx);
+  };
+
+  const writeEntity = (e: DrawEntity, ctx: Ctx): void => {
     const layer = cleanName(e.layer);
     switch (e.kind) {
       case 'line':
-        g(0, 'LINE');
-        h5();
-        g(8, layer);
-        ltype(e);
+        head('LINE', layer, ctx, ltypeOf(e));
+        g(100, 'AcDbLine');
         pt(10, e.x1, e.y1);
         pt(11, e.x2, e.y2);
         break;
       case 'circle':
         if (!(e.r > 0)) return;
-        g(0, 'CIRCLE');
-        h5();
-        g(8, layer);
-        ltype(e);
+        head('CIRCLE', layer, ctx, ltypeOf(e));
+        g(100, 'AcDbCircle');
         pt(10, e.cx, e.cy);
         gr(40, e.r);
         break;
       case 'arc':
         if (!(e.r > 0)) return;
-        g(0, 'ARC');
-        h5();
-        g(8, layer);
+        head('ARC', layer, ctx);
+        g(100, 'AcDbCircle');
         pt(10, e.cx, e.cy);
         gr(40, e.r);
+        g(100, 'AcDbArc');
         gr(50, normDeg(e.startDeg));
         gr(51, normDeg(e.endDeg));
         break;
@@ -170,219 +315,173 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
         if (!(e.height > 0)) return;
         const hj = e.align === 'left' ? 0 : e.align === 'center' ? 1 : 2;
         const vj = e.vAlign === 'baseline' ? 0 : e.vAlign === 'bottom' ? 1 : e.vAlign === 'middle' ? 2 : 3;
-        g(0, 'TEXT');
-        h5();
-        g(8, layer);
+        head('TEXT', layer, ctx);
+        g(100, 'AcDbText');
         pt(10, e.x, e.y);
         gr(40, e.height);
         g(1, cleanText(e.text));
         if (e.rotationDeg) gr(50, normDeg(e.rotationDeg));
         if (hj !== 0) gi(72, hj);
         if (hj !== 0 || vj !== 0) pt(11, e.x, e.y);
+        g(100, 'AcDbText');
         if (vj !== 0) gi(73, vj);
         break;
       }
       case 'polyline': {
         if (e.points.length < 2) return;
-        g(0, 'POLYLINE');
-        h5();
-        g(8, layer);
-        ltype(e);
-        gi(66, 1);
-        pt(10, 0, 0, 0);
+        head('LWPOLYLINE', layer, ctx, ltypeOf(e));
+        g(100, 'AcDbPolyline');
+        gi(90, e.points.length);
         gi(70, e.closed ? 1 : 0);
         for (const [x, y] of e.points) {
-          g(0, 'VERTEX');
-          h5();
-          g(8, layer);
-          pt(10, x, y);
-          gi(70, 0);
+          gr(10, x);
+          gr(20, y);
         }
-        g(0, 'SEQEND');
-        h5();
-        g(8, layer);
         break;
       }
       case 'solid': {
         const p = e.points;
         if (p.length < 3) return;
         const q = p.length === 3 ? [p[0], p[1], p[2], p[2]] : [p[0], p[1], p[3], p[2]];
-        g(0, 'SOLID');
-        h5();
-        g(8, layer);
+        head('SOLID', layer, ctx);
+        g(100, 'AcDbTrace');
         pt(10, q[0][0], q[0][1]);
         pt(11, q[1][0], q[1][1]);
         pt(12, q[2][0], q[2][1]);
         pt(13, q[3][0], q[3][1]);
         break;
       }
+      case 'insert':
+        writeInsert(e, ctx);
+        break;
     }
   };
 
-  // Symbol tables and blocks also take handles; write them into their own buffers in file order.
-  const section = (fn: () => void): string[] => {
-    fn();
-    return out.splice(0);
+  /** Paper-space viewports of a layout: overall (id 1) + the sheet frame view (id 2). Returns the last viewport handle. */
+  const writeViewports = (lay: LayoutInfo): string => {
+    const ctx: Ctx = { owner: lay.record, paper: true };
+    const w = lay.paperW;
+    const h = lay.paperH;
+    const vp = (id: number, vcx: number, vcy: number, viewH2: number): string => {
+      const hnd = handle.toString(16).toUpperCase();
+      head('VIEWPORT', '0', ctx);
+      g(100, 'AcDbViewport');
+      pt(10, w / 2, h / 2, 0);
+      gr(40, w);
+      gr(41, h);
+      gi(68, id === 1 ? 1 : 2);
+      gi(69, id);
+      gr(12, vcx);
+      gr(22, vcy);
+      g(13, '0.0');
+      g(23, '0.0');
+      g(14, '10.0');
+      g(24, '10.0');
+      g(15, '10.0');
+      g(25, '10.0');
+      g(16, '0.0');
+      g(26, '0.0');
+      g(36, '1.0');
+      g(17, '0.0');
+      g(27, '0.0');
+      g(37, '0.0');
+      g(42, '50.0');
+      g(43, '0.0');
+      g(44, '0.0');
+      gr(45, viewH2);
+      g(50, '0.0');
+      g(51, '0.0');
+      gi(72, 1000);
+      gi(90, id === 1 ? 557088 : 32800);
+      g(1, '');
+      gi(281, 0);
+      gi(71, 1);
+      gi(74, 0);
+      g(110, '0.0');
+      g(120, '0.0');
+      g(130, '0.0');
+      g(111, '1.0');
+      g(121, '0.0');
+      g(131, '0.0');
+      g(112, '0.0');
+      g(122, '1.0');
+      g(132, '0.0');
+      gi(79, 0);
+      g(146, '0.0');
+      return hnd;
+    };
+    vp(1, w / 2, h / 2, h);
+    if (lay.sheetIndex < 0) return handle > 0 ? (handle - 1).toString(16).toUpperCase() : '0';
+    const s = drawing.sheets[lay.sheetIndex];
+    const cx = s.originX + (s.paperWidthMm * s.scale) / 2;
+    const cy = s.originY + (s.paperHeightMm * s.scale) / 2;
+    return vp(2, cx, cy, s.paperHeightMm * s.scale);
   };
 
-  const tables = section(() => {
-    g(0, 'SECTION');
-    g(2, 'TABLES');
-
-    // VPORT — *ACTIVE zoomed to the drawing extents
-    g(0, 'TABLE');
-    g(2, 'VPORT');
-    gi(70, 1);
-    g(0, 'VPORT');
-    h5();
-    g(2, '*ACTIVE');
+  const blockHeader = (name: string, recordHandle: string, paper: boolean): void => {
+    g(0, 'BLOCK');
+    g(5, nextHandle());
+    g(330, recordHandle);
+    g(100, 'AcDbEntity');
+    if (paper) gi(67, 1);
+    g(8, '0');
+    g(100, 'AcDbBlockBegin');
+    g(2, name);
     gi(70, 0);
-    g(10, '0.0');
-    g(20, '0.0');
-    g(11, '1.0');
-    g(21, '1.0');
-    gr(12, (minX + maxX) / 2);
-    gr(22, (minY + maxY) / 2);
-    g(13, '0.0');
-    g(23, '0.0');
-    gr(14, 10 * ltScale);
-    gr(24, 10 * ltScale);
-    gr(15, 10 * ltScale);
-    gr(25, 10 * ltScale);
-    g(16, '0.0');
-    g(26, '0.0');
-    g(36, '1.0');
-    g(17, '0.0');
-    g(27, '0.0');
-    g(37, '0.0');
-    gr(40, viewH * 1.05);
-    gr(41, Math.min(10, Math.max(0.2, viewW / viewH)));
-    g(42, '50.0');
-    g(43, '0.0');
-    g(44, '0.0');
-    g(50, '0.0');
-    g(51, '0.0');
-    gi(71, 0);
-    gi(72, 1000);
-    gi(73, 1);
-    gi(74, 3);
-    gi(75, 0);
-    gi(76, 0);
-    gi(77, 0);
-    gi(78, 0);
-    g(0, 'ENDTAB');
+    pt(10, 0, 0, 0);
+    g(3, name);
+    g(1, '');
+  };
+  const blockFooter = (recordHandle: string, paper: boolean): void => {
+    g(0, 'ENDBLK');
+    g(5, nextHandle());
+    g(330, recordHandle);
+    g(100, 'AcDbEntity');
+    if (paper) gi(67, 1);
+    g(8, '0');
+    g(100, 'AcDbBlockEnd');
+  };
 
-    // LTYPE
-    g(0, 'TABLE');
-    g(2, 'LTYPE');
-    gi(70, LTYPES.length);
-    for (const lt of LTYPES) {
-      g(0, 'LTYPE');
-      h5();
-      g(2, lt.name);
-      gi(70, 0);
-      g(3, lt.description);
-      gi(72, 65);
-      gi(73, lt.pattern.length);
-      gr(40, lt.pattern.reduce((a, v) => a + Math.abs(v), 0));
-      for (const v of lt.pattern) gr(49, v);
-    }
-    g(0, 'ENDTAB');
-
-    // LAYER
-    g(0, 'TABLE');
-    g(2, 'LAYER');
-    gi(70, layers.length + 1);
-    g(0, 'LAYER');
-    h5();
-    g(2, '0');
-    gi(70, 0);
-    gi(62, 7);
-    g(6, 'CONTINUOUS');
-    for (const l of layers) {
-      g(0, 'LAYER');
-      h5();
-      g(2, l.name);
-      gi(70, 0);
-      gi(62, Math.min(255, Math.max(1, Math.round(l.color))));
-      g(6, LTYPES.some((t) => t.name === l.linetype) ? l.linetype : 'CONTINUOUS');
-    }
-    g(0, 'ENDTAB');
-
-    // STYLE
-    g(0, 'TABLE');
-    g(2, 'STYLE');
-    gi(70, 1);
-    g(0, 'STYLE');
-    h5();
-    g(2, 'STANDARD');
-    gi(70, 0);
-    g(40, '0.0');
-    g(41, '1.0');
-    g(50, '0.0');
-    gi(71, 0);
-    g(42, '2.5');
-    g(3, 'txt');
-    g(4, '');
-    g(0, 'ENDTAB');
-
-    // VIEW, UCS (empty)
-    for (const t of ['VIEW', 'UCS']) {
-      g(0, 'TABLE');
-      g(2, t);
-      gi(70, 0);
-      g(0, 'ENDTAB');
-    }
-
-    // APPID
-    g(0, 'TABLE');
-    g(2, 'APPID');
-    gi(70, 1);
-    g(0, 'APPID');
-    h5();
-    g(2, 'ACAD');
-    gi(70, 0);
-    g(0, 'ENDTAB');
-
-    // DIMSTYLE (STANDARD, metric)
-    g(0, 'TABLE');
-    g(2, 'DIMSTYLE');
-    gi(70, 1);
-    g(0, 'DIMSTYLE');
-    g(105, nextHandle());
-    g(2, 'STANDARD');
-    gi(70, 0);
-    for (const c of [3, 4, 5, 6, 7]) g(c, '');
-    const dimReals: [number, number][] = [
-      [40, ltScale], [41, 2.5], [42, 0.625], [43, 3.75], [44, 1.25], [45, 0], [46, 0], [47, 0], [48, 0],
-      [140, 2.5], [141, 2.5], [142, 0], [143, 0.03937007874], [144, 1], [145, 0], [146, 1], [147, 0.625]
-    ];
-    for (const [c, v] of dimReals) gr(c, v);
-    const dimInts: [number, number][] = [
-      [71, 0], [72, 0], [73, 0], [74, 0], [75, 0], [76, 0], [77, 1], [78, 8],
-      [170, 0], [171, 3], [172, 1], [173, 0], [174, 0], [175, 0], [176, 0], [177, 0], [178, 0]
-    ];
-    for (const [c, v] of dimInts) gi(c, v);
-    g(0, 'ENDTAB');
-
-    g(0, 'ENDSEC');
-  });
+  // ── ENTITIES + BLOCKS are generated first (handles), TABLES/OBJECTS/HEADER afterwards (they only need known handles)
+  const lastViewport = new Map<string, string>();
 
   const blocks = section(() => {
     g(0, 'SECTION');
     g(2, 'BLOCKS');
-    for (const name of ['$MODEL_SPACE', '$PAPER_SPACE']) {
-      g(0, 'BLOCK');
-      h5();
-      g(8, '0');
-      g(2, name);
-      gi(70, 0);
-      pt(10, 0, 0, 0);
-      g(3, name);
-      g(1, '');
-      g(0, 'ENDBLK');
-      h5();
-      g(8, '0');
+    blockHeader('*Model_Space', modelRecord, false);
+    blockFooter(modelRecord, false);
+    layouts.forEach((lay, k) => {
+      blockHeader(lay.recordName, lay.record, true);
+      if (k > 0) lastViewport.set(lay.record, writeViewports(lay));
+      blockFooter(lay.record, true);
+    });
+    for (const d of used) {
+      const name = cleanName(d.name);
+      const rec = symRecords.get(name) as string;
+      const ctx: Ctx = { owner: rec, block: true };
+      blockHeader(name, rec, false);
+      for (const ge of d.geometry) if (ge.kind !== 'insert') writeEntity(ge, ctx);
+      for (const a of d.attributes) {
+        const hj = a.align === 'center' ? 1 : 0;
+        g(0, 'ATTDEF');
+        g(5, nextHandle());
+        g(330, rec);
+        g(100, 'AcDbEntity');
+        g(8, '0');
+        gi(62, 0);
+        g(100, 'AcDbText');
+        pt(10, a.x, a.y);
+        gr(40, a.height);
+        g(1, '');
+        if (hj !== 0) gi(72, hj);
+        pt(11, a.x, a.y);
+        g(100, 'AcDbAttributeDefinition');
+        g(3, cleanText(a.prompt || a.tag));
+        g(2, cleanTag(a.tag));
+        gi(70, a.visible ? 0 : 1);
+        gi(74, 2);
+      }
+      blockFooter(rec, false);
     }
     g(0, 'ENDSEC');
   });
@@ -390,7 +489,329 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
   const entities = section(() => {
     g(0, 'SECTION');
     g(2, 'ENTITIES');
-    for (const e of drawing.entities) writeEntity(e);
+    const ctx: Ctx = { owner: modelRecord };
+    for (const e of drawing.entities) writeEntity(e, ctx);
+    // the first paper-space layout's viewports are written in ENTITIES (AutoCAD convention)
+    lastViewport.set(layouts[0].record, writeViewports(layouts[0]));
+    g(0, 'ENDSEC');
+  });
+
+  const tables = section(() => {
+    const table = (name: string, h: string, count: number, body: () => void, extra?: () => void): void => {
+      g(0, 'TABLE');
+      g(2, name);
+      g(5, h);
+      g(330, '0');
+      g(100, 'AcDbSymbolTable');
+      gi(70, count);
+      extra?.();
+      body();
+      g(0, 'ENDTAB');
+    };
+    const rec = (type: string, h: string, owner: string, sub: string): void => {
+      g(0, type);
+      g(5, h);
+      g(330, owner);
+      g(100, 'AcDbSymbolTableRecord');
+      g(100, sub);
+    };
+
+    g(0, 'SECTION');
+    g(2, 'TABLES');
+
+    table('VPORT', H.tVport, 1, () => {
+      rec('VPORT', H.vport, H.tVport, 'AcDbViewportTableRecord');
+      g(2, '*ACTIVE');
+      gi(70, 0);
+      g(10, '0.0');
+      g(20, '0.0');
+      g(11, '1.0');
+      g(21, '1.0');
+      gr(12, (minX + maxX) / 2);
+      gr(22, (minY + maxY) / 2);
+      g(13, '0.0');
+      g(23, '0.0');
+      gr(14, 10 * ltScale);
+      gr(24, 10 * ltScale);
+      gr(15, 10 * ltScale);
+      gr(25, 10 * ltScale);
+      g(16, '0.0');
+      g(26, '0.0');
+      g(36, '1.0');
+      g(17, '0.0');
+      g(27, '0.0');
+      g(37, '0.0');
+      gr(40, viewH * 1.05);
+      gr(41, Math.min(10, Math.max(0.2, viewW / viewH)));
+      g(42, '50.0');
+      g(43, '0.0');
+      g(44, '0.0');
+      g(50, '0.0');
+      g(51, '0.0');
+      gi(71, 0);
+      gi(72, 1000);
+      gi(73, 1);
+      gi(74, 3);
+      gi(75, 0);
+      gi(76, 0);
+      gi(77, 0);
+      gi(78, 0);
+    });
+
+    // LTYPE: ByBlock, ByLayer, then the line types
+    table('LTYPE', H.tLtype, LTYPES.length + 2, () => {
+      for (const n of ['ByBlock', 'ByLayer']) {
+        rec('LTYPE', nextHandle(), H.tLtype, 'AcDbLinetypeTableRecord');
+        g(2, n);
+        gi(70, 0);
+        g(3, '');
+        gi(72, 65);
+        gi(73, 0);
+        g(40, '0.0');
+      }
+      for (const lt of LTYPES) {
+        rec('LTYPE', nextHandle(), H.tLtype, 'AcDbLinetypeTableRecord');
+        g(2, lt.name);
+        gi(70, 0);
+        g(3, lt.description);
+        gi(72, 65);
+        gi(73, lt.pattern.length);
+        gr(40, lt.pattern.reduce((a, v) => a + Math.abs(v), 0));
+        for (const v of lt.pattern) {
+          gr(49, v);
+          gi(74, 0);
+        }
+      }
+    });
+
+    const layerRec = (name: string, color: number, lt: string, lw: number): void => {
+      rec('LAYER', nextHandle(), H.tLayer, 'AcDbLayerTableRecord');
+      g(2, name);
+      gi(70, 0);
+      gi(62, color);
+      g(6, lt);
+      gi(370, lw);
+      g(390, H.placeholder);
+    };
+    table('LAYER', H.tLayer, layers.length + 1, () => {
+      layerRec('0', 7, 'CONTINUOUS', 25);
+      for (const l of layers) {
+        layerRec(
+          l.name,
+          Math.min(255, Math.max(1, Math.round(l.color))),
+          LTYPES.some((t) => t.name === l.linetype) ? l.linetype : 'CONTINUOUS',
+          lineweight(l.lineweightMm)
+        );
+      }
+    });
+
+    table('STYLE', H.tStyle, 2, () => {
+      rec('STYLE', H.styleStd, H.tStyle, 'AcDbTextStyleTableRecord');
+      g(2, 'STANDARD');
+      gi(70, 0);
+      g(40, '0.0');
+      g(41, '1.0');
+      g(50, '0.0');
+      gi(71, 0);
+      g(42, '2.5');
+      g(3, 'txt');
+      g(4, '');
+      rec('STYLE', nextHandle(), H.tStyle, 'AcDbTextStyleTableRecord');
+      g(2, 'ARIAL');
+      gi(70, 0);
+      g(40, '0.0');
+      g(41, '1.0');
+      g(50, '0.0');
+      gi(71, 0);
+      g(42, '2.5');
+      g(3, 'arial.ttf');
+      g(4, '');
+    });
+
+    table('VIEW', H.tView, 0, () => undefined);
+    table('UCS', H.tUcs, 0, () => undefined);
+
+    table('APPID', H.tAppid, 1, () => {
+      rec('APPID', nextHandle(), H.tAppid, 'AcDbRegAppTableRecord');
+      g(2, 'ACAD');
+      gi(70, 0);
+    });
+
+    table(
+      'DIMSTYLE',
+      H.tDim,
+      1,
+      () => {
+        g(0, 'DIMSTYLE');
+        g(105, nextHandle());
+        g(330, H.tDim);
+        g(100, 'AcDbSymbolTableRecord');
+        g(100, 'AcDbDimStyleTableRecord');
+        g(2, 'STANDARD');
+        gi(70, 0);
+        for (const c of [3, 4, 5, 6, 7]) g(c, '');
+        const dimReals: [number, number][] = [
+          [40, ltScale], [41, 2.5], [42, 0.625], [43, 3.75], [44, 1.25], [45, 0], [46, 0], [47, 0], [48, 0],
+          [140, 2.5], [141, 2.5], [142, 0], [143, 0.03937007874], [144, 1], [145, 0], [146, 1], [147, 0.625]
+        ];
+        for (const [c, v] of dimReals) gr(c, v);
+        const dimInts: [number, number][] = [
+          [71, 0], [72, 0], [73, 0], [74, 0], [75, 0], [76, 0], [77, 1], [78, 8],
+          [170, 0], [171, 3], [172, 1], [173, 0], [174, 0], [175, 0], [176, 0], [177, 0], [178, 0]
+        ];
+        for (const [c, v] of dimInts) gi(c, v);
+        g(340, H.styleStd);
+      },
+      () => {
+        gi(71, 1);
+      }
+    );
+
+    table('BLOCK_RECORD', H.tBlockRec, 1 + layouts.length + used.length, () => {
+      const brec = (name: string, h: string, layoutH: string | null): void => {
+        rec('BLOCK_RECORD', h, H.tBlockRec, 'AcDbBlockTableRecord');
+        g(2, name);
+        if (layoutH) g(340, layoutH);
+        gi(70, 4);
+        gi(280, 1);
+        gi(281, 0);
+      };
+      brec('*Model_Space', modelRecord, modelLayout);
+      for (const lay of layouts) brec(lay.recordName, lay.record, lay.layoutHandle);
+      for (const d of used) {
+        const name = cleanName(d.name);
+        brec(name, symRecords.get(name) as string, null);
+      }
+    });
+
+    g(0, 'ENDSEC');
+  });
+
+  const objects = section(() => {
+    g(0, 'SECTION');
+    g(2, 'OBJECTS');
+
+    const dict = (h: string, owner: string, entries: [string, string][], plain = true): void => {
+      g(0, 'DICTIONARY');
+      g(5, h);
+      g(330, owner);
+      g(100, 'AcDbDictionary');
+      if (plain) gi(281, 1);
+      for (const [n, t] of entries) {
+        g(3, n);
+        g(350, t);
+      }
+    };
+    dict(H.rootDict, '0', [
+      ['ACAD_GROUP', H.groupDict],
+      ['ACAD_LAYOUT', H.layoutDict],
+      ['ACAD_MLINESTYLE', H.mlineDict],
+      ['ACAD_PLOTSETTINGS', H.plotSetDict],
+      ['ACAD_PLOTSTYLENAME', H.plotStyleDict]
+    ]);
+    dict(H.groupDict, H.rootDict, []);
+    dict(H.layoutDict, H.rootDict, [['Model', modelLayout], ...layouts.map((l): [string, string] => [l.name, l.layoutHandle])]);
+    dict(H.mlineDict, H.rootDict, [['Standard', H.mlineStyle]]);
+    dict(H.plotSetDict, H.rootDict, []);
+
+    g(0, 'ACDBDICTIONARYWDFLT');
+    g(5, H.plotStyleDict);
+    g(330, H.rootDict);
+    g(100, 'AcDbDictionary');
+    gi(281, 1);
+    g(3, 'Normal');
+    g(350, H.placeholder);
+    g(100, 'AcDbDictionaryWithDefault');
+    g(340, H.placeholder);
+
+    g(0, 'ACDBPLACEHOLDER');
+    g(5, H.placeholder);
+    g(330, H.plotStyleDict);
+
+    g(0, 'MLINESTYLE');
+    g(5, H.mlineStyle);
+    g(330, H.mlineDict);
+    g(100, 'AcDbMlineStyle');
+    g(2, 'STANDARD');
+    gi(70, 0);
+    g(3, '');
+    gi(62, 256);
+    g(51, '90.0');
+    g(52, '90.0');
+    gi(71, 2);
+    g(49, '0.5');
+    gi(62, 256);
+    g(6, 'BYLAYER');
+    g(49, '-0.5');
+    gi(62, 256);
+    g(6, 'BYLAYER');
+
+    const layoutObj = (name: string, h: string, rec: string, lastVp: string, order: number, w: number, hh: number, paperKey: string, model: boolean): void => {
+      g(0, 'LAYOUT');
+      g(5, h);
+      g(102, '{ACAD_REACTORS');
+      g(330, H.layoutDict);
+      g(102, '}');
+      g(330, H.layoutDict);
+      g(100, 'AcDbPlotSettings');
+      g(1, '');
+      g(2, 'none_device');
+      g(4, model ? '' : (PAPER_NAMES[paperKey] ?? ''));
+      g(6, '');
+      for (const c of [40, 41, 42, 43]) g(c, '0.0');
+      gr(44, w);
+      gr(45, hh);
+      g(46, '0.0');
+      g(47, '0.0');
+      g(48, '0.0');
+      g(49, '0.0');
+      g(140, '0.0');
+      g(141, '0.0');
+      g(142, '1.0');
+      g(143, '1.0');
+      gi(70, model ? 1712 : 688);
+      gi(72, 1);
+      gi(73, 0);
+      gi(74, model ? 0 : 5);
+      g(7, '');
+      gi(75, 16);
+      g(147, '1.0');
+      g(148, '0.0');
+      g(149, '0.0');
+      g(100, 'AcDbLayout');
+      g(1, name);
+      gi(70, 1);
+      gi(71, order);
+      g(10, '0.0');
+      g(20, '0.0');
+      gr(11, w);
+      gr(21, hh);
+      g(12, '0.0');
+      g(22, '0.0');
+      g(32, '0.0');
+      g(14, '0.0');
+      g(24, '0.0');
+      g(34, '0.0');
+      gr(15, w);
+      gr(25, hh);
+      g(35, '0.0');
+      g(146, '0.0');
+      g(13, '0.0');
+      g(23, '0.0');
+      g(33, '0.0');
+      g(16, '1.0');
+      g(26, '0.0');
+      g(36, '0.0');
+      g(17, '0.0');
+      g(27, '1.0');
+      g(37, '0.0');
+      gi(76, 0);
+      g(330, rec);
+      if (lastVp) g(331, lastVp);
+    };
+    layoutObj('Model', modelLayout, modelRecord, H.vport, 0, 420, 297, 'A3', true);
+    layouts.forEach((l, k) => layoutObj(l.name, l.layoutHandle, l.record, lastViewport.get(l.record) ?? '', k + 1, l.paperW, l.paperH, l.paperKey, false));
+
     g(0, 'ENDSEC');
   });
 
@@ -398,7 +819,9 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
     g(0, 'SECTION');
     g(2, 'HEADER');
     g(9, '$ACADVER');
-    g(1, 'AC1009');
+    g(1, 'AC1015');
+    g(9, '$HANDSEED');
+    g(5, handle.toString(16).toUpperCase());
     g(9, '$DWGCODEPAGE');
     g(3, 'ANSI_1252');
     g(9, '$INSBASE');
@@ -437,6 +860,8 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
     g(6, 'BYLAYER');
     g(9, '$CECOLOR');
     gi(62, 256);
+    g(9, '$CELWEIGHT');
+    gi(370, -1);
     g(9, '$DIMSCALE');
     gr(40, ltScale);
     g(9, '$DIMSTYLE');
@@ -455,14 +880,19 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
     g(40, '0.0');
     g(9, '$TILEMODE');
     gi(70, 1);
-    g(9, '$HANDLING');
+    g(9, '$LWDISPLAY');
+    gi(290, 1);
+    g(9, '$INSUNITS');
+    gi(70, 4);
+    g(9, '$MEASUREMENT');
     gi(70, 1);
-    g(9, '$HANDSEED');
-    g(5, (handle + 1).toString(16).toUpperCase());
+    g(9, '$PSTYLEMODE');
+    gi(290, 1);
     g(0, 'ENDSEC');
   });
 
-  const all = [...header, ...tables, ...blocks, ...entities];
+  const classes = ['  0', 'SECTION', '  2', 'CLASSES', '  0', 'ENDSEC'];
+  const all = [...header, ...classes, ...tables, ...blocks, ...entities, ...objects];
   all.push('  0', 'EOF');
   return all.join('\r\n') + '\r\n';
 }
