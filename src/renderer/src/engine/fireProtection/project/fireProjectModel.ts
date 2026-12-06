@@ -448,7 +448,7 @@ export type AgentAssignKind = 'clean-agent-fm200' | 'co2';
 export function assignAgentToRoom(p: P, levelId: Id, roomId: Id, kind: AgentAssignKind): P {
   const l = guardEdit(p, levelId);
   findRoomIn(l, roomId);
-  const sysKind = systemKindForProtection(kind)!;
+  const sysKind: 'fm200' | 'co2' = kind === 'co2' ? 'co2' : 'fm200';
   let q = p;
   let sysId = l.systems.find((s) => s.kind === sysKind)?.id ?? null;
   if (sysId === null) {

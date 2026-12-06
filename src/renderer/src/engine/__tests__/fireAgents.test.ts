@@ -177,7 +177,7 @@ function level(rooms: { poly: number[]; type: string; patch?: RoomPatch }[], sys
   assert(dwg.sheets.some((s) => s.number === 'FP-301' && /GASEOUS/i.test(s.title)), 'FP-301 gaseous suppression schedule');
 
   p = setFloorFinished(p, lv.l1, false);
-  assert(projectAgentDesigns(p).length === 0 && agentOverlay(p, lv.l1).every((o) => o.layer !== 'FP-AGENT'), 'reopened: stale, not drawn');
+  assert(projectAgentDesigns(p).length === 3 && agentOverlay(p, lv.l1).some((o) => o.layer === 'FP-AGENT'), 'reopened: designs stay live (no Finish gate), still drawn');
   unA();
   unF();
   console.log('✓ hook, overlay, file, FP-301');

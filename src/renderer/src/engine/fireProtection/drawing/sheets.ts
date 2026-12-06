@@ -15,6 +15,7 @@ import { drawPumpRoomDetailsSheet } from './sheetPumpRoomDetails';
 import { drawStandpipeDetailSheet } from './sheetStandpipeDetail';
 import { drawStandpipeRiserSheet, pickStandpipeScale } from './sheetStandpipe';
 import { drawAgentScheduleSheet } from './sheetAgentSchedule';
+import { drawAgentPlansSheet } from './sheetAgentPlans';
 import type { AgentRoomDesign } from '../agent/agentTypes';
 import { drawSprinklerPlanSheet, pickSprinklerPlanScale, type SprinklerPlanData } from './sheetSprinklerPlan';
 import { drawSystemRiserSheet, type SystemRiserSheetData } from './sheetSystemRiser';
@@ -102,6 +103,8 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
   if ((extras?.agentSchedule ?? []).length > 0) {
     const sh = add('FP-301', 'GASEOUS SUPPRESSION SCHEDULE', 10);
     drawAgentScheduleSheet(frame(sh, 'NTS', 'NFPA 2001-2018 / NFPA 12-2018'), extras!.agentSchedule!);
+    const sh2 = add('FP-302', 'GASEOUS SUPPRESSION PLANS', 10);
+    drawAgentPlansSheet(frame(sh2, 'NTS', 'NFPA 2001-2018 / NFPA 12-2018'), extras!.agentSchedule!);
   }
   (extras?.sprinklerPlans ?? []).forEach((plan, i) => {
     const spScale = pickSprinklerPlanScale(plan);
