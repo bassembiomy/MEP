@@ -224,7 +224,7 @@ for (const ver of ['r2018', 'r12']) {
     },
     entities: [
       { ...base('A-WALL'), type: 'LINE', startPoint: P(0, 0), endPoint: P(10000, 0) },
-      { ...base('A-WALL'), type: 'LWPOLYLINE', flag: 1, vertices: [{ x: 0, y: 0, bulge: 0 }, { x: 4000, y: 0, bulge: 1 }, { x: 4000, y: 2000, bulge: 0 }, { x: 0, y: 2000, bulge: 0 }], extrusionDirection: P(0, 0, 1) },
+      { ...base('A-WALL'), type: 'LWPOLYLINE', flag: 512, vertices: [{ x: 0, y: 0, bulge: 0 }, { x: 4000, y: 0, bulge: 1 }, { x: 4000, y: 2000, bulge: 0 }, { x: 0, y: 2000, bulge: 0 }], extrusionDirection: P(0, 0, 1) },
       { ...base('A-DOOR'), type: 'ARC', center: P(6000, 0), radius: 1000, startAngle: 0, endAngle: Math.PI / 2, extrusionDirection: P(0, 0, 1) },
       { ...base('A-DOOR'), type: 'ARC', center: P(8000, 5000), radius: 1000, startAngle: 0, endAngle: Math.PI / 2, extrusionDirection: P(0, 0, -1) },
       { ...base('A-WALL'), type: 'ELLIPSE', center: P(0, 5000), majorAxisEndPoint: P(1000, 0), axisRatio: 0.5, startAngle: 0, endAngle: 2 * Math.PI },
