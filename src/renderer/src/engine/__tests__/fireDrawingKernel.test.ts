@@ -104,7 +104,7 @@ const drawing = b.build([sheet]);
       assert(x >= -0.01 && x <= 10000.01 && y >= -300.01 && y <= 0.01, `hatch clipped to rect (${x},${y})`);
     }
   }
-  assert(drawing.entities.filter((e) => e.layer === 'FP-VALV').length >= 10, 'valve symbols drawn on FP-VALV');
+  assert(drawing.entities.filter((e) => e.layer === 'FP-VALV' && e.kind === 'insert').length >= 6, 'valve symbols inserted as blocks on FP-VALV');
   assert(drawing.entities.filter((e) => e.layer === 'FP-TBLK').length >= 10, 'title block drawn');
   assert(drawing.entities.some((e) => e.kind === 'text' && e.text === 'FP-T01'), 'title block sheet number');
   const bb = b.bbox();

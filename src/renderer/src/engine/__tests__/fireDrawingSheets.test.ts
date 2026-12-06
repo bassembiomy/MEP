@@ -7,6 +7,7 @@ import { DEFAULT_FIRE_INPUT } from '../fireProtection/defaults';
 import { generateFireDrawings } from '../fireProtection/drawing/sheets';
 import { writeDxf } from '../fireProtection/drawing/dxfWriter';
 import { renderSvg } from '../fireProtection/drawing/svgRenderer';
+import { entitiesBBox } from '../fireProtection/drawing/drawingBuilder';
 import { DrawEntity, SheetInfo } from '../fireProtection/drawing/drawingTypes';
 import { writeFileSync, mkdirSync } from 'fs';
 

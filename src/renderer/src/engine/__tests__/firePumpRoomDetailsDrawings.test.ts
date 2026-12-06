@@ -6,6 +6,7 @@ import { designFireProtectionSystem } from '../fireProtection/fireProtectionEngi
 import { DEFAULT_FIRE_INPUT } from '../fireProtection/defaults';
 import { generateFireDrawings } from '../fireProtection/drawing/sheets';
 import { writeDxf } from '../fireProtection/drawing/dxfWriter';
+import { entitiesBBox } from '../fireProtection/drawing/drawingBuilder';
 import { DrawEntity, Drawing, SheetInfo } from '../fireProtection/drawing/drawingTypes';
 import { FireDesignInput } from '../fireProtection/fpTypes';
 
