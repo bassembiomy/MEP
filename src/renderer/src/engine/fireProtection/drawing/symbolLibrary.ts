@@ -677,7 +677,7 @@ const EQUIPMENT: SymbolDef[] = [
     reference: 'NFPA 170 / NFPA 2001 / NFPA 12',
     geometry: [ci(0, 0, 1.3), ln(-2.2, 0, 2.2, 0), ln(0, -2.2, 0, 2.2), ln(-1.55, -1.55, 1.55, 1.55), ln(-1.55, 1.55, 1.55, -1.55)],
     ports: [port(0, 0, 270)],
-    attributes: stdAttrs({ tag: [2.6, 1.8, 'left'] })
+    attributes: stdAttrs({ tag: [2.6, 1.8, 'left'], extra: [att('TIER', 'Tier(s)', 2.6, -3.6, 1.4, false, 'left'), att('ELEV', 'Elevation above FFL, m', 2.6, -5.4, 1.4, false, 'left')] })
   }),
   def({
     name: 'FP-EQ-AGENT-CYL',
@@ -686,7 +686,7 @@ const EQUIPMENT: SymbolDef[] = [
     reference: 'NFPA 170 / NFPA 2001 / NFPA 12',
     geometry: [ci(0, 0, 2.6), ci(0, 0, 1.4), ln(0, 2.6, 0, 4.4), rect(-0.9, 4.4, 0.9, 5.2)],
     ports: [port(0, 5.2, 90)],
-    attributes: stdAttrs({ tag: [0, -4.2] })
+    attributes: stdAttrs({ tag: [0, -4.2], extra: [att('AGENT', 'Agent (FM-200 / CO2)', 0, -9.6, 1.4, false)] })
   }),
   def({
     name: 'FP-EQ-EXT',

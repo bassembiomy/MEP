@@ -8,7 +8,7 @@ import { roomFrame } from '../floor/sprinklerLayout';
 import type { RoomFrame } from '../floor/floorTypes';
 import { FireProjectError, resolveLevel } from '../project/fireProjectModel';
 import type { FireProject, FloorFinishedHook, Id, Room } from '../project/fireProjectTypes';
-import { pointInPolygon, polygonAreaM2 } from '../project/levelGeometry';
+import { pointInPolygon, polygonAreaM2, polygonBounds } from '../project/levelGeometry';
 import { findRoomType } from '../project/roomTypes';
 import type { AgentCylinders, AgentFireClass, AgentKind, AgentNozzle, AgentPipe, AgentRoomDesign, Co2Hazard } from './agentTypes';
 
@@ -44,6 +44,8 @@ const CO2_DEEP_S = 420;
 const CO2_LOW_PRESSURE_KG = 2000;
 
 const BANK_INSET_M = 0.6;
+/** Estimate limit for the pipe run from the cylinder bank to the farthest nozzle (the listed flow calculation governs). */
+const MAX_PIPE_RUN_M = 30;
 
 /** Estimating tables: nominal size (in) → capacity. FM-200 kg/s, CO2 kg/min. */
 const FM_PIPE_TABLE: [number, number][] = [[0.5, 1.2], [0.75, 2.3], [1, 3.6], [1.25, 6.4], [1.5, 8.6], [2, 14.1], [2.5, 20.4], [3, 31.8], [4, 54.5]];
@@ -417,7 +419,16 @@ export function designAgentRoom(p: FireProject, levelId: Id, roomId: Id): AgentR
 
   // ───────── nozzles ─────────
   const frame = roomFrame(room.polygon, mpu);
-  const pts = nozzleGrid(room, frame, agent === 'fm200' ? FM_CELL_M : CO2_CELL_M);
+  const cellM = agent === 'fm200' ? FM_CELL_M : CO2_CELL_M;
+  const autoPts = nozzleGrid(room, frame, cellM);
+  // user-moved nozzles replace grid point i on every tier (drawing units → room frame)
+  const moves = o.nozzleMoves ?? {};
+  const pts: PlanPoint[] = autoPts.map((q, i) => {
+    const m = moves[String(i)];
+    if (!m) return q;
+    const [mu, mv] = toFrame(frame, m.x, m.y);
+    return { u: mu, v: mv };
+  });
   const tiers = Math.max(1, Math.ceil(heightM / (agent === 'fm200' ? FM_TIER_M : CO2_TIER_M) - 1e-9));
   const nozzles: AgentNozzle[] = [];
   let k = 0;
@@ -478,7 +489,10 @@ export function designAgentRoom(p: FireProject, levelId: Id, roomId: Id): AgentR
   }
   let cyl = { u: target[0], v: target[1] };
   const cd = fromFrame(frame, cyl.u, cyl.v);
-  if (!pointInPolygon(cd.x, cd.y, room.polygon)) {
+  if (o.cylinderAt) {
+    const [cu, cv] = toFrame(frame, o.cylinderAt.x, o.cylinderAt.y);
+    cyl = { u: cu, v: cv };
+  } else if (!pointInPolygon(cd.x, cd.y, room.polygon)) {
     const [cu, cv] = toFrame(frame, cent.x, cent.y);
     cyl = { u: cu, v: cv };
   }
@@ -501,6 +515,94 @@ export function designAgentRoom(p: FireProject, levelId: Id, roomId: Id): AgentR
     } else {
       push('co2-occupancy', 'CO2 total flooding in an unoccupied space', 'NFPA 12-2018 §4.3 (personnel safety)', 'pass',
         'Normally unoccupied enclosure. Required safety features: lockout valve, pneumatic pre-discharge time delay of at least 20 s, pre-discharge alarms, odorizer and warning signs.');
+    }
+  }
+  const stdRef = agent === 'fm200' ? 'NFPA 2001-2018 Ch. 4' : 'NFPA 12-2018 Ch. 4';
+  // nozzles inside the enclosure
+  const outsideN = pts.map((q) => fromFrame(frame, q.u, q.v)).filter((q) => !pointInPolygon(q.x, q.y, room.polygon));
+  checks.push({
+    id: 'agent-nozzle-inside',
+    title: 'Nozzles inside the enclosure',
+    reference: `${stdRef} (nozzles installed per their listing)`,
+    status: outsideN.length === 0 ? 'pass' : 'fail',
+    detail: outsideN.length === 0
+      ? `All ${pts.length} nozzle position${pts.length === 1 ? '' : 's'} lie inside the enclosure.`
+      : `${outsideN.length} of ${pts.length} nozzle position${pts.length === 1 ? '' : 's'} lie outside the enclosure polygon: a nozzle must discharge into the protected volume.`,
+    ...(outsideN.length > 0 ? { location: { x: r3(outsideN[0].x), y: r3(outsideN[0].y) } } : {})
+  });
+  // plan coverage: every enclosure point within the listed coverage radius (half the diagonal of the listing cell) of a nozzle
+  {
+    const radiusM = (cellM * Math.SQRT2) / 2;
+    const bb = polygonBounds(room.polygon);
+    const stepM = Math.max(0.25, Math.sqrt(areaM2 / 150000));
+    const step = stepM / mpu;
+    const np = pts.map((q) => fromFrame(frame, q.u, q.v));
+    let worst = -1;
+    let worstPt: { x: number; y: number } | null = null;
+    let samples = 0;
+    for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
+      for (let x = bb.minX + step / 2; x < bb.maxX; x += step) {
+        if (!pointInPolygon(x, y, room.polygon)) continue;
+        samples++;
+        let dmin = Infinity;
+        for (const q of np) {
+          const dd = Math.hypot(q.x - x, q.y - y);
+          if (dd < dmin) dmin = dd;
+        }
+        if (dmin > worst) {
+          worst = dmin;
+          worstPt = { x, y };
+        }
+      }
+    }
+    const worstM = worst * mpu;
+    const ok = samples === 0 || worstM <= radiusM + 1e-6;
+    checks.push({
+      id: 'agent-nozzle-coverage',
+      title: 'Nozzle coverage of the enclosure',
+      reference: `${stdRef} (nozzles installed per their listing)`,
+      status: ok ? 'pass' : 'fail',
+      detail: ok
+        ? `Every point of the enclosure (${stepM.toFixed(2)} m sample grid) is within ${radiusM.toFixed(2)} m of a nozzle; farthest point ${Math.max(0, worstM).toFixed(2)} m. The listed nozzle coverage of the chosen manufacturer governs.`
+        : `The farthest point of the enclosure is ${worstM.toFixed(2)} m from the nearest nozzle, beyond the ${radiusM.toFixed(2)} m coverage radius (half the diagonal of the ${cellM} m listing cell). Move nozzles or restore the automatic layout. The listed nozzle coverage of the chosen manufacturer governs.`,
+      ...(ok || !worstPt ? {} : { location: { x: r3(worstPt.x), y: r3(worstPt.y) } })
+    });
+  }
+  // cylinder bank location
+  {
+    const inRoom = rl.rooms.some((r) => pointInPolygon(cylinderAt.x, cylinderAt.y, r.polygon));
+    const vsAll = pts.map((q) => q.v);
+    const vcMid = vsAll.length > 0 ? (Math.min(...vsAll) + Math.max(...vsAll)) / 2 : cyl.v;
+    let runM = 0;
+    for (const q of pts) runM = Math.max(runM, Math.abs(cyl.v - vcMid) + Math.abs(q.u - cyl.u) + Math.abs(q.v - vcMid));
+    const ref = `${stdRef} (storage containers: located near the hazard, not exposed to fire)`;
+    const loc = { x: cylinderAt.x, y: cylinderAt.y };
+    if (!inRoom) {
+      checks.push({
+        id: 'agent-cylinder-location',
+        title: 'Cylinder bank location',
+        reference: ref,
+        status: 'fail',
+        detail: 'The cylinder bank lies outside every room of the level. Agent storage containers go as near the hazard as practical, in a room, and must not be exposed to the fire in a way likely to impair performance.',
+        location: loc
+      });
+    } else if (runM > MAX_PIPE_RUN_M) {
+      checks.push({
+        id: 'agent-cylinder-location',
+        title: 'Cylinder bank location',
+        reference: ref,
+        status: 'warn',
+        detail: `Estimated pipe run from the bank to the farthest nozzle is ${runM.toFixed(1)} m (over ${MAX_PIPE_RUN_M} m). This is an estimate limit only: the manufacturer's listed flow calculation governs.`,
+        location: loc
+      });
+    } else {
+      checks.push({
+        id: 'agent-cylinder-location',
+        title: 'Cylinder bank location',
+        reference: ref,
+        status: 'pass',
+        detail: `The cylinder bank is inside a room of the level; estimated pipe run to the farthest nozzle ${runM.toFixed(1)} m.`
+      });
     }
   }
   push('agent-quantity', `${agent === 'fm200' ? 'FM-200' : 'CO2'} agent quantity`,
@@ -548,6 +650,8 @@ export function designAgentRoom(p: FireProject, levelId: Id, roomId: Id): AgentR
     roomName: room.name,
     levelId: owner.id,
     levelName: owner.name,
+    polygon: [...room.polygon],
+    metresPerUnit: mpu,
     systemId: room.systemId,
     agent,
     hazardText,
@@ -594,12 +698,18 @@ export const agentFloorFinishedHook: FloorFinishedHook = (p, levelId) => {
   };
 };
 
-/** Fresh agent designs of a level's owner (finished, not stale, generated), or null. */
-export function freshOwnerAgents(p: FireProject, levelId: Id): AgentRoomDesign[] | null {
+/**
+ * Live designs of every FM-200 / CO2 room of a level's owner, whatever the level status (no Finish gate). Covered
+ * levels share their owner's rooms. `generated.agents` is still written on Finish but is not read.
+ */
+export function liveAgentDesigns(p: FireProject, levelId: Id): AgentRoomDesign[] {
   const rl = resolveLevel(p, levelId);
-  const owner = p.levels.find((l) => l.id === rl.ownerId) ?? rl.level;
-  if (owner.status !== 'finished' || owner.generated.stale || owner.generated.agents === null) return null;
-  return owner.generated.agents;
+  return rl.rooms.filter((r) => r.protection === 'clean-agent-fm200' || r.protection === 'co2').map((r) => designAgentRoom(p, rl.ownerId, r.id));
+}
+
+/** Live agent designs of a level's owner (alias of liveAgentDesigns, kept for the overlay / IFC / sheets callers). */
+export function freshOwnerAgents(p: FireProject, levelId: Id): AgentRoomDesign[] | null {
+  return liveAgentDesigns(p, levelId);
 }
 
 /** Every level's designs (covered levels share their owner's), ordered by level elevation. */
@@ -607,9 +717,7 @@ export function projectAgentDesigns(p: FireProject): AgentRoomDesign[] {
   const out: AgentRoomDesign[] = [];
   const levels = [...p.levels].sort((a, b) => a.elevationM - b.elevationM);
   for (const l of levels) {
-    const fresh = freshOwnerAgents(p, l.id);
-    if (!fresh) continue;
-    for (const d of fresh) out.push({ ...d, levelId: l.id, levelName: l.name });
+    for (const d of liveAgentDesigns(p, l.id)) out.push({ ...d, levelId: l.id, levelName: l.name });
   }
   return out;
 }

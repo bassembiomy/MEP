@@ -1,6 +1,6 @@
 /**
  * Level-canvas overlay of the FM-200 / CO2 designs (sub-project 5), layer FP-AGENT, drawing units.
- * Drawn only while the owner level holds fresh agents (covered levels show their owner's designs).
+ * Live design of every FM-200 / CO2 room (no Finish gate; covered levels show their owner's designs).
  * NFPA 2001-2018 / NFPA 12-2018.
  */
 import { PLAN_UNIT_M, sizeTag } from '../floor/floorPipingOverlay';
@@ -67,12 +67,33 @@ export function agentOverlay(p: FireProject, levelId: Id): OverlayPrimitive[] {
   for (const d of designs) {
     const room = rl.rooms.find((r) => r.id === d.roomId);
     // nozzles: one symbol per plan position (tiers share the drop)
-    const seen = new Set<string>();
+    const byPos = new Map<string, { x: number; y: number; tiers: number[]; elevs: number[] }>();
     for (const n of d.nozzles) {
       const key = `${n.x.toFixed(3)},${n.y.toFixed(3)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ kind: 'symbol', levelId, layer, block: 'FP-EQ-AGENT-NOZ', center: { x: n.x, y: n.y }, rotationDeg: 0, sizeM: PLAN_UNIT_M, attrs: { TAG: `N${seen.size}`, SIZE: sizeTag(0.5), REMARKS: d.agent === 'fm200' ? 'FM-200 NOZZLE' : 'CO2 NOZZLE' } });
+      const g = byPos.get(key) ?? { x: n.x, y: n.y, tiers: [], elevs: [] };
+      g.tiers.push(n.tier);
+      g.elevs.push(n.elevM);
+      byPos.set(key, g);
+    }
+    let nozNo = 0;
+    for (const g of byPos.values()) {
+      nozNo++;
+      out.push({
+        kind: 'symbol',
+        levelId,
+        layer,
+        block: 'FP-EQ-AGENT-NOZ',
+        center: { x: g.x, y: g.y },
+        rotationDeg: 0,
+        sizeM: PLAN_UNIT_M,
+        attrs: {
+          TAG: `N${nozNo}`,
+          SIZE: sizeTag(0.5),
+          REMARKS: d.agent === 'fm200' ? 'FM-200 NOZZLE' : 'CO2 NOZZLE',
+          TIER: g.tiers.join(','),
+          ELEV: g.elevs.map((e) => e.toFixed(2)).join(' / ')
+        }
+      });
     }
     for (const s of d.pipes) {
       out.push({ kind: 'line', levelId, layer, points: [s.x1, s.y1, s.x2, s.y2] });
@@ -93,7 +114,7 @@ export function agentOverlay(p: FireProject, levelId: Id): OverlayPrimitive[] {
         center: { x: cx + ux * k + vx * wid / 2, y: cy + uy * k + vy * wid / 2 },
         rotationDeg: rot + 180,
         sizeM: PLAN_UNIT_M,
-        attrs: { TAG: `CYL-${i + 1}`, SIZE: d.agent === 'fm200' ? `${d.cylinders.sizeL} L` : `${d.cylinders.fillKgEach} KG`, REMARKS: d.agent === 'fm200' ? 'FM-200' : 'CO2' }
+        attrs: { TAG: d.cylinders.count > 1 ? `AC-${d.roomName}-${i + 1}` : `AC-${d.roomName}`, AGENT: d.agent === 'fm200' ? 'FM-200' : 'CO2', SIZE: d.agent === 'fm200' ? `${d.cylinders.sizeL} L` : `${d.cylinders.fillKgEach} KG`, REMARKS: d.agent === 'fm200' ? 'FM-200' : 'CO2' }
       });
     }
     out.push({

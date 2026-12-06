@@ -18,6 +18,10 @@ export interface AgentOverrides {
   designConcentrationPct?: number;
   normallyOccupied?: boolean;
   fireClass?: AgentFireClass;
+  /** Cylinder bank position, drawing units; absent = automatic (stair-side corner). */
+  cylinderAt?: { x: number; y: number };
+  /** Moved nozzles keyed by the grid point index as a string (tier-independent: every tier of that point moves with it); drawing units. */
+  nozzleMoves?: Record<string, { x: number; y: number }>;
 }
 
 export interface AgentNozzle {
@@ -53,6 +57,9 @@ export interface AgentRoomDesign {
   roomName: string;
   levelId: Id;
   levelName: string;
+  /** Enclosure polygon (flat x0,y0,x1,y1…, drawing units of the owner level) and the level's metres per drawing unit. */
+  polygon: number[];
+  metresPerUnit: number;
   systemId: Id | null;
   agent: AgentKind;
   /** Short hazard text, e.g. "Class C — energized electrical" / "Surface fire — diesel". */

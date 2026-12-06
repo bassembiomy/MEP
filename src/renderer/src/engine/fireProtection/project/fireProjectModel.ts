@@ -435,6 +435,83 @@ export function updateRoom(p: P, levelId: Id, roomId: Id, patch: RoomPatch): P {
   return mapLevel(p, levelId, (x) => ({ ...x, rooms: x.rooms.map((y) => (y.id === roomId ? r : y)) }));
 }
 
+// ---------------------------------------------------------------------------------------------
+// FM-200 / CO2 on the drawing (sub-project 10): assign rooms, draw enclosures, drag cylinder / nozzles
+// ---------------------------------------------------------------------------------------------
+
+export type AgentAssignKind = 'clean-agent-fm200' | 'co2';
+
+/**
+ * Protects a room with FM-200 (NFPA 2001-2018) or CO2 (NFPA 12-2018): sets the protection (marked overridden), reuses
+ * the level's first system of the matching kind or adds one, and assigns it. The design is live: nothing else to do.
+ */
+export function assignAgentToRoom(p: P, levelId: Id, roomId: Id, kind: AgentAssignKind): P {
+  const l = guardEdit(p, levelId);
+  findRoomIn(l, roomId);
+  const sysKind = systemKindForProtection(kind)!;
+  let q = p;
+  let sysId = l.systems.find((s) => s.kind === sysKind)?.id ?? null;
+  if (sysId === null) {
+    const a = addSystem(q, levelId, { kind: sysKind });
+    q = a.project;
+    sysId = a.id;
+  }
+  return updateRoom(q, levelId, roomId, { protection: kind, systemId: sysId });
+}
+
+/** Draws an FM-200 / CO2 enclosure (a new room named `FM-200 enclosure n` / `CO2 enclosure n`) and assigns the agent to it. */
+export function addAgentEnclosure(p: P, levelId: Id, polygon: number[], kind: AgentAssignKind): { project: P; id: Id } {
+  const l = guardEdit(p, levelId);
+  if (polygon.length < 6) throw new FireProjectError('An enclosure needs at least 3 points.');
+  const base = kind === 'co2' ? 'CO2 enclosure' : 'FM-200 enclosure';
+  const re = new RegExp(`^${base} (\\d+)$`);
+  const n = l.rooms.reduce((m, r) => Math.max(m, Number(re.exec(r.name)?.[1] ?? 0)), 0) + 1;
+  const a = addRoom(p, levelId, { polygon, name: `${base} ${n}`, roomTypeId: kind === 'co2' ? 'generator' : 'data-center' });
+  return { project: assignAgentToRoom(a.project, levelId, a.id, kind), id: a.id };
+}
+
+function agentRoomOf(l: Level, roomId: Id): Room {
+  const r = findRoomIn(l, roomId);
+  if (r.protection !== 'clean-agent-fm200' && r.protection !== 'co2') {
+    throw new FireProjectError(`Room "${r.name}" is not protected by FM-200 or CO2.`);
+  }
+  return r;
+}
+
+function patchAgentOverrides(p: P, levelId: Id, roomId: Id, fn: (o: AgentOverrides) => AgentOverrides): P {
+  const l = guardEdit(p, levelId);
+  agentRoomOf(l, roomId);
+  return mapRoom(p, levelId, roomId, (r) => {
+    const o = fn({ ...(r.agentOverrides ?? {}) });
+    const { agentOverrides: _drop, ...rest } = r;
+    return Object.keys(o).length > 0 ? { ...rest, agentOverrides: o } : rest;
+  });
+}
+
+/** Moves the cylinder bank to `pt` (drawing units); null returns it to the automatic location. */
+export function setAgentCylinder(p: P, levelId: Id, roomId: Id, pt: { x: number; y: number } | null): P {
+  return patchAgentOverrides(p, levelId, roomId, (o) => {
+    if (pt) o.cylinderAt = { x: pt.x, y: pt.y };
+    else delete o.cylinderAt;
+    return o;
+  });
+}
+
+/** Moves nozzle grid point `index` (every tier) to `pt` (drawing units). */
+export function moveAgentNozzle(p: P, levelId: Id, roomId: Id, index: number, pt: { x: number; y: number }): P {
+  if (!Number.isInteger(index) || index < 0) throw new FireProjectError(`Invalid nozzle index ${index}.`);
+  return patchAgentOverrides(p, levelId, roomId, (o) => ({ ...o, nozzleMoves: { ...(o.nozzleMoves ?? {}), [String(index)]: { x: pt.x, y: pt.y } } }));
+}
+
+/** Restores the automatic cylinder location and nozzle grid (other overrides stay). */
+export function resetAgentLayout(p: P, levelId: Id, roomId: Id): P {
+  return patchAgentOverrides(p, levelId, roomId, (o) => {
+    delete o.cylinderAt;
+    delete o.nozzleMoves;
+    return o;
+  });
+}
+
 function findRoomIn(l: Level, roomId: Id): Room {
   const r = l.rooms.find((x) => x.id === roomId);
   if (!r) throw new FireProjectError(`Unknown room "${roomId}" on level "${l.name}".`);
