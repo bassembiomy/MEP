@@ -10,6 +10,8 @@ export const FLOOR_OVERLAY_LAYERS: { id: OverlayLayer; label: string; color: str
   { id: 'FP-CHECK', label: 'Head violations', color: '#ff2d2d' },
   { id: 'FP-STANDPIPE', label: 'Standpipes', color: '#ef4444' },
   { id: 'FP-AGENT', label: 'Gas agents', color: '#a3e635' },
+  { id: 'FP-EXT', label: 'Extinguishers', color: '#f87171' },
+  { id: 'FP-EXT-GAP', label: 'Extinguisher gaps', color: '#ef4444' },
   { id: 'FP-FEED', label: 'Feed main and FDC', color: '#ef4444' },
   { id: 'FP-OBST', label: 'Routing obstacles', color: '#6b7280' }
 ]

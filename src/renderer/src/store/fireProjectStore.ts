@@ -759,7 +759,8 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
     deleteExtinguisher: (levelId, id) => {
       if (apply((p) => M.deleteExtinguisher(p, levelId, id))) {
         const sel = get().selection
-        if (sel.kind === 'extinguisher' && sel.id === id) set({ selection: { kind: 'level', levelId } })
+        if (sel.kind === 'extinguisher' && sel.id === id)
+          set({ selection: { kind: 'level', levelId } })
       }
     },
     setExtinguisherUnit: (levelId, id, unitId) => {

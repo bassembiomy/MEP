@@ -11,7 +11,7 @@ import { findRoomType } from '../../engine/fireProtection/project/roomTypes'
 import { designAgentRoom } from '../../engine/fireProtection/agent/agentDesign'
 import type { AgentFireClass, AgentOverrides } from '../../engine/fireProtection/agent/agentTypes'
 import type { Id } from '../../engine/fireProtection/project/fireProjectTypes'
-import { inputCls } from './Dialogs'
+import { btnGhost, inputCls } from './Dialogs'
 import { CommitInput, Field } from './propFields'
 
 export const RoomAgentProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean }> = ({
@@ -19,8 +19,12 @@ export const RoomAgentProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
   roomId,
   locked
 }) => {
-  const { project, updateRoom } = useFireProjectStore(
-    useShallow((s) => ({ project: s.project, updateRoom: s.updateRoom }))
+  const { project, updateRoom, resetAgentLayout } = useFireProjectStore(
+    useShallow((s) => ({
+      project: s.project,
+      updateRoom: s.updateRoom,
+      resetAgentLayout: s.resetAgentLayout
+    }))
   )
   const info = useMemo(() => {
     try {
@@ -121,11 +125,23 @@ export const RoomAgentProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
           </select>
         </Field>
       )}
+      <button
+        type="button"
+        data-testid="prop-agent-reset"
+        disabled={locked || (!o.cylinderAt && !o.nozzleMoves)}
+        title="Restore the automatic cylinder location and nozzle grid"
+        onClick={() => resetAgentLayout(levelId, roomId)}
+        className={`${btnGhost} disabled:opacity-40 disabled:cursor-default`}
+      >
+        Reset agent layout
+      </button>
       <div className="text-[11px] text-neutral-400" data-testid="prop-agent-result">
         {design ? (
           <>
             Agent{' '}
-            <strong className="font-mono text-neutral-200">{design.agentMassKg.toFixed(1)} kg</strong>
+            <strong className="font-mono text-neutral-200">
+              {design.agentMassKg.toFixed(1)} kg
+            </strong>
             , {design.cylinders.count} cylinder{design.cylinders.count === 1 ? '' : 's'}, design{' '}
             <strong className="font-mono text-neutral-200">
               {design.designConcentrationPct.toFixed(2)} %

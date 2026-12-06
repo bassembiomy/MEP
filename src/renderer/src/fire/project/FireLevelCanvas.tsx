@@ -15,6 +15,12 @@ import { pumpRoomOverlay, rectCorners } from '../../engine/fireProtection/projec
 import { floorPipingOverlay } from '../../engine/fireProtection/floor/floorPipingOverlay'
 import { riserPlanOverlay } from '../../engine/fireProtection/riser/riserPlanOverlay'
 import { agentOverlay } from '../../engine/fireProtection/agent/agentOverlay'
+import { liveAgentDesigns } from '../../engine/fireProtection/agent/agentDesign'
+import {
+  extinguisherCoverage,
+  extinguisherOverlay,
+  levelExtinguishers
+} from '../../engine/fireProtection/floor/extinguisherLayout'
 import { feedMainOverlay } from '../../engine/fireProtection/routing/feedMainOverlay'
 import { obstacleOverlay } from '../../engine/fireProtection/routing/obstacleOverlay'
 import { autoRiserPoint } from '../../engine/fireProtection/floor/riserPlacement'
@@ -134,13 +140,21 @@ function tracePath(
 type Drag = { target: 'room' | 'stair'; id: Id; index: number; poly: number[]; moved: boolean }
 type HeadDrag = { roomId: Id; headId: Id; pt: Vec; moved: boolean }
 type RiserDrag = { pt: Vec; moved: boolean }
+/** Drag of an agent cylinder, an agent nozzle (grid point index) or an extinguisher unit. */
+type ItemRef =
+  | { kind: 'cyl'; roomId: Id }
+  | { kind: 'noz'; roomId: Id; index: number; nozzleId: Id }
+  | { kind: 'fe'; id: Id }
+type ItemDrag = { item: ItemRef; pt: Vec; moved: boolean }
 
 export const FireLevelCanvas: React.FC<{
   levelId: Id
   hiddenLayers: Set<string>
   fitSignal: number
   showOverlay: boolean
-}> = ({ levelId, hiddenLayers, fitSignal, showOverlay }) => {
+  /** Draw the extinguisher coverage gaps (red). */
+  showCoverage?: boolean
+}> = ({ levelId, hiddenLayers, fitSignal, showOverlay, showCoverage = true }) => {
   const {
     tool,
     setTool,
@@ -164,6 +178,13 @@ export const FireLevelCanvas: React.FC<{
     moveHead,
     removeHead,
     setRiserPoint,
+    assignAgent,
+    addAgentEnclosure,
+    setAgentCylinder,
+    moveAgentNozzle,
+    addExtinguisher,
+    moveExtinguisher,
+    deleteExtinguisher,
     alignDraft,
     setAlignDraft,
     setPumpRoomAlignment,
@@ -194,6 +215,13 @@ export const FireLevelCanvas: React.FC<{
       moveHead: s.moveHead,
       removeHead: s.removeHead,
       setRiserPoint: s.setRiserPoint,
+      assignAgent: s.assignAgent,
+      addAgentEnclosure: s.addAgentEnclosure,
+      setAgentCylinder: s.setAgentCylinder,
+      moveAgentNozzle: s.moveAgentNozzle,
+      addExtinguisher: s.addExtinguisher,
+      moveExtinguisher: s.moveExtinguisher,
+      deleteExtinguisher: s.deleteExtinguisher,
       alignDraft: s.alignDraft,
       setAlignDraft: s.setAlignDraft,
       setPumpRoomAlignment: s.setPumpRoomAlignment,
@@ -209,7 +237,8 @@ export const FireLevelCanvas: React.FC<{
   const rooms = useMemo(() => resolved?.rooms ?? [], [resolved])
   const stairs = useMemo(() => resolved?.stairAreas ?? [], [resolved])
   const noGos = useMemo(() => resolved?.noGoAreas ?? [], [resolved])
-  const isPolyTool = tool === 'room' || tool === 'stair' || tool === 'nogo'
+  const agentTool = tool === 'fm200' || tool === 'co2'
+  const isPolyTool = tool === 'room' || tool === 'stair' || tool === 'nogo' || agentTool
   const manualFdc =
     project.fdc && project.fdc.manual && project.fdc.levelId === levelId ? project.fdc : null
   const mpu = drawing?.metresPerUnit ?? 0.001
@@ -248,6 +277,7 @@ export const FireLevelCanvas: React.FC<{
       ...safe(() => floorPipingOverlay(project, levelId)),
       ...safe(() => riserPlanOverlay(project, levelId)),
       ...safe(() => agentOverlay(project, levelId)),
+      ...safe(() => extinguisherOverlay(project, levelId)),
       ...safe(() => feedMainOverlay(project, levelId)),
       ...safe(() => obstacleOverlay(project, levelId))
     ]
@@ -255,9 +285,11 @@ export const FireLevelCanvas: React.FC<{
   const overlay = useMemo(
     (): OverlayPrimitive[] => [
       ...pumpOverlay,
-      ...floorOverlay.filter((p) => !hiddenLayers.has(p.layer))
+      ...floorOverlay.filter(
+        (p) => !hiddenLayers.has(p.layer) && (showCoverage || p.layer !== 'FP-EXT-GAP')
+      )
     ],
-    [pumpOverlay, floorOverlay, hiddenLayers]
+    [pumpOverlay, floorOverlay, hiddenLayers, showCoverage]
   )
   /** Riser / floor valve handle: the manual point or the automatic one; only on levels with a stair. */
   const riserPt = useMemo(() => {
@@ -268,6 +300,42 @@ export const FireLevelCanvas: React.FC<{
       return null
     }
   }, [project, levelId, stairs.length])
+  /** Live gaseous agent designs (cylinder + nozzle grid handles) and the extinguisher layout of this level. */
+  const agentHandles = useMemo(() => {
+    try {
+      return liveAgentDesigns(project, levelId).map((d) => {
+        const tiers = Math.max(1, ...d.nozzles.map((n) => n.tier))
+        const perTier = Math.max(1, Math.round(d.nozzles.length / tiers))
+        return {
+          roomId: d.roomId,
+          cyl: { x: d.cylinderAt.x, y: d.cylinderAt.y },
+          nozzles: d.nozzles
+            .filter((n) => n.tier === 1)
+            .map((n) => {
+              const k = Number(/-n(\d+)$/.exec(n.id)?.[1] ?? 1)
+              return { id: n.id, index: (k - 1) % perTier, x: n.x, y: n.y }
+            })
+        }
+      })
+    } catch {
+      return []
+    }
+  }, [project, levelId])
+  const feUnits = useMemo(() => {
+    try {
+      return levelExtinguishers(project, levelId)
+    } catch {
+      return []
+    }
+  }, [project, levelId])
+  const feGapCount = useMemo(() => {
+    if (feUnits.length === 0) return 0
+    try {
+      return extinguisherCoverage(project, levelId).gaps.length
+    } catch {
+      return 0
+    }
+  }, [project, levelId, feUnits.length])
   const overlayShapes = useMemo(() => groupOverlay(overlay, mpu > 0 ? 1 / mpu : 0), [overlay, mpu])
   const symbolTexts = useMemo(() => symbolTextsOf(overlayShapes), [overlayShapes])
 
@@ -310,6 +378,8 @@ export const FireLevelCanvas: React.FC<{
   const headDragRef = useRef<HeadDrag | null>(null)
   const [riserDrag, setRiserDrag] = useState<RiserDrag | null>(null)
   const riserDragRef = useRef<RiserDrag | null>(null)
+  const [itemDrag, setItemDrag] = useState<ItemDrag | null>(null)
+  const itemDragRef = useRef<ItemDrag | null>(null)
   const [spaceDown, setSpaceDown] = useState(false)
   const panRef = useRef<{ sx: number; sy: number; view: View } | null>(null)
   const [panning, setPanning] = useState(false)
@@ -352,6 +422,7 @@ export const FireLevelCanvas: React.FC<{
     dragRef.current = drag
     headDragRef.current = headDrag
     riserDragRef.current = riserDrag
+    itemDragRef.current = itemDrag
     boundsRef.current = bounds
   })
 
@@ -408,6 +479,7 @@ export const FireLevelCanvas: React.FC<{
     setDrag(null)
     setHeadDrag(null)
     setRiserDrag(null)
+    setItemDrag(null)
     setSelectedHead(null)
     setCursor(null)
   }
@@ -564,6 +636,47 @@ export const FireLevelCanvas: React.FC<{
     return Math.hypot(s.x - p.x, s.y - p.y) <= SNAP_PX + 3
   }
 
+  /** Nearest extinguisher unit, agent nozzle or agent cylinder handle within the pick radius (screen px). */
+  const findItem = (p: Vec): ItemRef | null => {
+    const R = SNAP_PX + 4
+    let best: ItemRef | null = null
+    let bestD = R
+    const test = (x: number, y: number, item: ItemRef): void => {
+      const s = toScreen(x, y)
+      const d = Math.hypot(s.x - p.x, s.y - p.y)
+      if (d <= bestD) {
+        bestD = d
+        best = item
+      }
+    }
+    // later candidates win ties: cylinders, then nozzles, then units (units are the smallest, most precise targets)
+    for (const a of agentHandles) test(a.cyl.x, a.cyl.y, { kind: 'cyl', roomId: a.roomId })
+    for (const a of agentHandles)
+      for (const n of a.nozzles)
+        test(n.x, n.y, { kind: 'noz', roomId: a.roomId, index: n.index, nozzleId: n.id })
+    for (const u of feUnits) test(u.x, u.y, { kind: 'fe', id: u.id })
+    return best
+  }
+  /** Smallest room that contains a world point. */
+  const roomAt = (w: Vec): Room | null => {
+    let best: Room | null = null
+    let bestA = Infinity
+    for (const r of rooms) {
+      if (r.polygon.length < 6 || !pointInPolygon(w.x, w.y, r.polygon)) continue
+      const a = polygonArea(r.polygon)
+      if (a < bestA) {
+        bestA = a
+        best = r
+      }
+    }
+    return best
+  }
+  const selectItem = (it: ItemRef): void => {
+    if (it.kind === 'fe') select({ kind: 'extinguisher', levelId, id: it.id })
+    else select({ kind: 'room', levelId, id: it.roomId })
+  }
+  const agentKind = tool === 'co2' ? 'co2' : 'clean-agent-fm200'
+
   // ------------------------------------------------------------------ finishing shapes
   const closeDraft = useCallback(
     (pts: number[]): void => {
@@ -571,9 +684,23 @@ export const FireLevelCanvas: React.FC<{
       if (tool === 'room') addRoom(levelId, { polygon: pts })
       else if (tool === 'stair') addStairArea(levelId, { polygon: pts })
       else if (tool === 'nogo') addNoGoArea(levelId, pts)
+      else if (agentTool) {
+        const id = addAgentEnclosure(levelId, pts, agentKind)
+        if (id) select({ kind: 'room', levelId, id })
+      }
       setDraft([])
     },
-    [tool, levelId, addRoom, addStairArea, addNoGoArea]
+    [
+      tool,
+      levelId,
+      addRoom,
+      addStairArea,
+      addNoGoArea,
+      addAgentEnclosure,
+      agentTool,
+      agentKind,
+      select
+    ]
   )
 
   // ------------------------------------------------------------------ pointer events
@@ -636,6 +763,21 @@ export const FireLevelCanvas: React.FC<{
       setTool('select')
       select({ kind: 'pumpRoom' })
       return
+    }
+
+    if (agentTool && canEdit && draft.length === 0) {
+      const it = findItem(p)
+      if (it && it.kind !== 'fe') {
+        selectItem(it)
+        setItemDrag({ item: it, pt: w, moved: false })
+        return
+      }
+      const room = roomAt(w)
+      if (room) {
+        select({ kind: 'room', levelId, id: room.id })
+        assignAgent(levelId, room.id, agentKind)
+        return
+      }
     }
 
     if (isPolyTool) {
@@ -726,6 +868,19 @@ export const FireLevelCanvas: React.FC<{
       return
     }
 
+    if (tool === 'extinguisher') {
+      if (!canEdit) return
+      const it = findItem(p)
+      if (it && it.kind === 'fe') {
+        selectItem(it)
+        setItemDrag({ item: it, pt: w, moved: false })
+        return
+      }
+      const id = addExtinguisher(levelId, w)
+      if (id) select({ kind: 'extinguisher', levelId, id })
+      return
+    }
+
     if (tool === 'calibrate') {
       if (!canEdit || pendingCal) return
       const { pt } = snap(w, [])
@@ -746,6 +901,14 @@ export const FireLevelCanvas: React.FC<{
     if (canEdit && nearRiser(p) && riserPt) {
       setRiserDrag({ pt: { x: riserPt.x, y: riserPt.y }, moved: false })
       return
+    }
+    if (canEdit) {
+      const it = findItem(p)
+      if (it) {
+        selectItem(it)
+        setItemDrag({ item: it, pt: w, moved: false })
+        return
+      }
     }
     if (canEdit && selectedPoly) {
       const verts = selectedPoly.poly
@@ -786,6 +949,11 @@ export const FireLevelCanvas: React.FC<{
       setRiserDrag({ pt: w, moved: true })
       return
     }
+    const idg = itemDragRef.current
+    if (idg) {
+      setItemDrag({ ...idg, pt: w, moved: true })
+      return
+    }
     const dg = dragRef.current
     if (dg) {
       const others = otherPolys().filter((q) => q !== selectedPoly?.poly)
@@ -816,6 +984,16 @@ export const FireLevelCanvas: React.FC<{
     if (hd) {
       setHeadDrag(null)
       if (hd.moved) moveHead(levelId, hd.roomId, hd.headId, hd.pt)
+    }
+    const idg = itemDragRef.current
+    if (idg) {
+      setItemDrag(null)
+      if (idg.moved) {
+        const it = idg.item
+        if (it.kind === 'cyl') setAgentCylinder(levelId, it.roomId, idg.pt)
+        else if (it.kind === 'noz') moveAgentNozzle(levelId, it.roomId, it.index, idg.pt)
+        else moveExtinguisher(levelId, it.id, idg.pt)
+      }
     }
     const rd = riserDragRef.current
     if (rd) {
@@ -856,8 +1034,21 @@ export const FireLevelCanvas: React.FC<{
       setDrag(null)
       setHeadDrag(null)
       setRiserDrag(null)
+      setItemDrag(null)
       if (tool === 'align') setAlignDraft(null)
       if (tool !== 'select') setTool('select')
+      return
+    }
+    if (
+      (e.key === 'Delete' || e.key === 'Backspace') &&
+      (tool === 'select' || tool === 'extinguisher') &&
+      canEdit &&
+      selection.kind === 'extinguisher' &&
+      selection.levelId === levelId &&
+      selection.id
+    ) {
+      e.preventDefault()
+      deleteExtinguisher(levelId, selection.id)
       return
     }
     if (
@@ -1040,27 +1231,33 @@ export const FireLevelCanvas: React.FC<{
       ? !aligning
         ? 'Align the pump room drawing: open the pump room level, then pick the same two points here (Esc cancels).'
         : `Pump room drawing alignment: click point ${(alignDraft?.to.length ?? 0) + 1} of 2 - the same point you picked on the pump room drawing. Snaps to drawing endpoints. Esc cancels.`
-      : isPolyTool
+      : agentTool
         ? draft.length === 0
-          ? `Click to place the first ${tool === 'nogo' ? 'no-go area' : tool} vertex. Snaps to drawing endpoints.`
-          : 'Click more vertices - double-click, Enter or click the first point to close - Esc cancels.'
-        : tool === 'calibrate'
-          ? calPts.length === 0
-            ? 'Click the first point of a known distance.'
-            : 'Click the second point.'
-          : tool === 'fdc'
-            ? 'Click where the fire department connection is (snaps to drawing endpoints) - Esc cancels.'
-            : tool === 'pumproom' || tool === 'tank'
-              ? rectPts.length === 0
-                ? `Click the first corner of the ${tool === 'tank' ? 'tank' : 'pump room'}. Snaps to drawing endpoints.`
-                : rectPts.length === 1
-                  ? 'Click along one wall (sets the angle and the length).'
-                  : 'Click on the opposite side (sets the width) - Esc cancels.'
-              : tool === 'sprinkler'
-                ? 'Select a sprinkler room, then click inside it to add a head; drag a head to move it; Delete removes the selected head. Drag the magenta riser handle inside a stair to place the floor valve.'
-                : tool === 'select'
-                  ? 'Click a room, stair, the pump room or the tank to select it; drag its vertices; Delete removes it. Wheel zooms, middle-mouse / Space drags.'
-                  : 'Drag to pan, wheel to zoom.'
+          ? `${tool === 'co2' ? 'CO2' : 'FM-200'}: click inside a room to protect it, or on empty floor to start drawing an enclosure. Drag the cylinder or a nozzle to move it. Esc cancels.`
+          : 'Click more enclosure corners - double-click, Enter or click the first point to close - Esc cancels.'
+        : tool === 'extinguisher'
+          ? 'Click empty floor to add an extinguisher (snaps to the nearest wall); drag a unit to move it; select a unit and press Delete to remove it.'
+          : isPolyTool
+            ? draft.length === 0
+              ? `Click to place the first ${tool === 'nogo' ? 'no-go area' : tool} vertex. Snaps to drawing endpoints.`
+              : 'Click more vertices - double-click, Enter or click the first point to close - Esc cancels.'
+            : tool === 'calibrate'
+              ? calPts.length === 0
+                ? 'Click the first point of a known distance.'
+                : 'Click the second point.'
+              : tool === 'fdc'
+                ? 'Click where the fire department connection is (snaps to drawing endpoints) - Esc cancels.'
+                : tool === 'pumproom' || tool === 'tank'
+                  ? rectPts.length === 0
+                    ? `Click the first corner of the ${tool === 'tank' ? 'tank' : 'pump room'}. Snaps to drawing endpoints.`
+                    : rectPts.length === 1
+                      ? 'Click along one wall (sets the angle and the length).'
+                      : 'Click on the opposite side (sets the width) - Esc cancels.'
+                  : tool === 'sprinkler'
+                    ? 'Select a sprinkler room, then click inside it to add a head; drag a head to move it; Delete removes the selected head. Drag the magenta riser handle inside a stair to place the floor valve.'
+                    : tool === 'select'
+                      ? 'Click a room, stair, the pump room or the tank to select it; drag its vertices (or an agent cylinder / nozzle, or an extinguisher); Delete removes it. Wheel zooms, middle-mouse / Space drags.'
+                      : 'Drag to pan, wheel to zoom.'
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -1075,6 +1272,27 @@ export const FireLevelCanvas: React.FC<{
         data-nogos={noGos.length}
         data-zcv-markers={zcvMarks.length}
         data-aligning={aligning ? 1 : undefined}
+        data-fe-count={feUnits.length}
+        data-fe-gaps={feGapCount}
+        data-fe={JSON.stringify(
+          feUnits.map((u) => {
+            const q = toScreen(u.x, u.y)
+            return { id: u.id, tag: u.tag, x: +q.x.toFixed(1), y: +q.y.toFixed(1) }
+          })
+        )}
+        data-agent={JSON.stringify(
+          agentHandles.map((a) => {
+            const c = toScreen(a.cyl.x, a.cyl.y)
+            return {
+              roomId: a.roomId,
+              cyl: { x: +c.x.toFixed(1), y: +c.y.toFixed(1) },
+              noz: a.nozzles.map((n) => {
+                const q = toScreen(n.x, n.y)
+                return { id: n.id, index: n.index, x: +q.x.toFixed(1), y: +q.y.toFixed(1) }
+              })
+            }
+          })
+        )}
         data-fdc={manualFdc ? 'manual' : undefined}
         data-riser={
           riserPt
@@ -1177,6 +1395,60 @@ export const FireLevelCanvas: React.FC<{
                     />
                   )
                 })}
+              {agentHandles.map((a) => {
+                const dc = itemDrag?.item.kind === 'cyl' && itemDrag.item.roomId === a.roomId
+                const c = toScreen(dc ? itemDrag.pt.x : a.cyl.x, dc ? itemDrag.pt.y : a.cyl.y)
+                return (
+                  <React.Fragment key={`ah-${a.roomId}`}>
+                    <Circle
+                      name={`agent-cyl-${a.roomId}`}
+                      x={c.x}
+                      y={c.y}
+                      radius={7}
+                      stroke="#a3e635"
+                      strokeWidth={2}
+                      fill={dc ? '#a3e63599' : undefined}
+                      listening={false}
+                    />
+                    {a.nozzles.map((n) => {
+                      const dn = itemDrag?.item.kind === 'noz' && itemDrag.item.nozzleId === n.id
+                      const q = toScreen(dn ? itemDrag.pt.x : n.x, dn ? itemDrag.pt.y : n.y)
+                      return (
+                        <Circle
+                          key={n.id}
+                          name={`agent-noz-${n.id}`}
+                          x={q.x}
+                          y={q.y}
+                          radius={5}
+                          stroke="#a3e635"
+                          strokeWidth={1}
+                          fill={dn ? '#a3e63599' : undefined}
+                          listening={false}
+                        />
+                      )
+                    })}
+                  </React.Fragment>
+                )
+              })}
+              {feUnits.map((u) => {
+                const dg = itemDrag?.item.kind === 'fe' && itemDrag.item.id === u.id
+                const sel = selection.kind === 'extinguisher' && selection.id === u.id
+                if (!dg && !sel) return null
+                const q = toScreen(dg ? itemDrag.pt.x : u.x, dg ? itemDrag.pt.y : u.y)
+                return (
+                  <Circle
+                    key={`fe-${u.id}`}
+                    name={`fe-unit-${u.tag}`}
+                    x={q.x}
+                    y={q.y}
+                    radius={9}
+                    stroke="#22d3ee"
+                    strokeWidth={2}
+                    fill={dg ? '#f8717199' : undefined}
+                    listening={false}
+                  />
+                )
+              })}
               <OverlayTexts
                 overlay={overlay}
                 symbolTexts={symbolTexts}

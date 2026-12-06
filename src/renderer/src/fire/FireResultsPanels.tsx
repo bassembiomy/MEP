@@ -15,6 +15,10 @@ import { useFireProjectStore } from '../store/fireProjectStore'
 import { projectAgentDesigns } from '../engine/fireProtection/agent/agentDesign'
 import { combinedChecks, freshRiser } from './combinedChecks'
 import { allZoneAssemblyChecksByLevel } from '../engine/fireProtection/floor/zoneAssembly'
+import {
+  extinguisherCoverage,
+  levelExtinguishers
+} from '../engine/fireProtection/floor/extinguisherLayout'
 import type { Id } from '../engine/fireProtection/project/fireProjectTypes'
 
 type R = { result: FireDesignResult }
@@ -796,10 +800,34 @@ export const ChecksPanel: React.FC<R> = ({ result }) => {
   const showPumpRoomAt = useFireProjectStore((s) => s.showPumpRoomAt)
   const showLevelAt = useFireProjectStore((s) => s.showLevelAt)
   const checks = useMemo((): CheckRow[] => {
-    const rows: CheckRow[] = combinedChecks(result.checks, project).map((c, i) => ({
+    const rows: CheckRow[] = combinedChecks(result.checks, project)
+      // the level-layout extinguisher checks are listed live below, not from the (possibly older) design result
+      .filter((c) => !/^fe-(walk-travel|area-per-unit|outside-room|mounting):/.test(c.id))
+      .map((c, i) => ({
       ...c,
-      key: `${c.id}-${i}`
+      key: `${c.id}-${i}`,
+      // agent checks are `<levelId>-<roomId>-<check id>`: their location is in that level's drawing
+      levelId: c.location ? project.levels.find((l) => c.id.startsWith(`${l.id}-`))?.id : undefined
     }))
+    try {
+      // portable extinguisher checks of the level layout (NFPA 10-2022), one set per owner level
+      for (const lvl of project.levels) {
+        if (lvl.typicalOf !== null) continue
+        if (!lvl.extinguisherLayout && !lvl.systems.some((s) => s.kind === 'extinguishers'))
+          continue
+        if (levelExtinguishers(project, lvl.id).length === 0 && !lvl.extinguisherLayout) continue
+        extinguisherCoverage(project, lvl.id).checks.forEach((c, i) => {
+          rows.push({
+            ...c,
+            key: `fe-${lvl.id}-${c.id}-${i}`,
+            title: c.title.includes(lvl.name) ? c.title : `${lvl.name}: ${c.title}`,
+            levelId: lvl.id
+          })
+        })
+      }
+    } catch {
+      // extinguisher layout unavailable
+    }
     try {
       allZoneAssemblyChecksByLevel(project).forEach(({ levelId, check }, i) => {
         const lvl = project.levels.find((l) => l.id === levelId)
@@ -846,7 +874,7 @@ export const ChecksPanel: React.FC<R> = ({ result }) => {
         {shown.map((c) => {
           const loc = c.location
           const isPr = c.id.startsWith('PR-')
-          const showable = !!loc && (isPr || (c.id.startsWith('ZCV-') && !!c.levelId))
+          const showable = !!loc && (isPr || !!c.levelId)
           return (
             <div key={c.key} className="py-2.5 flex gap-3 items-start" data-check-id={c.id}>
               <div className="pt-0.5 w-16 shrink-0">

@@ -37,7 +37,9 @@ export const OVERLAY_COLOR: Record<OverlayLayer, string> = {
 export const OVERLAY_FILL: Partial<Record<OverlayLayer, string>> = {
   'FP-SPKR': '#fb923c66',
   // 25 % fill for the remote area
-  'FP-REMOTE': '#f43f5e40'
+  'FP-REMOTE': '#f43f5e40',
+  // walking-travel gaps of the extinguisher layout
+  'FP-EXT-GAP': '#ef444455'
 }
 export const OVERLAY_WIDTH: Partial<Record<OverlayLayer, number>> = {
   'FP-MIN': 1.8,
@@ -45,7 +47,8 @@ export const OVERLAY_WIDTH: Partial<Record<OverlayLayer, number>> = {
   'FP-PIPE-BRANCH': 1.6,
   'FP-CHECK': 2.2,
   'FP-STANDPIPE': 2.0,
-  'FP-FEED': 3.0
+  'FP-FEED': 3.0,
+  'FP-EXT-GAP': 1.6
 }
 
 export interface OverlayGroup {

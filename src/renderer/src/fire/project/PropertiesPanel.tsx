@@ -23,6 +23,7 @@ import { RoomHeadsProps } from './RoomHeadsProps'
 import { RoomAgentProps } from './RoomAgentProps'
 import { LevelRiserProps } from './LevelRiserProps'
 import { LevelFdcProps } from './LevelFdcProps'
+import { FeUnitProps, LevelFeProps } from './FeProps'
 
 const HAZARD_OPTIONS: { value: HazardClass; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -93,6 +94,7 @@ export const PropertiesPanel: React.FC = () => {
     selection.kind === 'nogo' ||
     selection.kind === 'pumpRoomRect' ||
     selection.kind === 'tank' ||
+    selection.kind === 'extinguisher' ||
     selection.kind === 'system'
       ? selection.levelId
       : undefined
@@ -223,6 +225,7 @@ export const PropertiesPanel: React.FC = () => {
         </div>
         <LevelRiserProps levelId={level.id} locked={locked} />
         <LevelFdcProps levelId={level.id} />
+        <LevelFeProps levelId={level.id} locked={locked} />
       </div>
     )
   } else if (level && resolved && selection.kind === 'room') {
@@ -367,6 +370,13 @@ export const PropertiesPanel: React.FC = () => {
         </div>
       )
     }
+  } else if (level && selection.kind === 'extinguisher' && selection.id) {
+    body = (
+      <div className="flex flex-col gap-3">
+        {lockNote}
+        <FeUnitProps levelId={level.id} unitId={selection.id} locked={locked} />
+      </div>
+    )
   } else if (level && resolved && selection.kind === 'stair') {
     const st = resolved.stairAreas.find((x) => x.id === selection.id)
     if (!st) {
