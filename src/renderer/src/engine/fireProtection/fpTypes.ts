@@ -903,6 +903,11 @@ export interface DesignCheck {
   reference: string; // e.g. "NFPA 20-2022 §4.14.3.1"
   status: CheckStatus;
   detail: string;
+  /**
+   * Where the finding is (sub-project 9): pump room checks (PR-*) in pump room frame mm, zone control valve
+   * assembly checks (ZCV-*) in the level's drawing units. Absent for checks without a location.
+   */
+  location?: { x: number; y: number };
 }
 
 export interface FireDesignResult {

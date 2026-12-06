@@ -90,7 +90,9 @@ New folder `engine/fireProtection/pumpRoom/`:
      - 1000 × each equipment footprint or pad outside the polygon;
      - 100 × each failed clearance;
      - plus the total pipe length in metres.
-   - The lowest score wins. The result is stored in `layoutPose` the first time, and re-fit only on the **Re-fit** command or when a polygon changes.
+   - The lowest score wins. Pipe length is not part of the score.
+   - **Ties** keep the earlier candidate.
+   - **Candidate order:** the chosen or auto tank wall edges in edge order; the mirror setting as set before its opposite; offset 0, then +250, −250, +500 and so on. The first candidate is therefore the old rectangle behaviour, so a fitting old project keeps its layout exactly (test section 1). The result is stored in `layoutPose` the first time, and re-fit only on the **Re-fit** command or when a polygon changes.
 3. **`applyOverrides(layout, overrides) → layout'`.**
    - Moves or rotates each overridden item together with its **attached trim**: the parts that are fixed to the item in NFPA 20 and are never routed.
    - **Fire pump trim:**
@@ -144,13 +146,13 @@ New folder `engine/fireProtection/pumpRoom/`:
    - `customized: string[]`, the overridden tags.
 
    Consumers that need the true outline use `outline`, and the others keep `lengthMm` and `widthMm`, which become the bounding box:
-   - the pump room details sheet (FP-104): its walls are drawn from `outline`;
+   - the pump room plan sheet (FP-101): its walls are drawn from `outline`;
    - the IFC walls;
    - the level overlay.
 
 ## 4. Outputs
 
-- **FP-104 pump room details:**
+- **FP-101 pump room plan** (FP-104 is the schematic; corrected from the first draft):
   - plan and sections from the edited layout;
   - polygon walls;
   - each customized item tagged with a small "C" in the equipment schedule's remarks.
@@ -268,3 +270,46 @@ The checks appear in the Checks tab and as markers on the level canvas.
 - **Non-PRV floor:** no PRV and no RV.
 - **Views:** the overlay and FP-201 positions equal the model's.
 - **Bad order:** moving FS behind the ITD in a hand-built assembly fails ZCV-ORDER.
+
+### 7.6 Decisions made while writing the red test (2026-12-06)
+
+- **PRV order.** NFPA 13 requires an indicating control valve on the **inlet** side of each PRV, unless the PRV is itself listed as an indicating control valve. The order is therefore ZCV, then PRV. Sub-project 8 drew gauge, PRV, gauge, then the ZCV from the riser; FP-201, the floor overlay and the sub-project 8 test assertion are corrected to the §7.1 order.
+- **Model API (`floor/zoneAssembly.ts`).** It is built per level and system **after** the riser, because the PRV is the riser's decision.
+
+  ```ts
+  zoneValveAssembly(p, levelId, systemId): ZoneAssembly
+  interface ZoneAssembly {
+    levelId; systemId;
+    metresPerUnit: number;
+    path: [number, number][];  // drawing units; path[0] at the riser (fcva node, ≤ 0.3 m); bends allowed
+    items: AssemblyItem[];
+    checks: DesignCheck[];      // ZCV-*
+  }
+  interface AssemblyItem {
+    tag; kind; sizeIn; x; y;
+    sMm: number;        // distance from path[0] along the path
+    lengthMm: number;   // in-line body length (0 for branch items)
+    branch: boolean;    // gauges, ITD and RV sit on a side branch at sMm
+    reference: string;
+  }
+  ```
+
+  - `kind` is one of: `'control-valve' | 'tamper-switch' | 'prv' | 'pressure-gauge' | 'check-valve' | 'flow-switch' | 'test-drain' | 'relief-valve'`.
+  - `zoneAssemblyChecks(a, { prvRequired, combinedRiser })` is pure.
+  - `allZoneAssemblyChecks(p)` collects the checks for the whole project, and the Checks tab shows them.
+- **Hydraulics.** The assembly friction loss is added to the floor demand at the riser: the ZCV, CV and PRV at their NFPA 13 equivalent lengths, plus the path pipe. It is reported as `FloorCalcResult.assemblyLossPsi`. Adding the check valve makes this real friction that the floor calculation must carry.
+- **Spacing values (`standards/trimSpacing.ts`).** Each value has the form `{ value, source }`:
+  - `fsFromFittingDiameters` 6;
+  - `fsFromFittingMinMm` 150;
+  - `fsFromValveMm` 610;
+  - `bodyGapMm` 50, the clear gap between in-line bodies beyond 1 × the pipe OD;
+  - `gaugeFromValveMm` 150;
+  - `itdAfterFsMm` 300.
+- **Pump room API names.**
+  - Model functions: `setPumpRoomDrawing`, `setPumpRoomAlignment`, `setPumpRoomPolygon(p, levelId, polygon)`, `setTankPolygon(p, polygon)`, `setEquipmentOverride(p, tag, o | null)` and `resetEquipmentOverrides(p)`.
+  - `setPumpRoom(rect)` still works and fills `roomPolygon`.
+  - `TankNode.onPumpRoomDrawing`.
+  - `givenTank.footprintAreaM2`.
+  - `PumpRoomLayout`: `outline`, `pose` and `customized`.
+  - `DesignCheck.location` (frame mm for PR-*, drawing units for ZCV-*).
+  - Package file: `pumproom/PumpRoom-model.dxf`, written when the pump room has its own drawing.
