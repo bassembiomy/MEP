@@ -1,4 +1,4 @@
-# Sub-project 9: pump room editor (own drawing, polygon areas, auto layout, drag and re-pipe)
+# Sub-project 9: pump room editor (own drawing, polygon areas, auto layout, drag and re-pipe) and zone control valve assembly checks
 
 Date: 2026-12-06. Requested by the user: "make the pump room that I can add a drawing for it and select the area of the tank and pump room and then you set the pumps and hookups and piping system like for a customization purpose".
 
@@ -158,6 +158,74 @@ New folder `engine/fireProtection/pumpRoom/`:
 - **Pump room drawing:** the overlay is also drawn on it. The DXF export of the pump room drawing (`levelModelDxf` pattern) is added as `PumpRoom-model.dxf` to the package.
 - **IFC:** walls from the polygon.
 - **Checks tab:** the PR-* checks with a "Show" button that opens the pump room workspace at the location.
+
+## 7. Zone control valve assembly: arrangement, positions and spacing (added by the user 2026-12-06)
+
+The user asked: "check that the hookups for the zone control are in the right arrangement, each in its right position, and with the distance between each other that the standards say".
+
+**Today (`floor/valveTrim.ts` `buildTrim`):**
+- The assembly is ZCV, TS, FS, PG, TD, in a row at 0.4 m.
+- The spacing shrinks to `depth × 0.9 / 5` in a shallow stair, which can bring items about 0.15 m apart.
+- TS is placed as its own item, although it is mounted on the valve.
+- **No check valve.** NFPA 13 requires one where a sprinkler system is fed from a standpipe (combined system) and in each floor control assembly of a multistory building. This project's floors are fed from the combined risers, so it is a design gap.
+- The level overlay (`layoutTrim`) and FP-201 place the items independently of the model. This is an open point from sub-project 8.
+
+### 7.1 Arrangement (flow order, riser → floor)
+
+| # | item | tag | position rule |
+|---|---|---|---|
+| 1 | Riser tee / branch outlet | — | on the riser |
+| 2 | Indicating control valve, OS&Y with supervisory (tamper) switch | ZCV-xx (+ TS-xx on the valve body, same point) | first item off the riser, accessible from the stair floor, between 0.6 m and 2.1 m above the floor (the drawing note gives the height) |
+| 3 | PRV, **only** when the riser strategy chose PRV (step 3), with a gauge upstream and a gauge downstream | PRV-xx, PG-xx-1 / PG-xx-2 | downstream of the ZCV |
+| 4 | Check valve (swing, listed) | CV-xx | downstream of the ZCV (and of the PRV) |
+| 5 | Vane-type waterflow switch | FS-xx | downstream of the check valve, in a straight run (see §7.2) |
+| 6 | System-side pressure gauge with gauge cock | PG-xx | downstream of the check valve |
+| 7 | Combined inspector's test and drain (sight glass, orifice equal to the smallest K on the floor), with its drain to the drain riser | ITD-xx | **downstream of the flow switch**, so that opening it proves the alarm |
+| 8 | Relief valve to drain, only with a PRV | RV-xx | downstream of the PRV, before the floor branch |
+
+### 7.2 Spacing
+
+- **Source of each value.** NFPA 13 fixes the order and the devices, not the millimetres between them. The spacing comes from the listing and installation instructions of each device, which NFPA 13 requires to be followed. The rules are kept as **data** in a new `standards/trimSpacing.ts`; each value carries its source and is editable in Project settings ("Trim spacing").
+- **Defaults** (the most common vane-switch listing; marked "verify against the selected product's installation sheet"):
+  - flow switch at least 6 × the pipe size, and at least 150 mm, from any fitting that changes direction;
+  - flow switch at least 610 mm from any valve or drain outlet;
+  - at least 1 × the flange OD, plus 50 mm, between any 2 other in-line bodies, for wrench and maintenance access;
+  - gauge at least 150 mm from any valve body, on its own branch;
+  - ITD outlet at least 300 mm downstream of the flow switch.
+- **Where the room is too shallow** the assembly bends 90° (a vertical or side run) instead of squeezing the items. A rule that still cannot be met is a failed check; it is never silently reduced.
+
+### 7.3 One model, three views
+
+- **Model:** `buildTrim` returns the assembly with exact positions along a polyline, taking the bend into account, plus each item's port points.
+- **Every view reads that model:**
+  - the level overlay (`floorPipingOverlay`);
+  - the riser plan;
+  - FP-201 in elevation.
+- **Nothing in a view moves an item independently**, which closes the open point from sub-project 8.
+- **Version bump:** `FLOOR_PIPING_VERSION` goes up, so old projects regenerate on open through `upgradeGeneratedData`.
+
+### 7.4 Checks, per floor, each with a location
+
+| id | rule |
+|---|---|
+| ZCV-ORDER | items in the §7.1 order along the flow; TS on the ZCV; ITD downstream of FS; PRV and RV only where the riser chose PRV |
+| ZCV-CHECK | a check valve is present in every floor assembly fed from a combined riser |
+| ZCV-SPACING | every §7.2 distance met (the value, the required value and the source in the detail) |
+| ZCV-ACCESS | the ZCV is inside the stair, or within 0.3 m of a wall of it, at an accessible height |
+| ZCV-DRAIN | the ITD drain reaches the drain riser; drain size from NFPA 13 Table 16.10.4.2 |
+| ZCV-VIEWS | the overlay and FP-201 items are at the model positions (within 1 mm) and in the same order |
+
+The checks appear in the Checks tab and as markers on the level canvas.
+
+### 7.5 Tests (added to the red test)
+
+- **Order:** a floor in tower7 has the ZCV, CV, FS, PG and ITD order, with TS at the ZCV point.
+- **Spacing:** every distance meets §7.2.
+- **Shallow stair:** a 0.9 m deep stair gives a bent assembly with the spacing kept, not squeezed.
+- **PRV floor:** the PRV, both gauges and the RV are present and in order.
+- **Non-PRV floor:** no PRV and no RV.
+- **Views:** the overlay and FP-201 positions equal the model's.
+- **Bad order:** moving FS behind the ITD in a hand-built assembly fails ZCV-ORDER.
 
 ## 5. Out of scope
 
