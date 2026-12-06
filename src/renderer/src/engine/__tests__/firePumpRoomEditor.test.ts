@@ -383,6 +383,12 @@ function assertAssembly(a: ZoneAssembly, prv: boolean, label: string, stair: num
   // order along the flow (sMm from the riser)
   assert(zcv.sMm < cv.sMm && cv.sMm < fs.sMm && fs.sMm < itd.sMm, `${label}: ZCV < CV < FS < ITD along the flow`);
   assert(near(ts.x, zcv.x, 1e-6) && near(ts.y, zcv.y, 1e-6), `${label}: tamper switch on the ZCV`);
+  // the floor branch leaves the assembly downstream of the check valve and the flow switch (the ZCV isolates the floor,
+  // the FS sees its flow); the path ends there
+  const fc = a.feedConnection;
+  assert(!!fc && fc.sMm > fs.sMm && fc.sMm > cv.sMm, `${label}: floor connection downstream of CV and FS`);
+  const pe = a.path[a.path.length - 1];
+  assert(Math.hypot(pe[0] - fc.x, pe[1] - fc.y) * a.metresPerUnit <= 0.001, `${label}: assembly path ends at the floor connection`);
   const pgs = by('pressure-gauge');
   if (prv) {
     const v = one('prv'), rv = one('relief-valve');
@@ -506,6 +512,8 @@ const symsByTag = (p: FireProject, levelId: Id) =>
   const bad: ZoneAssembly = { ...a, items: a.items.map((i) => (i.kind === 'flow-switch' ? { ...i, sMm: itd.sMm + 400 } : i)) };
   const c = zoneAssemblyChecks(bad, { prvRequired: false, combinedRiser: true });
   assert(c.some((k) => k.id === 'ZCV-ORDER' && k.status === 'fail' && !!k.location), 'FS behind the ITD fails ZCV-ORDER, with a location');
+  const early: ZoneAssembly = { ...a, feedConnection: { ...a.feedConnection, sMm: 0 } };
+  assert(zoneAssemblyChecks(early, { prvRequired: false, combinedRiser: true }).some((k) => k.id === 'ZCV-ORDER' && k.status === 'fail'), 'floor connection upstream of the ZCV fails ZCV-ORDER');
   const noCv: ZoneAssembly = { ...a, items: a.items.filter((i) => i.kind !== 'check-valve') };
   assert(zoneAssemblyChecks(noCv, { prvRequired: false, combinedRiser: true }).some((k) => k.id === 'ZCV-CHECK' && k.status === 'fail'), 'missing check valve fails ZCV-CHECK');
   console.log('✓ shallow stair bends with spacing kept; wrong order and missing check valve caught');

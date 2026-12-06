@@ -195,10 +195,18 @@ export function drawValveDetailsSheet(c: Ctx, data: SystemRiserSheetData): void 
   lines(697, yM + 18, 2.0, ['TIE TO FEED MAIN', '(UPSTREAM OF THE', 'RISER ISOLATION VALVE)'], 'left');
 
   // ──────────────────────────── trim schedule ────────────────────────────
-  const rows: string[][] = [['LEVEL', 'SYSTEM', 'ZCV', 'TS', 'FS', 'PG', 'TD', 'PRV']];
+  const rows: string[][] = [['LEVEL', 'SYSTEM', 'ZCV', 'TS', 'CV', 'FS', 'PG', 'TD', 'PRV']];
   const tagOf = (r: SystemRiserSheetData['trimRows'][number], kind: string): string => {
-    const t = r.trim.find((q) => q.kind === kind);
+    // the system gauge is the last gauge of the assembly (PRV floors also have a gauge on each side of the PRV)
+    const t = kind === 'pressure-gauge' ? [...r.trim].reverse().find((q) => q.kind === kind) : r.trim.find((q) => q.kind === kind);
     return t ? `${t.tag}${t.sizeIn > 0 ? ` ${fmt(t.sizeIn)}` : ''}` : '-';
+  };
+  // PRV floors: the PRV with its set pressure, both gauges and the relief valve
+  const prvOf = (r: SystemRiserSheetData['trimRows'][number]): string => {
+    if (r.prv === null) return '-';
+    const tag = (kind: string): string => r.trim.find((q) => q.kind === kind)?.tag ?? '';
+    const gauges = r.trim.filter((q) => q.kind === 'pressure-gauge' && /-(IN|OUT)$/.test(q.tag)).map((q) => q.tag);
+    return [`${tag('prv') || 'PRV'} ${r.prv} PSI`, ...gauges, tag('relief-valve')].filter((t) => t !== '').join(' ');
   };
   for (const r of [...data.trimRows].reverse()) {
     rows.push([
@@ -206,13 +214,14 @@ export function drawValveDetailsSheet(c: Ctx, data: SystemRiserSheetData): void 
       r.systemName,
       tagOf(r, 'control-valve'),
       tagOf(r, 'tamper-switch'),
+      tagOf(r, 'check-valve'),
       tagOf(r, 'flow-switch'),
       tagOf(r, 'pressure-gauge'),
       tagOf(r, 'test-drain'),
-      r.prv !== null ? `PRV ${r.prv} PSI` : '-'
+      prvOf(r)
     ]);
   }
-  if (rows.length === 1) rows.push(['-', 'No floor sprinkler piping generated yet', '-', '-', '-', '-', '-', '-']);
+  if (rows.length === 1) rows.push(['-', 'No floor sprinkler piping generated yet', '-', '-', '-', '-', '-', '-', '-']);
   const tth = rows.length > 24 ? 1.7 : rows.length > 16 ? 2.0 : 2.3;
   const nCol = rows[0].length;
   const cols: number[] = [];
@@ -227,7 +236,7 @@ export function drawValveDetailsSheet(c: Ctx, data: SystemRiserSheetData): void 
 
   const yNotes = yTbl - tbl.h - 6;
   const notes = [
-    'TRIM IN FLOW ORDER: INDICATING SUPERVISED CONTROL VALVE WITH TAMPER SWITCH (NFPA 13 SEC. 16.9.3), VANE-TYPE WATERFLOW ALARM SWITCH (SEC. 16.11; NFPA 72), SYSTEM-SIDE PRESSURE GAUGE (SEC. 16.13), THEN THE COMBINED INSPECTOR\'S TEST AND DRAIN WITH SIGHT GLASS AND ORIFICE (SEC. 16.14.1.3).',
+    'TRIM IN FLOW ORDER: INDICATING SUPERVISED CONTROL VALVE WITH TAMPER SWITCH (NFPA 13 SEC. 16.9.3), ON PRV FLOORS A PRV WITH A GAUGE EACH SIDE AND A RELIEF VALVE (SEC. 16.11), CHECK VALVE (COMBINED SYSTEM, SEC. 16.15.2.2), VANE-TYPE WATERFLOW ALARM SWITCH (SEC. 16.11; NFPA 72), SYSTEM-SIDE PRESSURE GAUGE (SEC. 16.13), THEN THE COMBINED INSPECTOR\'S TEST AND DRAIN WITH SIGHT GLASS AND ORIFICE (SEC. 16.14.1.3).',
     'TEST ORIFICE EQUALS THE SMALLEST K-FACTOR ON THE FLOOR; TEST AND DRAIN SIZE FROM TABLE 16.10.4.2 (2 IN OR SMALLER: 3/4 IN, 2-1/2 TO 3-1/2 IN: 1-1/4 IN, 4 IN AND LARGER: 2 IN) DISCHARGING TO THE DRAIN RISER OR AN APPROVED INDIRECT WASTE.',
     'FDC: AUTOMATIC BALL DRIP AND CHECK VALVE, NO SHUTOFF VALVE BETWEEN THE FDC AND THE SYSTEM; INLETS 18-48 IN ABOVE GRADE, SIGN "STANDPIPE AND AUTOSPKR"; HYDRANT WITHIN 100 FT (NFPA 14 SEC. 6.4; IFC SEC. 912).',
     'EVERY RISER HAS A LISTED INDICATING ISOLATION VALVE SUPERVISED IN THE OPEN POSITION (NFPA 14 SEC. 6.3.5.1). TAGS: <LVL> = LEVEL TAG (GROUND FLOOR = GF, LEVEL 1 = L1).'

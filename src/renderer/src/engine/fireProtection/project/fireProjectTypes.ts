@@ -15,7 +15,9 @@ import type { FloorPiping, HeadOverrides, RiserPoint, SprinklerHead } from '../f
 import type { SystemRiser } from '../riser/riserTypes';
 import type { AgentOverrides, AgentRoomDesign } from '../agent/agentTypes';
 import type { DxfEntity, DxfLayerInfo } from '../../../store/projectStore';
-import type { FireDesignInput, HazardClass, StandpipeSystemType, TankMaterial, TankPlacement } from '../fpTypes';
+import type { EquipmentOverride, FireDesignInput, HazardClass, LayoutPose, StandpipeSystemType, TankMaterial, TankPlacement } from '../fpTypes';
+
+export type { EquipmentOverride, LayoutPose };
 
 export type Id = string;
 export type Units = 'SI' | 'IP';
@@ -170,6 +172,25 @@ export interface PumpRoomNode {
   /** Mirror the layout along the tank wall (door at the other end). */
   mirror: boolean;
   systems: FireSystem[];
+  // ── sub-project 9: own drawing, polygon room, fitted layout, user overrides ──
+  /** The architect's enlarged pump room plan; null = use the pump room level's drawing. */
+  drawing: LevelDrawing | null;
+  /** Pump room drawing → level drawing; null = identity (same coordinates). */
+  alignment: DrawingAlignment | null;
+  /** Room outline, flat [x0, y0, …] in pump-room drawing units, anticlockwise, ≥ 3 points; null until drawn. `rect` is derived from it. */
+  roomPolygon: number[] | null;
+  /** Index i of the polygon edge (pi → pi+1) shared with the tank; 'auto' = the edge facing the tank. */
+  tankWallEdge: 'auto' | number;
+  /** Pose chosen by the fitter (stored by the UI); null = fit again on the next design. */
+  layoutPose: LayoutPose | null;
+  /** User moves / rotations, keyed by equipment tag (FP-1, JP-1, FPC-1, FT-1, TH, DOOR-1, …). */
+  overrides: Record<string, EquipmentOverride>;
+}
+
+/** Similarity transform pump-room drawing → level drawing, from two point pairs (rotation + translation; scale from the units). */
+export interface DrawingAlignment {
+  from: [{ x: number; y: number }, { x: number; y: number }];
+  to: [{ x: number; y: number }, { x: number; y: number }];
 }
 
 export interface TankNode {
@@ -184,6 +205,10 @@ export interface TankNode {
   compartments: 1 | 2;
   /** null = auto-pick (NFPA 22 permits all three; reason reported). */
   materialOverride: TankMaterial | null;
+  /** Tank outline, flat [x0, y0, …] anticlockwise (sub-project 9). `rect` is its derived bounding rectangle. */
+  polygon?: number[] | null;
+  /** True when `polygon` is in pump-room drawing units (mapped to the level by the alignment). */
+  onPumpRoomDrawing?: boolean;
 }
 
 export interface BuildingInfo {

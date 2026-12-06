@@ -9,6 +9,7 @@ import type { DesignCheck, FireDesignInput, FloorDemandCase } from '../fpTypes';
 import { designFireProtectionSystem, systemDemandFor } from '../fireProtectionEngine';
 import { pumpCenterlineAbsM } from '../standpipeDesigner';
 import { sizeTag } from '../floor/floorPipingOverlay';
+import { prvLossPsi } from '../floor/zoneAssembly';
 import type { FloorSystemPiping, PipeNode } from '../floor/floorTypes';
 import type { FireProject, Id, Level, ProjectFinishedHook } from '../project/fireProjectTypes';
 import { treeToFireInput } from '../project/treeToFireInput';
@@ -360,6 +361,9 @@ export function generateSystemRiser(p: FireProject): SystemRiser {
     const feeds = fs?.fv ? fs.sys.segments.filter((s) => s.to === fs.fv!.id).map((s) => s.nominalIn) : [];
     const feedSizeIn = feeds.length > 0 ? Math.max(...feeds) : 2;
     const ks = fs ? fs.sys.nodes.filter((n) => n.kind === 'head' && n.k !== undefined).map((n) => n.k!) : [];
+    // the floor demand already carries the control valve and the check valve; a PRV adds its own friction here
+    const feedSeg = fs?.fv ? fs.sys.segments.filter((s) => s.to === fs.fv!.id).sort((a, b) => b.nominalIn - a.nominalIn)[0] : undefined;
+    const prvLoss = e.prv && c ? prvLossPsi({ feedIn: feedSizeIn, schedule: feedSeg?.schedule ?? 'sch40', c: feedSeg?.c ?? 120, flowGpm: c.flowGpm }) : 0;
     floorValves.push({
       levelId: e.levelId,
       levelName: e.levelName,
@@ -370,7 +374,7 @@ export function generateSystemRiser(p: FireProject): SystemRiser {
       testAndDrainIn: testAndDrainSizeIn(feedSizeIn),
       testOrificeK: ks.length > 0 ? Math.min(...ks) : 5.6,
       staticPsi: e.staticPsi,
-      demandPsi: c?.pressureAtFvPsi ?? 0,
+      demandPsi: (c?.pressureAtFvPsi ?? 0) + prvLoss,
       prv: e.prv ? { ...e.prv } : null
     });
   }

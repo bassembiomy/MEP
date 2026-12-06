@@ -198,8 +198,8 @@ function floor(): { p: FireProject; id: Id; roofId: Id } {
   assert(ob.status === 'pass' && /110\.26/.test(ob.detail + ob.reference) && /A17\.1/.test(ob.detail + ob.reference), 'floor-obstacles cites NFPA 70 and ASME A17.1');
   assert(sys.calc.passes, 'floor hydraulics pass on the routed tree');
   // zone control valve trim in the stair, in NFPA order
-  assert(sys.trim.map((t) => t.kind).join(',') === 'control-valve,tamper-switch,flow-switch,pressure-gauge,test-drain', `trim order: ${sys.trim.map((t) => t.kind).join(',')}`);
-  assert(sys.trim[0].tag === 'ZCV-L1' && sys.trim[2].tag === 'FS-L1' && sys.trim[4].tag === 'TD-L1', 'trim tags');
+  assert(sys.trim.map((t) => t.kind).join(',') === 'control-valve,tamper-switch,check-valve,flow-switch,pressure-gauge,test-drain', `trim order: ${sys.trim.map((t) => t.kind).join(',')}`);
+  assert(sys.trim[0].tag === 'ZCV-L1' && sys.trim[2].tag === 'CV-L1' && sys.trim[3].tag === 'FS-L1' && sys.trim[5].tag === 'TD-L1', 'trim tags');
   assert(sys.trim.every((t) => inside(t, stair)), 'trim inside the stair');
   assert(sys.trim.every((t) => /NFPA 13/.test(t.reference)), 'trim cites NFPA 13');
   const ov = floorPipingOverlay(p, id).filter((o) => o.kind === 'symbol').map((o) => o.attrs?.TAG ?? '');
@@ -292,7 +292,7 @@ function floor(): { p: FireProject; id: Id; roofId: Id } {
   const q = upgradeGeneratedData(parseFireProjectFile(JSON.stringify(old)));
   const l1 = q.levels.find((l) => l.id === ids.l1)!;
   const fp = l1.generated.floorPiping!;
-  assert(fp.version === FLOOR_PIPING_VERSION && fp.systems.every((s) => Array.isArray(s.mainRoute) && s.trim.length >= 5), 'old floor piping regenerated with routes and trim');
+  assert(fp.version === FLOOR_PIPING_VERSION && fp.systems.every((s) => Array.isArray(s.mainRoute) && s.trim.length >= 6), 'old floor piping regenerated with routes and trim');
   assert(q.generated.riser!.version === SYSTEM_RISER_VERSION && q.generated.riser!.feedMain !== undefined, 'old system riser regenerated');
   assert(floorPipingOverlay(q, ids.l1).some((e) => e.layer === 'FP-VALVE'), 'trim drawn after the upgrade');
   // Current data is left as it is (same object)

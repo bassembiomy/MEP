@@ -99,6 +99,7 @@ export function calculateFloor(net: FloorNetwork, area: AreaLike, targetPsi: num
     minHeadFlowGpm: remote ? area.densityGpmFt2 * (remote.coverageFt2 ?? 0) : 0,
     targetPsi,
     passes: root.p <= targetPsi + 1e-9,
+    assemblyLossPsi: 0,
     upsized: [],
     rows
   };

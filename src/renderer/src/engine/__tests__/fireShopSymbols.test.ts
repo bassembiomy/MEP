@@ -11,6 +11,7 @@ import { assert, buildFixture, buildTower } from './fireProjectFixture';
 import { floorFinishedHook } from '../fireProtection/floor/floorPiping';
 import { floorPipingOverlay } from '../fireProtection/floor/floorPipingOverlay';
 import { riserProjectFinishedHook } from '../fireProtection/riser/systemRiser';
+import { zoneValveAssembly } from '../fireProtection/floor/zoneAssembly';
 import { riserPlanOverlay } from '../fireProtection/riser/riserPlanOverlay';
 import { feedMainOverlay } from '../fireProtection/routing/feedMainOverlay';
 import { systemRiserSheetData } from '../fireProtection/drawing/sheetSystemRiser';
@@ -64,10 +65,14 @@ const angDiff360 = (a: number, b: number): number => {
   const d = (((a - b) % 360) + 360) % 360;
   return Math.min(d, 360 - d);
 };
-/** Nearest pipe segment of a floor system to a point (drawing units). */
-function nearestPipe(sys: FloorSystemPiping, p: Pt): { d: number; angDeg: number } {
+/** Nearest pipe segment of a floor system, or of its zone control valve assembly path, to a point (drawing units). */
+function nearestPipe(sys: FloorSystemPiping, p: Pt, path: [number, number][] = []): { d: number; angDeg: number } {
   const byId = new Map(sys.nodes.map((n) => [n.id, n]));
   let best = { d: Infinity, angDeg: 0 };
+  for (let i = 0; i + 1 < path.length; i++) {
+    const r = segDist(p, { x: path[i][0], y: path[i][1] }, { x: path[i + 1][0], y: path[i + 1][1] });
+    if (r.d < best.d) best = r;
+  }
   for (const s of sys.segments) {
     const a = byId.get(s.from)!;
     const b = byId.get(s.to)!;
@@ -164,6 +169,7 @@ const mpuOf = (levelId: Id): number => p.levels.find((l) => l.id === levelId)!.d
       }
       // Trim: one symbol per item, the expected blocks, in order from the riser
       const fv = sys.nodes.find((n) => n.kind === 'fcva')!;
+      const path = zoneValveAssembly(p, levelId, sys.systemId).path;
       const zcv = ofBlock(ov, 'FP-VLV-OSY-TS').filter((o) => o.attrs!.TAG === sys.trim.find((t) => t.kind === 'control-valve')!.tag);
       const fs = ofBlock(ov, 'FP-DEV-FS').filter((o) => o.attrs!.TAG === sys.trim.find((t) => t.kind === 'flow-switch')!.tag);
       const pg = ofBlock(ov, 'FP-DEV-PG').filter((o) => o.attrs!.TAG === sys.trim.find((t) => t.kind === 'pressure-gauge')!.tag);
@@ -171,11 +177,11 @@ const mpuOf = (levelId: Id): number => p.levels.find((l) => l.id === levelId)!.d
       assert(zcv.length === 1 && fs.length === 1 && pg.length === 1 && td.length === 1, 'ZCV (OS&Y + TS), FS, PG, ITD symbols');
       assert(zcv[0].attrs!.SIZE.length > 0 && /"/.test(zcv[0].attrs!.SIZE), 'ZCV SIZE attribute in inches');
       for (const o of [zcv[0], fs[0]]) {
-        const np = nearestPipe(sys, o.center!);
+        const np = nearestPipe(sys, o.center!, path);
         assert(np.d <= 1, `${o.block} on the pipe (${np.d.toFixed(2)} units off)`);
         assert(angDiff180(o.rotationDeg!, np.angDeg) <= 1, `${o.block} parallel to its pipe`);
       }
-      for (const o of [pg[0], td[0]]) assert(nearestPipe(sys, o.center!).d <= 2 / mpu, `${o.block} on a side stub next to the feed leg`);
+      for (const o of [pg[0], td[0]]) assert(nearestPipe(sys, o.center!, path).d <= 2 / mpu, `${o.block} on a side stub next to the assembly pipe`);
       const dz = dist(zcv[0].center!, fv);
       const df = dist(fs[0].center!, fv);
       const dt = dist(td[0].center!, fv);
@@ -249,7 +255,7 @@ const mpuOf = (levelId: Id): number => p.levels.find((l) => l.id === levelId)!.d
   const d6 = generateFireDrawings(designFireProtectionSystem(treeToFireInput(t6)), { systemRiser: systemRiserSheetData(t6) });
   assert(!d6.entities.some((e) => e.kind === 'insert' && e.block === 'FP-VLV-PRV'), 'no PRV in the booster-zoned sheet set');
 
-  // Thirty storeys: PRVs at the floors named in step 3 only, assembly gauge, PRV, gauge, ZCV + relief to drain
+  // Thirty storeys: PRVs at the floors named in step 3 only, assembly ZCV, gauge, PRV, gauge + relief to drain
   let t30 = buildTower(30, 4).project;
   t30 = setProjectFinished(t30, true);
   const sr = t30.generated.riser!;
@@ -267,7 +273,9 @@ const mpuOf = (levelId: Id): number => p.levels.find((l) => l.id === levelId)!.d
     const zcv = ofBlock(ov, 'FP-VLV-OSY-TS')[0];
     const gauges = ofBlock(ov, 'FP-DEV-PG').map((o) => dist(o.center!, fv)).sort((a, b) => a - b);
     const dPrv = dist(prv[0].center!, fv);
-    assert(gauges.length >= 2 && gauges[0] < dPrv && dPrv < dist(zcv.center!, fv), 'gauge, PRV, then the ZCV from the riser');
+    const dZcv = dist(zcv.center!, fv);
+    assert(gauges.length >= 3 && dZcv < dPrv, 'ZCV first, then the PRV (indicating valve on the PRV inlet, NFPA 13 §16.11)');
+    assert(gauges.some((g) => g > dZcv && g < dPrv), 'gauge between the ZCV and the PRV (inlet side)');
     assert(gauges.some((g) => g > dPrv), 'gauge on the outlet side of the PRV');
     assert(ofBlock(ov, 'FP-VLV-RLF').length >= 1, 'relief valve on the PRV floor');
   }

@@ -181,15 +181,21 @@ export interface FloorCalcResult {
   minHeadFlowGpm: number;
   targetPsi: number;
   passes: boolean;
+  /**
+   * Friction loss of the zone control valve assembly at the floor demand flow, psi (sub-project 9): control valve, check
+   * valve (and a PRV at the riser stage) at their equivalent lengths plus the path pipe. Already included in
+   * `pressureAtFvPsi`, which is the pressure needed at the riser connection of the assembly.
+   */
+  assemblyLossPsi: number;
   upsized: { segmentId: Id; fromIn: number; toIn: number }[];
   rows: HydraulicNodeRow[];
 }
 
-export type TrimKind = 'control-valve' | 'tamper-switch' | 'flow-switch' | 'pressure-gauge' | 'test-drain';
+export type TrimKind = 'control-valve' | 'tamper-switch' | 'check-valve' | 'flow-switch' | 'pressure-gauge' | 'test-drain';
 
 /** One component of the zone control valve assembly (NFPA 13-2019 floor control valve assembly), drawing units. */
 export interface TrimComponent {
-  /** `ZCV-<level>`, `TS-<level>`, `FS-<level>`, `PG-<level>`, `TD-<level>`. */
+  /** `ZCV-<level>`, `TS-<level>`, `CV-<level>`, `FS-<level>`, `PG-<level>`, `TD-<level>`. */
   tag: string;
   kind: TrimKind;
   /** Nominal size, in (the supervisory tamper switch has none: 0). */
@@ -207,12 +213,12 @@ export interface FloorSystemPiping extends FloorNetwork {
    * 'floor-obstacles' (sub-project 7).
    */
   checks: DesignCheck[];
-  /** Zone control valve assembly along the feed leg inside the stair, in flow order (sub-project 7). */
+  /** Zone control valve assembly (no PRV: that is the riser's decision) inside the stair, in flow order (sub-project 7, 9). */
   trim: TrimComponent[];
 }
 
-/** Bumped when the generated floor piping changes shape (2: routed tree, mainRoute, valve trim). */
-export const FLOOR_PIPING_VERSION = 2;
+/** Bumped when the generated floor piping changes shape (2: routed tree, mainRoute, valve trim; 3: check valve, assembly friction loss). */
+export const FLOOR_PIPING_VERSION = 3;
 
 export interface FloorPiping {
   version: typeof FLOOR_PIPING_VERSION;

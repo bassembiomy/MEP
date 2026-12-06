@@ -4,7 +4,7 @@
  * floor control valve test-and-drain lines. Drawn only while `project.generated.riser` is fresh.
  * NFPA 14-2019 §7.3, §7.9, §7.11; NFPA 13-2019 §16.9, §16.10.
  */
-import { PLAN_UNIT_M, layoutTrim, sizeTag } from '../floor/floorPipingOverlay';
+import { PLAN_UNIT_M, assemblyOverlay, sizeTag, zoneValveAssembly } from '../floor/zoneAssembly';
 import { levelTag } from '../floor/valveTrim';
 import { resolveLevel } from '../project/fireProjectModel';
 import type { FireProject, Id, Level, OverlayPrimitive, StairArea } from '../project/fireProjectTypes';
@@ -130,12 +130,12 @@ export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[
     }
   }
 
-  // PRV on the floor control valve assembly (strategy step 3 only): gauge, PRV, gauge from the riser, before the zone control
-  // valve, with a relief valve on a side branch to drain (NFPA 13-2019 §16.11)
+  // PRV on the floor control valve assembly (strategy step 3 only): the indicating control valve first, then gauge, PRV, gauge
+  // with a relief valve on a side branch to drain (NFPA 13-2019 §16.11); every position comes from the zone assembly model
   for (const f of sr.floorValves.filter((q) => q.levelId === levelId && q.prv)) {
     const hit = floorSystemFor(p, f.levelName, f.systemName);
     if (!hit) continue;
-    out.push(...layoutTrim(levelId, hit.sys, mpu, f.prv).prv);
+    out.push(...assemblyOverlay(zoneValveAssembly(p, levelId, hit.sys.systemId)).prv);
   }
 
   // drain riser in its stair, and the floor control valve test-and-drain lines to it
@@ -150,7 +150,8 @@ export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[
       const hit = fp ? floorSystemFor(p, f.levelName, f.systemName) : null;
       if (!hit?.fv) continue;
       // from the test-and-drain marker at the end of the ITD drain run (the floor valve itself when no trim exists)
-      const from = layoutTrim(levelId, hit.sys, mpu, f.prv).drainAt ?? { x: hit.fv.x, y: hit.fv.y };
+      const drainAt = assemblyOverlay(zoneValveAssembly(p, levelId, hit.sys.systemId)).drainAt;
+      const from = drainAt ? { x: drainAt[0], y: drainAt[1] } : { x: hit.fv.x, y: hit.fv.y };
       out.push({ kind: 'line', levelId, layer: 'FP-PIPE-DRAIN', points: [from.x, from.y, d.x, d.y] });
       out.push({
         kind: 'text',

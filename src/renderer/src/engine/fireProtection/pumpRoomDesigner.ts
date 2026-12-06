@@ -801,7 +801,8 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     sensingLines,
     drainageSump: sump,
     fit,
-    checks
+    checks,
+    customized: []
   };
 }
 

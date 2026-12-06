@@ -250,7 +250,12 @@ export interface FireDesignInput {
    * material 'auto' → selectTankMaterial() picks it (replaces tankMaterial); otherwise the user's override.
    * When present, the effective depth is derived from the footprint (replaces tankEffectiveDepthM).
    */
-  givenTank?: { footprintLengthM: number; footprintWidthM: number; availableHeightM: number; material: TankMaterial | 'auto' };
+  givenTank?: { footprintLengthM: number; footprintWidthM: number; availableHeightM: number; material: TankMaterial | 'auto'; /** Plan area of the drawn tank polygon, m² (sub-project 9); replaces length × width when it is smaller. */ footprintAreaM2?: number };
+  /**
+   * Pump room outline drawn as a polygon (sub-project 9). Polygons are in the level drawing orientation, millimetres.
+   * `givenPumpRoom` is its bounding size along the tank wall edge.
+   */
+  pumpRoomOutline?: PumpRoomOutlineInput;
   /** Tank internal floor above the pump-room FFL, m; when present tankFloorToPumpCLm = this − pumpCenterlineHeightM(rated). */
   tankFloorAbovePumpRoomFloorM?: number;
   /** Extra suction piping between a remote tank and the pump room (added to the suction friction length). */
@@ -726,6 +731,29 @@ export interface TankFit {
   detail: string;
 }
 
+/** Where the engine's room frame sits on the polygon: tank wall edge, mirror, and the slide along the tank wall (mm). */
+export interface LayoutPose {
+  edge: number;
+  mirror: boolean;
+  offsetMm: number;
+}
+
+/** A user move of one piece of equipment in the room frame (mm), then a rotation about its footprint centre. */
+export interface EquipmentOverride {
+  dxMm: number;
+  dyMm: number;
+  rotDeg: 0 | 90 | 180 | 270;
+}
+
+export interface PumpRoomOutlineInput {
+  polygonMm: [number, number][];
+  tankWallEdge: number | 'auto';
+  tankPolygonMm?: [number, number][];
+  pose?: LayoutPose;
+  mirror: boolean;
+  overrides: Record<string, EquipmentOverride>;
+}
+
 export interface PumpRoomFit {
   given: boolean;
   fits: boolean;
@@ -756,6 +784,8 @@ export interface PlacedEquipment {
   suctionNozzle?: { x: number; y: number; sizeIn: number };
   dischargeNozzle?: { x: number; y: number; sizeIn: number };
   label: string;
+  /** Sub-project 9: the user's rotation about the footprint centre (absent = as laid out; a controller's front faces −x at 0). */
+  rotDeg?: 0 | 90 | 180 | 270;
 }
 
 export interface PipeSegment2D {
@@ -763,6 +793,8 @@ export interface PipeSegment2D {
   service: 'suction' | 'discharge' | 'test' | 'relief' | 'jockey' | 'drain' | 'sensing' | 'fuel' | 'exhaust';
   sizeIn: number;
   points: [number, number][];
+  /** Sub-project 9: no orthogonal route was found inside the outline; the points are a straight line (PR-ROUTE fails). */
+  unrouted?: boolean;
 }
 
 export type ValveKind =
@@ -875,8 +907,12 @@ export interface PumpRoomLayout {
   pipes: PipeSegment2D[];
   valves: PlacedValve[];
   trench: TrenchDesign;
-  doors: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south' }[];
-  louvers: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south'; purpose: string }[];
+  /**
+   * Doors and louvers. Legacy (rectangular) layouts: south / north x is the left end of the opening, east y the centre.
+   * With `edge` (sub-project 9, polygon outlines): (x, y) is the centre of the opening on that outline edge.
+   */
+  doors: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south'; edge?: number }[];
+  louvers: { x: number; y: number; widthMm: number; wall: 'east' | 'north' | 'south'; purpose: string; edge?: number }[];
   /** Elevations in metres relative to pump-room finished floor level (FFL ±0.00). */
   elevations: { roomFloorM: number; padTopM: number; pumpCLM: number; tankFloorM: number; highLevelPipeM: number; roofSoffitM: number };
   /** Y coordinate (room mm) of the suction centre-line of each main pump, in mainPumps order. */
@@ -893,6 +929,12 @@ export interface PumpRoomLayout {
   /** Fit into the drawn pump room (given = false when no room was given). */
   fit: PumpRoomFit;
   checks: DesignCheck[];
+  /** The drawn polygon in room frame mm (sub-project 9); absent when no polygon was given. lengthMm / widthMm are its bounding box. */
+  outline?: [number, number][];
+  /** Where the room frame sits on the polygon (the fitter's choice, or the stored pose). */
+  pose?: LayoutPose;
+  /** Tags of the equipment the user moved or rotated; [] when none (and when no polygon was given). */
+  customized: string[];
 }
 
 // ─────────────────────────────── Checks & aggregate ───────────────────────────────

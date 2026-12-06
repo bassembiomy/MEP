@@ -12,7 +12,7 @@ import type { FloorCalcResult, FloorNetwork, FloorPiping, FloorSystemPiping, Haz
 import { FLOOR_PIPING_VERSION } from './floorTypes';
 import { autoRiserPoint } from './riserPlacement';
 import { headRulesFor } from './sprinklerLayout';
-import { buildTrim } from './valveTrim';
+import { assemblyLossPsi, buildFloorAssembly, pathLengthMm, trimComponents } from './zoneAssembly';
 
 const FV_OFFSET_M = 0.4;
 
@@ -43,6 +43,7 @@ function emptySized(net: FloorNetwork, targetPsi: number): { network: FloorNetwo
       minHeadFlowGpm: 0,
       targetPsi,
       passes: false,
+      assemblyLossPsi: 0,
       upsized: [],
       rows: []
     }
@@ -150,11 +151,41 @@ export function generateFloorPiping(p: FireProject, levelId: Id): FloorPiping {
       };
     }
 
-    const sized = net.branchLines.length > 0 ? autoSize(net, design, targetPsi) : emptySized(net, targetPsi);
+    // The zone control valve assembly (gate valve, check valve, path pipe) sits between the riser and the floor piping: its
+    // friction loss is part of the pressure the floor needs at the riser connection (NFPA 13-2019 §28.2).
+    const stairPoly = stair?.polygon ?? null;
+    const assemblyFor = (s: { network: FloorNetwork; calc: FloorCalcResult }): { built: ReturnType<typeof buildFloorAssembly>; lossPsi: number } => {
+      const built = buildFloorAssembly(s.network, owner.name, stairPoly, null);
+      const fv = s.network.nodes.find((n) => n.kind === 'fcva');
+      const feed = fv ? s.network.segments.filter((g) => g.to === fv.id && g.role !== 'drop').sort((a, b) => b.nominalIn - a.nominalIn)[0] : undefined;
+      if (!built || s.calc.flowAtFvGpm <= 0) return { built, lossPsi: 0 };
+      const lossPsi = assemblyLossPsi({
+        pathLengthMm: pathLengthMm(built.path, s.network.metresPerUnit ?? 1),
+        feedIn: built.feedIn,
+        schedule: feed?.schedule ?? 'sch40',
+        c: feed?.c ?? 120,
+        flowGpm: s.calc.flowAtFvGpm
+      });
+      return { built, lossPsi };
+    };
+    let sized = net.branchLines.length > 0 ? autoSize(net, design, targetPsi) : emptySized(net, targetPsi);
+    let asm = assemblyFor(sized);
+    if (net.branchLines.length > 0 && sized.calc.passes && sized.calc.pressureAtFvPsi + asm.lossPsi > targetPsi + 1e-9) {
+      const again = autoSize(net, design, targetPsi - asm.lossPsi);
+      const asm2 = assemblyFor(again);
+      if (again.calc.pressureAtFvPsi + asm2.lossPsi <= targetPsi + 1e-9) {
+        sized = again;
+        asm = asm2;
+      }
+    }
     const calc = sized.calc;
+    calc.targetPsi = targetPsi;
+    calc.assemblyLossPsi = asm.lossPsi;
+    calc.pressureAtFvPsi += asm.lossPsi;
+    calc.passes = net.branchLines.length > 0 && calc.pressureAtFvPsi <= targetPsi + 1e-9;
     const checks: DesignCheck[] = [];
     const upN = calc.upsized.length;
-    const fvDetail = `${calc.flowAtFvGpm.toFixed(0)} gpm @ ${calc.pressureAtFvPsi.toFixed(1)} psi at the floor valve`;
+    const fvDetail = `${calc.flowAtFvGpm.toFixed(0)} gpm @ ${calc.pressureAtFvPsi.toFixed(1)} psi at the floor valve (incl. ${calc.assemblyLossPsi.toFixed(1)} psi in the control valve assembly)`;
     if (net.branchLines.length > 0) {
       checks.push({
         id: 'floor-hydraulics',
@@ -185,7 +216,7 @@ export function generateFloorPiping(p: FireProject, levelId: Id): FloorPiping {
         detail: `${over.length} branch line(s) have more than 8 heads; the hydraulic calculation governs their sizes.`
       });
     }
-    systems.push({ ...sized.network, remoteArea: sized.area, calc, checks, trim: buildTrim(sized.network, owner.name, stair?.polygon ?? null) });
+    systems.push({ ...sized.network, remoteArea: sized.area, calc, checks, trim: asm.built ? trimComponents(asm.built.items) : [] });
   }
   return { version: FLOOR_PIPING_VERSION, riser, systems };
 }

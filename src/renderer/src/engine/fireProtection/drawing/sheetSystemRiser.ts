@@ -2,14 +2,15 @@
  * FP-201 — Fire protection system riser diagram (NTS), a symbol schematic: level markers with name and FFL, the pump room
  * at the bottom with FP-1 and the series booster pumps, a band per pressure zone, one vertical riser per stair tag (express
  * risers dashed) with an OS&Y isolation valve at its base, 2-1/2" hose valves per outlet, a floor control valve assembly in
- * elevation per floor valve (OS&Y + tamper switch, waterflow switch, gauge, inspector's test and drain to the drain riser;
- * gauge, PRV, gauge and relief valve only where that floor valve has a PRV), the FDC branch (FDC, ball drip, check valve)
+ * elevation per floor valve read from the assembly model (OS&Y + tamper switch, [gauge, PRV, gauge and relief valve only where
+ * that floor valve has a PRV,] check valve, waterflow switch, gauge, inspector's test and drain to the drain riser), the FDC branch (FDC, ball drip, check valve)
  * and the main drain at the base, and a per-level pressure table.
  * NFPA 14-2019 §7.2, §7.9, §7.11; NFPA 13-2019 §16.9–§16.11; NFPA 20-2019.
  */
 import type { FireProject, Id } from '../project/fireProjectTypes';
 import type { SystemRiser } from '../riser/riserTypes';
 import { levelTag } from '../floor/valveTrim';
+import { zoneValveAssembly } from '../floor/zoneAssembly';
 import { fractionTag } from '../riser/systemRiser';
 import { type Ctx, FRAME, PX, PY, drawNotes, drawTable, notesHeight, sheetTitle } from './sheetKit';
 
@@ -18,7 +19,10 @@ export interface SystemRiserSheetData {
   riser: SystemRiser;
   projectName: string;
   levels: { id: Id; name: string; elevationM: number; isRoof: boolean }[];
-  /** Zone control valve trim per level and sprinkler system, bottom-up (FP-202 schedule); covered levels use their own level tag. */
+  /**
+   * Zone control valve assembly per level and sprinkler system, bottom-up, read from the assembly model (`zoneValveAssembly`):
+   * `trim` lists every item in flow order (FP-202 schedule and the elevation on FP-201); covered levels use their own level tag.
+   */
   trimRows: { levelId: Id; levelName: string; systemName: string; trim: { kind: string; tag: string; sizeIn: number }[]; prv: number | null }[];
 }
 
@@ -31,16 +35,15 @@ export function systemRiserSheetData(p: FireProject): SystemRiserSheetData | nul
     const owner = (l.typicalOf !== null ? p.levels.find((o) => o.id === l.typicalOf) : null) ?? l;
     const fp = owner.generated.floorPiping;
     if (!fp || owner.generated.stale) continue;
-    const lt = levelTag(l.name);
-    const ot = levelTag(owner.name);
     for (const sys of fp.systems) {
-      if (!sys.trim || sys.trim.length === 0) continue;
+      const a = zoneValveAssembly(p, l.id, sys.systemId);
+      if (a.items.length === 0) continue;
       const systemName = owner.systems.find((x) => x.id === sys.systemId)?.name ?? sys.systemId;
       trimRows.push({
         levelId: l.id,
         levelName: l.name,
         systemName,
-        trim: sys.trim.map((t) => ({ kind: t.kind, tag: t.tag.endsWith(`-${ot}`) ? `${t.tag.slice(0, t.tag.length - ot.length)}${lt}` : t.tag, sizeIn: t.sizeIn })),
+        trim: [...a.items].sort((x, y) => x.sMm - y.sMm).map((t) => ({ kind: t.kind, tag: t.tag, sizeIn: t.sizeIn })),
         prv: riser.floorValves.find((f) => f.levelId === l.id && f.systemName === systemName)?.prv?.setPsi ?? null
       });
     }
@@ -191,8 +194,9 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
   if (stacks.length === 0) tx(260, 300, 2.6, 'NO STANDPIPE IN THE PROJECT: SPRINKLER FLOOR VALVES ONLY', 'left');
 
   // ── floor control valve assemblies in elevation, and the drain riser ─────────────────────────────────
-  // Flow runs left from the riser: [gauge, PRV, gauge + relief valve on PRV floors,] OS&Y + tamper switch, waterflow switch,
-  // gauge on a stub, inspector's test and drain on a branch whose drain runs to the drain riser (NFPA 13-2019 §16.9-§16.14).
+  // Flow runs left from the riser in the order of the zone control valve assembly model: OS&Y + tamper switch first, then on
+  // PRV floors gauge, PRV, gauge and relief valve, then the check valve, waterflow switch, gauge on a stub and the inspector's
+  // test and drain on a branch whose drain runs to the drain riser (NFPA 13-2019 §16.9-§16.15).
   const nAt = new Map<Id, number>();
   for (const f of sr.floorValves) nAt.set(f.levelId, (nAt.get(f.levelId) ?? 0) + 1);
   const countAt = new Map<Id, number>();
@@ -207,60 +211,69 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
     const zi = f.zoneIndex - 1;
     const xFeed = stacks.length > 0 ? xr(0, zi) : xStart + zi * 5;
     const row = data.trimRows.find((q) => q.levelId === f.levelId && q.systemName === f.systemName);
-    const tagOf = (kind: string, fallback: string): string => row?.trim.find((t) => t.kind === kind)?.tag ?? `${fallback}-${levelTag(f.levelName)}`;
     const feed = fractionTag(f.feedSizeIn);
     const showTags = pitch >= 9;
-    const at = (kind: string, fb: string): string => (showTags ? tagOf(kind, fb) : '');
-    const items: { key: string; block: string; half: number }[] = [
-      ...(f.prv
-        ? [{ key: 'PG-IN', block: 'FP-DEV-PG', half: 0 }, { key: 'PRV', block: 'FP-VLV-PRV', half: 2.5 }, { key: 'PG-OUT', block: 'FP-DEV-PG', half: 0 }]
-        : []),
-      { key: 'ZCV', block: 'FP-VLV-OSY-TS', half: 2.5 },
-      { key: 'FS', block: 'FP-DEV-FS', half: 2 },
-      { key: 'PG', block: 'FP-DEV-PG', half: 0 },
-      { key: 'ITD', block: 'FP-VLV-ITD', half: 0 }
-    ];
-    const gap = 14 * k;
-    let x = xFeed - 14 * k;
-    let pipeFrom = xFeed;
     const lt = levelTag(f.levelName);
-    for (const it of items) {
-      const hk = it.half * k;
-      if (it.half > 0) {
+    // the items in flow order come from the zone control valve assembly model (the tamper switch is part of the ZCV symbol)
+    const model = row?.trim.filter((t) => t.kind !== 'tamper-switch') ?? [
+      ...(f.prv
+        ? [
+            { kind: 'control-valve', tag: `ZCV-${lt}`, sizeIn: f.feedSizeIn },
+            { kind: 'pressure-gauge', tag: `PG-${lt}-IN`, sizeIn: 0.25 },
+            { kind: 'prv', tag: `PRV-${lt}`, sizeIn: f.feedSizeIn },
+            { kind: 'pressure-gauge', tag: `PG-${lt}-OUT`, sizeIn: 0.25 },
+            { kind: 'relief-valve', tag: `RV-${lt}`, sizeIn: 0.5 }
+          ]
+        : [{ kind: 'control-valve', tag: `ZCV-${lt}`, sizeIn: f.feedSizeIn }]),
+      { kind: 'check-valve', tag: `CV-${lt}`, sizeIn: f.feedSizeIn },
+      { kind: 'flow-switch', tag: `FS-${lt}`, sizeIn: f.feedSizeIn },
+      { kind: 'pressure-gauge', tag: `PG-${lt}`, sizeIn: 0.25 },
+      { kind: 'test-drain', tag: `TD-${lt}`, sizeIn: f.testAndDrainIn }
+    ];
+    const half: Record<string, number> = { 'control-valve': 2.5, prv: 2.5, 'check-valve': 2.5, 'flow-switch': 2 };
+    const gap = 11 * k;
+    let x = xFeed - 11 * k;
+    let pipeFrom = xFeed;
+    for (const it of model) {
+      const hk = (half[it.kind] ?? 0) * k;
+      if (hk > 0) {
         ln('FP-PIPE-DISC', pipeFrom, y, x + hk, y);
         pipeFrom = x - hk;
       }
-      switch (it.key) {
-        case 'PG-IN':
-        case 'PG-OUT':
-        case 'PG':
-          b.insert('FP-DEV-PG', X(x), Y(y), 0, { TAG: it.key === 'PG' ? at('pressure-gauge', 'PG') : showTags ? `PG-${lt}-${it.key === 'PG-IN' ? 'IN' : 'OUT'}` : '', SIZE: '1/4"' }, S * k);
-          if (it.key === 'PG-OUT') {
-            // relief valve on a branch below the pipe, discharge to drain
-            const yb = y - 4 * k;
-            ln('FP-PIPE-DISC', x, y, x, yb);
-            const yr = yb - 3.75 * k;
-            b.insert('FP-VLV-RLF', X(x), Y(yr), -90, { TAG: showTags ? `RV-${lt}` : '', SIZE: '1/2"', REMARKS: 'SET 175 PSI' }, S * k);
-            const xd = x - 4.25 * k;
-            ln('FP-PIPE-DRAN', xd, yr, xd - 5 * k, yr);
-            b.insert('FP-RISER-DN', X(xd - 5 * k), Y(yr), 0, { TAG: showTags ? 'TO DRAIN' : '' }, S * 0.6 * k);
-          }
+      const tag = showTags ? it.tag : '';
+      switch (it.kind) {
+        case 'pressure-gauge':
+          b.insert('FP-DEV-PG', X(x), Y(y), 0, { TAG: tag, SIZE: '1/4"' }, S * k);
           break;
-        case 'PRV':
-          b.insert('FP-VLV-PRV', X(x), Y(y), 180, { TAG: showTags ? `PRV-${lt}` : '', SIZE: feed, REMARKS: `SET ${f.prv?.setPsi ?? ''} PSI` }, S * k);
+        case 'relief-valve': {
+          // relief valve on a branch below the pipe, discharge to drain
+          const yb = y - 4 * k;
+          ln('FP-PIPE-DISC', x, y, x, yb);
+          const yr = yb - 3.75 * k;
+          b.insert('FP-VLV-RLF', X(x), Y(yr), -90, { TAG: tag, SIZE: '1/2"', REMARKS: 'SET 175 PSI' }, S * k);
+          const xd = x - 4.25 * k;
+          ln('FP-PIPE-DRAN', xd, yr, xd - 5 * k, yr);
+          b.insert('FP-RISER-DN', X(xd - 5 * k), Y(yr), 0, { TAG: showTags ? 'TO DRAIN' : '' }, S * 0.6 * k);
           break;
-        case 'ZCV':
-          b.insert('FP-VLV-OSY-TS', X(x), Y(y), 0, { TAG: at('control-valve', 'ZCV'), SIZE: feed, REMARKS: 'SUPERVISED OPEN' }, S * k);
+        }
+        case 'prv':
+          b.insert('FP-VLV-PRV', X(x), Y(y), 180, { TAG: tag, SIZE: feed, REMARKS: `SET ${f.prv?.setPsi ?? ''} PSI` }, S * k);
           break;
-        case 'FS':
-          b.insert('FP-DEV-FS', X(x), Y(y), 0, { TAG: at('flow-switch', 'FS'), SIZE: feed }, S * k);
+        case 'control-valve':
+          b.insert('FP-VLV-OSY-TS', X(x), Y(y), 0, { TAG: tag, SIZE: feed, REMARKS: 'SUPERVISED OPEN' }, S * k);
           break;
-        case 'ITD': {
+        case 'check-valve':
+          b.insert('FP-VLV-CHK', X(x), Y(y), 180, { TAG: tag, SIZE: feed }, S * k);
+          break;
+        case 'flow-switch':
+          b.insert('FP-DEV-FS', X(x), Y(y), 0, { TAG: tag, SIZE: feed }, S * k);
+          break;
+        case 'test-drain': {
           // inlet axis pointing down: branch below the pipe, drain run to the left, to the drain riser
           const yb = y - 4 * k;
           ln('FP-PIPE-DISC', x, y, x, yb);
           const yo = yb - 2.5 * k;
-          b.insert('FP-VLV-ITD', X(x), Y(yo), -90, { TAG: at('test-drain', 'TD'), SIZE: fractionTag(f.testAndDrainIn), REMARKS: `ORIFICE K ${f.testOrificeK}` }, S * k);
+          b.insert('FP-VLV-ITD', X(x), Y(yo), -90, { TAG: tag, SIZE: fractionTag(f.testAndDrainIn), REMARKS: `ORIFICE K ${f.testOrificeK}` }, S * k);
           ln('FP-PIPE-DRAN', x - 7 * k, yo, xDrain, yo);
           ln('FP-PIPE-DISC', pipeFrom, y, x, y);
           pipeFrom = x;
@@ -310,7 +323,7 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
     `STATIC PRESSURES ARE AT PUMP CHURN (${psi(sr.zones[0].pump.churnPressurePsi)} PSI FOR ${sr.zones[0].pump.tag}) PLUS MAXIMUM STATIC SUCTION (${psi(sr.suction.maxStaticPsi)} PSI), LESS THE ELEVATION HEAD ABOVE THE PUMP CENTRE LINE (0.433 PSI/FT).`,
     'PRESSURE-REGULATING VALVES ARE USED ONLY WHERE NO SINGLE ZONE OR SERIES PRESSURE ZONE KEEPS EVERY ELEMENT AT OR BELOW 175 PSI STATIC (NFPA 14 SEC. 7.2.3; NFPA 13 SEC. 16.11).',
     'ZONES ABOVE THE FIRST ARE SUPPLIED BY DASHED EXPRESS RISERS FROM THE PUMP ROOM; BOOSTER PUMPS BP-2 ... ARE IN SERIES WITH FP-1 (NFPA 14 SEC. 7.9; NFPA 20).',
-    'EACH FLOOR CONTROL VALVE ASSEMBLY (FCVA) HAS A SUPERVISED VALVE, WATERFLOW SWITCH AND TEST & DRAIN TO THE DRAIN RISER (NFPA 13 SEC. 16.9, 16.10). A FLOOR PRV NEEDS A 1/2" RELIEF VALVE SET AT 175 PSI AND GAUGES (NFPA 13 SEC. 16.11).',
+    'EACH FLOOR CONTROL VALVE ASSEMBLY (FCVA) HAS A SUPERVISED VALVE, A CHECK VALVE (COMBINED SYSTEM, NFPA 13 SEC. 16.15.2.2), WATERFLOW SWITCH AND TEST & DRAIN TO THE DRAIN RISER (NFPA 13 SEC. 16.9, 16.10). A FLOOR PRV FOLLOWS THE SUPERVISED VALVE AND NEEDS GAUGES ON BOTH SIDES AND A 1/2" RELIEF VALVE SET AT 175 PSI (NFPA 13 SEC. 16.11).',
     `DRAIN RISER ${fractionTag(sr.drainRiser.sizeIn)} (3" WHERE OUTLET PRVs ARE FITTED, NFPA 14 SEC. 7.11) DISCHARGES TO THE ${sr.mainDrainIn}" MAIN DRAIN AT THE BASE.`
   ];
   const nw = FRAME.x1 - TABLE_X - 4;

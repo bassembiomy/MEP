@@ -106,6 +106,7 @@ export interface FloorValveAssembly {
   /** Test orifice = smallest K on the floor (NFPA 13-2019 §16.14). */
   testOrificeK: number;
   staticPsi: number;
+  /** Pressure needed at the riser connection of the assembly: floor demand incl. control and check valve friction (+ PRV friction on PRV floors). */
   demandPsi: number;
   prv: { setPsi: number; reason: string } | null;
 }
