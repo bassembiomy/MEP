@@ -13,6 +13,9 @@ import {
   MapPin,
   Stamp,
   Droplet,
+  Wind,
+  Flame,
+  FireExtinguisher,
   Warehouse,
   Upload,
   Download
@@ -54,6 +57,14 @@ const TOOLS: {
     fdc: true
   },
   { id: 'sprinkler', label: 'Sprinklers', icon: <Droplet size={13} />, needsEdit: true },
+  { id: 'fm200', label: 'FM-200', icon: <Wind size={13} />, needsEdit: true },
+  { id: 'co2', label: 'CO2', icon: <Flame size={13} />, needsEdit: true },
+  {
+    id: 'extinguisher',
+    label: 'Extinguisher',
+    icon: <FireExtinguisher size={13} />,
+    needsEdit: true
+  },
   { id: 'calibrate', label: 'Calibrate', icon: <Ruler size={13} />, needsEdit: true },
   {
     id: 'pumproom',
@@ -72,7 +83,18 @@ export const LevelToolbar: React.FC<{
   onFit: () => void
   showOverlay: boolean
   onToggleOverlay: () => void
-}> = ({ levelId, hiddenLayers, onToggleLayer, onFit, showOverlay, onToggleOverlay }) => {
+  showCoverage?: boolean
+  onToggleCoverage?: () => void
+}> = ({
+  levelId,
+  hiddenLayers,
+  onToggleLayer,
+  onFit,
+  showOverlay,
+  onToggleOverlay,
+  showCoverage = true,
+  onToggleCoverage
+}) => {
   const { tool, setTool, importDrawing, projectFinished, pumpLevelId } = useFireProjectStore(
     useShallow((s) => ({
       tool: s.tool,
@@ -196,6 +218,20 @@ export const LevelToolbar: React.FC<{
           }`}
         >
           <Eye size={13} /> Pump room overlay
+        </button>
+        <button
+          type="button"
+          data-testid="toggle-fe-coverage"
+          aria-pressed={showCoverage}
+          title="Show / hide the extinguisher coverage gaps (red)"
+          onClick={onToggleCoverage}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            showCoverage
+              ? 'bg-neutral-800 border border-neutral-600 text-neutral-100'
+              : 'bg-neutral-950 border border-neutral-800 text-neutral-500'
+          }`}
+        >
+          <Eye size={13} /> Coverage
         </button>
         <button
           type="button"

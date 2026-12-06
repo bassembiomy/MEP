@@ -333,6 +333,7 @@ export const LevelView: React.FC<{ levelId: Id }> = ({ levelId }) => {
   const [hidden, setHidden] = useState<Set<string>>(new Set(['FP-OBST']))
   const [fitSignal, setFitSignal] = useState(0)
   const [showOverlay, setShowOverlay] = useState(true)
+  const [showCoverage, setShowCoverage] = useState(true)
   const [confirmReopen, setConfirmReopen] = useState(false)
   if (!edit.level || !edit.resolved) return null
   const issues = edit.covered ? [] : validateLevelForFinish(project, levelId)
@@ -359,12 +360,15 @@ export const LevelView: React.FC<{ levelId: Id }> = ({ levelId }) => {
         onFit={() => setFitSignal((n) => n + 1)}
         showOverlay={showOverlay}
         onToggleOverlay={() => setShowOverlay((v) => !v)}
+        showCoverage={showCoverage}
+        onToggleCoverage={() => setShowCoverage((v) => !v)}
       />
       <FireLevelCanvas
         levelId={levelId}
         hiddenLayers={hidden}
         fitSignal={fitSignal}
         showOverlay={showOverlay}
+        showCoverage={showCoverage}
       />
       <div className="bg-neutral-900 border border-neutral-850 rounded-2xl p-4 flex flex-col gap-2">
         {edit.covered ? (

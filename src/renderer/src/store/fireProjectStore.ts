@@ -25,6 +25,7 @@ import { floorFinishedHook } from '../engine/fireProtection/floor/floorPiping'
 import { riserProjectFinishedHook } from '../engine/fireProtection/riser/systemRiser'
 import {
   agentFloorFinishedHook,
+  liveAgentDesigns,
   projectAgentDesigns
 } from '../engine/fireProtection/agent/agentDesign'
 import type { DrawingExtras } from '../engine/fireProtection/drawing/sheets'
@@ -44,7 +45,17 @@ import {
 import { upgradeGeneratedData } from '../engine/fireProtection/project/upgradeGenerated'
 
 export type SelectionKind =
-  'project' | 'pumpRoom' | 'pumpRoomRect' | 'tank' | 'level' | 'room' | 'stair' | 'nogo' | 'system'
+  | 'project'
+  | 'pumpRoom'
+  | 'pumpRoomRect'
+  | 'tank'
+  | 'level'
+  | 'room'
+  | 'stair'
+  | 'nogo'
+  | 'system'
+  /** A portable extinguisher unit of the level layout (id = LevelExtinguisher id). */
+  | 'extinguisher'
 export interface Selection {
   kind: SelectionKind
   levelId?: Id
@@ -58,6 +69,10 @@ export type FireTool =
   | 'nogo'
   | 'fdc'
   | 'sprinkler'
+  /** FM-200 / CO2 agent tools and the portable extinguisher tool (sub-project 10). */
+  | 'fm200'
+  | 'co2'
+  | 'extinguisher'
   | 'calibrate'
   | 'pumproom'
   | 'tank'
@@ -204,6 +219,19 @@ interface FireProjectState {
   /** Floor valve riser point inside a stair area; null returns to the automatic point. */
   setRiserPoint: (levelId: Id, pt: { x: number; y: number } | null) => void
 
+  /** Gaseous agents drawn on the level (sub-project 10). CO2 on an occupied room shows a warning (protection is still set). */
+  assignAgent: (levelId: Id, roomId: Id, kind: M.AgentAssignKind) => boolean
+  addAgentEnclosure: (levelId: Id, polygon: number[], kind: M.AgentAssignKind) => Id | null
+  setAgentCylinder: (levelId: Id, roomId: Id, pt: { x: number; y: number } | null) => void
+  moveAgentNozzle: (levelId: Id, roomId: Id, index: number, pt: { x: number; y: number }) => void
+  resetAgentLayout: (levelId: Id, roomId: Id) => void
+  /** Portable extinguishers: the first use adds the level's extinguishers system; every edit materialises the layout. */
+  addExtinguisher: (levelId: Id, pt: { x: number; y: number }) => Id | null
+  moveExtinguisher: (levelId: Id, id: Id, pt: { x: number; y: number }) => void
+  deleteExtinguisher: (levelId: Id, id: Id) => void
+  setExtinguisherUnit: (levelId: Id, id: Id, unitId: string) => void
+  resetExtinguishers: (levelId: Id) => void
+
   setFloorFinished: (levelId: Id, finished: boolean) => void
   setProjectFinished: (finished: boolean) => void
 
@@ -299,6 +327,24 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       set({ lastError: errMsg(e) })
       return false
     }
+  }
+  /** CO2 on a normally occupied room: NFPA 12-2018 §4.3 — show it at once (the protection stays set so the check is visible). */
+  const warnIfCo2Occupied = (p: FireProject, levelId: Id, roomId: Id): void => {
+    try {
+      const d = liveAgentDesigns(p, levelId).find((x) => x.roomId === roomId)
+      if (d?.normallyOccupied)
+        set({
+          lastError: 'CO2 not permitted in a normally occupied space — use FM-200 (NFPA 12)'
+        })
+    } catch {
+      // no design yet: the checks panel reports it
+    }
+  }
+  /** The level's extinguishers system, added on first use. */
+  const ensureExtinguisherSystem = (p: FireProject, levelId: Id): FireProject => {
+    const l = p.levels.find((x) => x.id === levelId)
+    if (!l || l.systems.some((s) => s.kind === 'extinguishers')) return p
+    return M.addSystem(p, levelId, { kind: 'extinguishers' }).project
   }
   /** Same, for operations that also return an id. */
   const applyWithId = (fn: (p: FireProject) => { project: FireProject; id: Id }): Id | null => {
@@ -684,6 +730,46 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
     },
     setRiserPoint: (levelId, pt) => {
       apply((p) => M.setRiserPoint(p, levelId, pt))
+    },
+
+    assignAgent: (levelId, roomId, kind) => {
+      if (!apply((p) => M.assignAgentToRoom(p, levelId, roomId, kind))) return false
+      if (kind === 'co2') warnIfCo2Occupied(get().project, levelId, roomId)
+      return true
+    },
+    addAgentEnclosure: (levelId, polygon, kind) => {
+      const id = applyWithId((p) => M.addAgentEnclosure(p, levelId, polygon, kind))
+      if (id && kind === 'co2') warnIfCo2Occupied(get().project, levelId, id)
+      return id
+    },
+    setAgentCylinder: (levelId, roomId, pt) => {
+      apply((p) => M.setAgentCylinder(p, levelId, roomId, pt))
+    },
+    moveAgentNozzle: (levelId, roomId, index, pt) => {
+      apply((p) => M.moveAgentNozzle(p, levelId, roomId, index, pt))
+    },
+    resetAgentLayout: (levelId, roomId) => {
+      apply((p) => M.resetAgentLayout(p, levelId, roomId))
+    },
+    addExtinguisher: (levelId, pt) =>
+      applyWithId((p) => M.addExtinguisher(ensureExtinguisherSystem(p, levelId), levelId, pt)),
+    moveExtinguisher: (levelId, id, pt) => {
+      apply((p) => M.moveExtinguisher(p, levelId, id, pt))
+    },
+    deleteExtinguisher: (levelId, id) => {
+      if (apply((p) => M.deleteExtinguisher(p, levelId, id))) {
+        const sel = get().selection
+        if (sel.kind === 'extinguisher' && sel.id === id) set({ selection: { kind: 'level', levelId } })
+      }
+    },
+    setExtinguisherUnit: (levelId, id, unitId) => {
+      apply((p) => M.setExtinguisherUnit(p, levelId, id, unitId))
+    },
+    resetExtinguishers: (levelId) => {
+      if (apply((p) => M.resetExtinguishers(p, levelId))) {
+        const sel = get().selection
+        if (sel.kind === 'extinguisher') set({ selection: { kind: 'level', levelId } })
+      }
     },
 
     setFloorFinished: (levelId, finished) => {
