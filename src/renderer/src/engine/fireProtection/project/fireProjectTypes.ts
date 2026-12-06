@@ -144,6 +144,27 @@ export interface Level {
   };
   /** Hand-drawn "no piping" polygons (sub-project 7); owner levels only, [] on covered levels. */
   noGoAreas: NoGoArea[];
+  /**
+   * Portable extinguisher layout (sub-project 10), owner levels only. Absent / null = automatic (computed live, not stored);
+   * set once the user adds, moves or deletes a unit.
+   */
+  extinguisherLayout?: { units: LevelExtinguisher[] } | null;
+}
+
+/** One portable extinguisher on a level (sub-project 10). */
+export interface LevelExtinguisher {
+  id: Id;
+  /** FE-<level name>-nn, renumbered in reading order (room, then y, then x). */
+  tag: string;
+  /** Drawing units, on the wall line inset 0.15 m into the room. */
+  x: number;
+  y: number;
+  /** Room that contains the point; null = outside every room (flagged by the fe-outside-room check). */
+  roomId: Id | null;
+  /** ExtinguisherUnitType id (selected per room hazard, the user may change it). */
+  unitId: string;
+  /** True when the user added or moved the unit. */
+  manual: boolean;
 }
 
 /**
@@ -349,6 +370,9 @@ export type OverlayLayer =
   | 'FP-STANDPIPE'
   /** Sub-project 5: FM-200 / CO2 nozzles, cylinders, estimated pipes. */
   | 'FP-AGENT'
+  /** Sub-project 10: portable extinguishers (colour 1) and the walking-travel gaps (red). */
+  | 'FP-EXT'
+  | 'FP-EXT-GAP'
   /** Sub-project 7: feed main from the pump room (colour 1) and the routing obstacles (hatched outline, colour 8). */
   | 'FP-FEED'
   | 'FP-OBST';

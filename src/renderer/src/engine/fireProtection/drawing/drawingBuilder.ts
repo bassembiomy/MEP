@@ -43,7 +43,8 @@ export const FP_LAYERS: LayerDef[] = [
   L('FP-FEED', 1, 'CONTINUOUS', 0.7, 'Feed main from the pump room and FDC line'),
   L('FP-PIPE-BRANCH', 30, 'CONTINUOUS', 0.35, 'Floor branch lines and arms'),
   L('FP-REMOTE', 6, 'DASHED', 0.25, 'Hydraulically remote area'),
-  L('FP-AGENT', 3, 'CONTINUOUS', 0.35, 'FM-200 / CO2 nozzles, cylinders, estimated pipes')
+  L('FP-AGENT', 3, 'CONTINUOUS', 0.35, 'FM-200 / CO2 nozzles, cylinders, estimated pipes'),
+  L('FP-EXT-GAP', 1, 'CONTINUOUS', 0.18, 'Extinguisher walking-travel gaps (not covered)')
 ];
 
 /** Bounding box of a set of entities (text approximated as height × 0.6 × chars, rotation honoured). */

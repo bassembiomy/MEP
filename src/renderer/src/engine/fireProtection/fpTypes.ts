@@ -130,10 +130,23 @@ export interface ExtinguisherZoneInput {
   fryers: number;
   maxFryerOilLb: number;
   mounting: 'bracket' | 'cabinet';
+  /** Real room outline, flat [x0, y0, …] in m relative to the zone origin (the room's bounding-box minimum). */
+  polygonM?: number[];
+  /** Zone origin (bounding-box minimum) in level metres: floor plans draw the rooms at their true places. */
+  originM?: { x: number; y: number };
+  /**
+   * Units of the level layout in this room (sub-project 10). When present (even empty) they replace the grid points:
+   * `count` and the extinguisher list come from them; ratings and the schedule still come from the selection.
+   */
+  placed?: { tag: string; unitId: string; xM: number; yM: number }[];
+  /** Floor of this room beyond the walking travel limit of the layout, rectangles in m relative to the zone origin. */
+  gapsM?: { xM: number; yM: number; wM: number; hM: number }[];
 }
 
 export interface ExtinguisherDesignInput {
   zones: ExtinguisherZoneInput[];
+  /** Level-wide layout checks (fe-walk-travel, fe-area-per-unit, fe-outside-room, fe-mounting) joined to the system checks. */
+  layoutChecks?: DesignCheck[];
 }
 
 export interface StandpipeDesignInput {

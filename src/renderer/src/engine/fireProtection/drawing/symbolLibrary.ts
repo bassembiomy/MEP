@@ -695,7 +695,7 @@ const EQUIPMENT: SymbolDef[] = [
     reference: 'NFPA 170 / NFPA 10',
     geometry: [pl([[-1.9, -1.5], [1.9, -1.5], [0, 1.7]], true), ci(0, 2.6, 0.55), ...disc(0, -0.4, 0.35)],
     ports: [],
-    attributes: stdAttrs({ tag: [2.6, 0, 'left'] })
+    attributes: stdAttrs({ tag: [2.6, 0, 'left'], extra: [att('UNIT', 'Unit type', 2.6, -5.4, 1.4, false, 'left'), att('RATING', 'Rating (UL 711)', 2.6, -7.2, 1.4, false, 'left')] })
   })
 ];
 

@@ -12,6 +12,8 @@
 import { standpipeAnchor } from '../riser/riserPlanOverlay';
 import { cylinderRow } from '../agent/agentOverlay';
 import { freshOwnerAgents } from '../agent/agentDesign';
+import { extinguisherMountTopMm, levelExtinguishers } from '../floor/extinguisherLayout';
+import { FE_CATALOG } from '../standards/nfpa10';
 import type { FireDesignResult, FirePumpSelection } from '../fpTypes';
 import { resolveLevel } from '../project/fireProjectModel';
 import { pumpRoomFrame, rectCorners } from '../project/pumpRoomPlacement';
@@ -398,6 +400,39 @@ export function writeIfc(p: FireProject, fireResult: FireDesignResult | null, op
           });
         }
       }
+    }
+  }
+
+  // ── portable extinguishers (sub-project 10): the level layout, covered levels repeat their owner's units
+  for (const level of levels) {
+    const st = storeys.get(level.id) as Storey;
+    const mpu = levelMpu(level);
+    const rooms = resolveLevel(p, level.id).rooms;
+    for (const u of levelExtinguishers(p, level.id)) {
+      const ut = FE_CATALOG.find((q) => q.id === u.unitId);
+      const top = extinguisherMountTopMm(u.unitId) ?? 1200;
+      const h = (ut?.heightMm ?? 500) / 1000;
+      addElement({
+        key: `fe:${level.id}:${u.id}`,
+        type: 'IFCFIRESUPPRESSIONTERMINAL',
+        name: `Portable fire extinguisher ${u.unitId}`,
+        objectType: 'PortableFireExtinguisher',
+        tag: u.tag,
+        predefined: enm('USERDEFINED'),
+        storey: st,
+        // origin at the top of the unit (storey elevation + mounting top), the body extends downwards
+        at: [u.x * mpu, u.y * mpu, top / 1000],
+        axis: [0, 0, -1],
+        shape: { kind: 'cyl', r: 0.08, depth: h },
+        props: {
+          Level: level.name,
+          Room: rooms.find((r) => r.id === u.roomId)?.name,
+          Unit: u.unitId,
+          Rating: ut?.ratingText,
+          MountingTopMm: top,
+          Standard: 'NFPA 10-2022'
+        }
+      });
     }
   }
 

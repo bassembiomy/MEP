@@ -12,6 +12,7 @@ import { cleanName } from '../drawing/dxfWriter';
 import { usedBlocks } from '../drawing/drawingBuilder';
 import type { DrawEntity, Drawing, LayerDef } from '../drawing/drawingTypes';
 import type { FireDesignResult } from '../fpTypes';
+import { extinguisherOverlay } from '../floor/extinguisherLayout';
 import { floorPipingOverlay } from '../floor/floorPipingOverlay';
 import { resolveLevel } from '../project/fireProjectModel';
 import { pumpRoomOverlay } from '../project/pumpRoomPlacement';
@@ -37,6 +38,8 @@ const FP_COLOURS: Record<string, number> = {
   'FP-PIPE-BRANCH': 1,
   'FP-STANDPIPE': 5,
   'FP-AGENT': 6,
+  'FP-EXT': 1,
+  'FP-EXT-GAP': 1,
   'FP-FEED': 1,
   'FP-OBST': 8,
   'FP-ROOM': 3,
@@ -202,6 +205,7 @@ export function levelModelDrawing(
   safe(() => floorPipingOverlay(p, levelId));
   safe(() => riserPlanOverlay(p, levelId));
   safe(() => agentOverlay(p, levelId));
+  safe(() => extinguisherOverlay(p, levelId));
   safe(() => feedMainOverlay(p, levelId));
   safe(() => obstacleOverlay(p, levelId));
   if (opts.fireResult && (p.pumpRoom.rect || p.tank)) {

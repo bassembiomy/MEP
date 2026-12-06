@@ -1,31 +1,20 @@
-import type {
-  FireDesignInput,
-  FloorLevel,
-  ExtinguisherZoneInput,
-  ExtinguisherHazard,
-  HazardClass,
-  StandpipeLocation
-} from '../fpTypes';
+import type { DesignCheck, FireDesignInput, FloorLevel, ExtinguisherZoneInput, StandpipeLocation } from '../fpTypes';
 import { DEFAULT_FIRE_INPUT } from '../defaults';
 import type { FloorDemandCase } from '../fpTypes';
 import type { FireProject, FireSystem } from './fireProjectTypes';
 import { resolveLevel } from './fireProjectModel';
+import { extinguisherCoverage, levelExtinguishers, roomZoneInput } from '../floor/extinguisherLayout';
 import { polygonArea, polygonAreaM2, polygonBounds } from './levelGeometry';
 import { givenPumpRoomDims, resolveTankPlacement, roomPolygonUnits, suctionRoute, tankPolygonUnits } from './pumpRoomPlacement';
 import { findRoomType, mostDemandingHazard } from './roomTypes';
 
-const round2 = (v: number): number => Math.round(v * 100) / 100;
-
-function extHazard(h: HazardClass): ExtinguisherHazard {
-  if (h === 'light') return 'light';
-  if (h.startsWith('ordinary')) return 'ordinary';
-  return 'extra';
-}
 
 function stairLabel(tag: string): string {
   const m = /(\d+)\s*$/.exec(tag);
   return 'Stair ' + (m ? m[1] : tag);
 }
+
+const round3 = (v: number): number => Math.round(v * 1000) / 1000;
 
 /** Derives the NFPA engine input from the project tree. */
 export function treeToFireInput(p: FireProject): FireDesignInput {
@@ -124,40 +113,42 @@ export function treeToFireInput(p: FireProject): FireDesignInput {
     input.standpipeCount = locations.length;
   }
 
-  // Extinguishers
+  // Extinguishers: one zone per room; the level layout (walking-distance placement on the real polygons) supplies the units
   const zones: ExtinguisherZoneInput[] = [];
+  const layoutChecks: DesignCheck[] = [];
+  const checkedOwners = new Set<string>();
   for (const { L, R } of resolved) {
     if (!R.systems.some((s) => s.kind === 'extinguishers')) continue;
     const mpu = R.drawing?.metresPerUnit ?? 0.001;
+    const units = levelExtinguishers(p, L.id);
+    const cov = extinguisherCoverage(p, L.id);
+    if (!checkedOwners.has(R.ownerId)) {
+      // the level checks of an owner level are reported once (covered levels repeat its layout)
+      checkedOwners.add(R.ownerId);
+      for (const c of cov.checks) layoutChecks.push({ ...c, id: `${c.id}:${R.ownerId}` });
+    }
+    const gaps = cov.gaps;
     for (const room of R.rooms) {
-      const b = polygonBounds(room.polygon);
-      const dx = (b.maxX - b.minX) * mpu;
-      const dy = (b.maxY - b.minY) * mpu;
-      const rt = findRoomType(room.roomTypeId);
-      zones.push({
-        id: 'Z' + (zones.length + 1),
-        name: room.name,
-        floorId: L.id,
-        hazard: extHazard(room.hazard),
-        lengthM: round2(Math.max(dx, dy)),
-        widthM: round2(Math.min(dx, dy)),
-        classA: true,
-        classB: 'none',
-        deepLayerSurfaceM2: 0,
-        classC: rt?.classC ?? false,
-        sensitiveElectronics: rt?.sensitiveElectronics ?? false,
-        classD: false,
-        dMetal: '',
-        fryers: 0,
-        maxFryerOilLb: 0,
-        mounting: 'bracket'
-      });
+      const z = roomZoneInput(room, mpu, L.id, 'Z' + (zones.length + 1));
+      if (room.polygon.length >= 6) {
+        const b = polygonBounds(room.polygon);
+        const pm: number[] = [];
+        for (let i = 0; i + 1 < room.polygon.length; i += 2) pm.push(round3((room.polygon[i] - b.minX) * mpu), round3((room.polygon[i + 1] - b.minY) * mpu));
+        z.polygonM = pm;
+        z.originM = { x: round3(b.minX * mpu), y: round3(b.minY * mpu) };
+        z.placed = units
+          .filter((u) => u.roomId === room.id)
+          .map((u) => ({ tag: u.tag, unitId: u.unitId, xM: round3((u.x - b.minX) * mpu), yM: round3((u.y - b.minY) * mpu) }));
+        const rg = gaps.filter((q) => q.roomId === room.id);
+        if (rg.length > 0) z.gapsM = rg.map((q) => ({ xM: round3((q.x - b.minX) * mpu), yM: round3((q.y - b.minY) * mpu), wM: round3(q.w * mpu), hM: round3(q.h * mpu) }));
+      }
+      zones.push(z);
     }
   }
   if (zones.length === 0 && !resolved.some(({ R }) => R.systems.some((s) => s.kind === 'extinguishers'))) {
     delete input.extinguishers;
   } else {
-    input.extinguishers = { ...(input.extinguishers ?? {}), zones };
+    input.extinguishers = { ...(input.extinguishers ?? {}), zones, ...(layoutChecks.length > 0 ? { layoutChecks } : {}) };
   }
 
   // Pump room and tank drawn on the levels (NFPA 20 / NFPA 22 fit into the drawn areas)

@@ -73,6 +73,10 @@ interface ZoneModel {
   w: number;
   h: number;
   lines: string[];
+  /** Real room outline, mm relative to the zone origin (level layout); the zone is then drawn as a polygon, without circles. */
+  poly?: [number, number][];
+  /** Walking-travel gaps, mm relative to the zone origin. */
+  gaps?: { x: number; y: number; w: number; h: number }[];
 }
 
 interface FloorModel {
@@ -137,28 +141,48 @@ function buildFloors(r: FireDesignResult): FloorModel[] {
 }
 
 const radiusMm = (e: PlacedExtinguisher): number => e.coverageRadiusFt * FT * 1000;
+/** Zones of the level layout (real polygons) draw no coverage circles: the gaps show what is not covered. */
+const polyOf = (inp: ExtinguisherZoneInput | undefined): [number, number][] | undefined => {
+  const f = inp?.polygonM;
+  if (!f || f.length < 6) return undefined;
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < f.length; i += 2) out.push([f[i] * 1000, f[i + 1] * 1000]);
+  return out;
+};
 
 /** Pack the zones of a floor left → right (2 m gaps), wrapping into rows when a row would exceed the limit. */
 function layoutPanel(r: FireDesignResult, fl: FloorModel, S: number): Panel {
   const fe = r.extinguishers!;
-  const maxR = Math.max(0, ...fl.zones.flatMap((z) => z.extinguishers.map(radiusMm)));
+  const inputs = fl.zones.map((z) => r.input.extinguishers?.zones.find((q) => q.id === z.zoneId));
+  const maxR = Math.max(0, ...fl.zones.flatMap((z, i) => (polyOf(inputs[i]) ? [] : z.extinguishers.map(radiusMm))));
   const availMm = (PLAN.x1 - PLAN.x0 - 2 * PAD) * S;
-  const widest = Math.max(...fl.zones.map((z) => z.lengthFt * FT * 1000));
+  const dims = fl.zones.map((z, i) => {
+    const poly = polyOf(inputs[i]);
+    if (!poly) return { w: z.lengthFt * FT * 1000, h: z.widthFt * FT * 1000 };
+    return { w: Math.max(...poly.map((q) => q[0])), h: Math.max(...poly.map((q) => q[1])) };
+  });
+  const widest = Math.max(...dims.map((d) => d.w));
   const limit = Math.max(availMm - 2 * maxR, widest);
   const gap = 2000;
+  // every zone of the floor has a real outline and origin: draw the rooms at their true places (level coordinates)
+  const real = fl.zones.length > 0 && inputs.every((q) => !!q && !!polyOf(q) && !!q.originM);
+  const ox0 = real ? Math.min(...inputs.map((q) => (q!.originM as { x: number }).x * 1000)) : 0;
+  const oy0 = real ? Math.min(...inputs.map((q) => (q!.originM as { y: number }).y * 1000)) : 0;
   const zones: ZoneModel[] = [];
   let x = 0;
   let y = 0;
   let rowH = 0;
-  for (const z of fl.zones) {
-    const w = z.lengthFt * FT * 1000;
-    const h = z.widthFt * FT * 1000;
-    if (x > 0 && x + w > limit + 1e-6) {
+  fl.zones.forEach((z, zi) => {
+    const { w, h } = dims[zi];
+    const inp = inputs[zi];
+    if (real) {
+      x = (inp!.originM as { x: number }).x * 1000 - ox0;
+      y = (inp!.originM as { y: number }).y * 1000 - oy0;
+    } else if (x > 0 && x + w > limit + 1e-6) {
       x = 0;
       y += rowH + gap;
       rowH = 0;
     }
-    const inp = r.input.extinguishers?.zones.find((q) => q.id === z.zoneId);
     const size = `${(z.lengthFt * FT).toFixed(1)} X ${(z.widthFt * FT).toFixed(1)} M`;
     zones.push({
       d: z,
@@ -166,11 +190,15 @@ function layoutPanel(r: FireDesignResult, fl: FloorModel, S: number): Panel {
       y,
       w,
       h,
-      lines: [z.zoneName.toUpperCase(), `${HAZARD_SHORT[z.hazard] ?? z.hazard.toUpperCase()}  ${size}`, classesOf(z, inp, fe.catalog)]
+      lines: [z.zoneName.toUpperCase(), `${HAZARD_SHORT[z.hazard] ?? z.hazard.toUpperCase()}  ${size}`, classesOf(z, inp, fe.catalog)],
+      ...(polyOf(inp) ? { poly: polyOf(inp) } : {}),
+      ...(inp?.gapsM ? { gaps: inp.gapsM.map((q) => ({ x: q.xM * 1000, y: q.yM * 1000, w: q.wM * 1000, h: q.hM * 1000 })) } : {})
     });
-    x += w + gap;
-    rowH = Math.max(rowH, h);
-  }
+    if (!real) {
+      x += w + gap;
+      rowH = Math.max(rowH, h);
+    }
+  });
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -183,7 +211,7 @@ function layoutPanel(r: FireDesignResult, fl: FloorModel, S: number): Panel {
     for (const e of zm.d.extinguishers) {
       const px = zm.x + e.xM * 1000;
       const py = zm.y + e.yM * 1000;
-      const rr = radiusMm(e);
+      const rr = zm.poly ? 0 : radiusMm(e);
       x0 = Math.min(x0, px - rr);
       y0 = Math.min(y0, py - rr);
       x1 = Math.max(x1, px + rr);
@@ -292,6 +320,20 @@ const edgeBoxes = (x: number, y: number, w: number, h: number, t: number): Box[]
   { x0: x + w - t, y0: y - t, x1: x + w + t, y1: y + h + t }
 ];
 
+/** 45° hatch of a gap rectangle on FP-EXT-GAP (spacing in model mm along the y-intercept). */
+function hatchGap(b: DrawingBuilder, x: number, y: number, w: number, h: number, spacing: number): void {
+  const step = spacing * Math.SQRT2;
+  if (!(step > 0) || !(w > 0) || !(h > 0)) return;
+  const k0 = Math.ceil((y - (x + w)) / step);
+  const k1 = Math.floor((y + h - x) / step);
+  for (let k = k0; k <= k1; k++) {
+    const c = k * step;
+    const xa = Math.max(x, y - c);
+    const xb = Math.min(x + w, y + h - c);
+    if (xb - xa > 1e-6) b.line('FP-EXT-GAP', xa, xa + c, xb, xb + c);
+  }
+}
+
 function drawPanel(c: Ctx, p: Panel, S: number): void {
   const { b } = c;
   const s = S;
@@ -312,8 +354,29 @@ function drawPanel(c: Ctx, p: Panel, S: number): void {
   // zones
   for (const z of p.zones) {
     const [zx, zy] = L(z.x, z.y);
-    b.rect('FP-WALL', zx, zy, z.w, z.h);
-    for (const e of edgeBoxes(zx, zy, z.w, z.h, 0.35 * s)) pl.addHard(e);
+    if (z.poly) {
+      const pts = z.poly.map((q): Pt => [zx + q[0], zy + q[1]]);
+      b.polyline('FP-WALL', pts, true);
+      // hard boxes along the outline so labels dodge the walls (edges cut into pieces of at most 4 paper mm)
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const c = pts[(i + 1) % pts.length];
+        const n = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1]) / (4 * s)));
+        for (let k = 0; k <= n; k++) {
+          const px = a[0] + ((c[0] - a[0]) * k) / n;
+          const py = a[1] + ((c[1] - a[1]) * k) / n;
+          pl.addHard({ x0: px - 0.35 * s, y0: py - 0.35 * s, x1: px + 0.35 * s, y1: py + 0.35 * s });
+        }
+      }
+      // walking-travel gaps: red hatched rectangles
+      for (const gp of z.gaps ?? []) {
+        b.rect('FP-EXT-GAP', zx + gp.x, zy + gp.y, gp.w, gp.h);
+        hatchGap(b, zx + gp.x, zy + gp.y, gp.w, gp.h, 1.6 * s);
+      }
+    } else {
+      b.rect('FP-WALL', zx, zy, z.w, z.h);
+      for (const e of edgeBoxes(zx, zy, z.w, z.h, 0.35 * s)) pl.addHard(e);
+    }
   }
   // coverage circles (true radius) and symbols
   interface Sym {
@@ -331,7 +394,7 @@ function drawPanel(c: Ctx, p: Panel, S: number): void {
     for (const g of groups.values()) {
       g.forEach((e, i) => {
         const at = L(z.x + e.xM * 1000, z.y + e.yM * 1000);
-        b.circle('FP-HIDN', at[0], at[1], radiusMm(e));
+        if (!z.poly) b.circle('FP-HIDN', at[0], at[1], radiusMm(e));
         const off = (i - (g.length - 1) / 2) * 6.6 * s;
         syms.push({ e, at, sym: [at[0] + off, at[1]] });
       });
@@ -424,15 +487,24 @@ function drawLegendAndNotes(c: Ctx, lay: ExtinguisherLayout, pageIdx: number): v
   b.text('FP-ANNO', X(RIGHT_X + 34), Y(522), 2.2, 'ARCHITECTURAL PLAN)', { vAlign: 'middle' });
   // legend
   const th = 2.2;
+  const layoutMode = !!r.input.extinguishers?.zones.some((z) => !!z.polygonM);
   const rows: { label: string; draw: (x: number, y: number) => void }[] = [
     { label: 'GENERAL-PURPOSE EXTINGUISHER', draw: (x, y) => extSymbol(b, x, y, s, 'general', false) },
     { label: 'CLASS K (WET CHEMICAL) EXTINGUISHER', draw: (x, y) => extSymbol(b, x, y, s, 'class-k', false) },
     { label: 'CLASS D (DRY POWDER) EXTINGUISHER', draw: (x, y) => extSymbol(b, x, y, s, 'class-d', false) },
     { label: 'WHEELED EXTINGUISHER (STANDS ON FLOOR)', draw: (x, y) => extSymbol(b, x, y + 0.8 * s, s, 'general', true) },
-    {
-      label: 'COVERAGE (TRAVEL) RADIUS',
-      draw: (x, y) => b.line('FP-HIDN', x - 6 * s, y, x + 6 * s, y)
-    },
+    layoutMode
+      ? {
+          label: 'FLOOR BEYOND THE WALKING TRAVEL LIMIT (GAP)',
+          draw: (x, y) => {
+            b.rect('FP-EXT-GAP', x - 6 * s, y - 2 * s, 12 * s, 4 * s);
+            hatchGap(b, x - 6 * s, y - 2 * s, 12 * s, 4 * s, 1.6 * s);
+          }
+        }
+      : {
+          label: 'COVERAGE (TRAVEL) RADIUS',
+          draw: (x, y) => b.line('FP-HIDN', x - 6 * s, y, x + 6 * s, y)
+        },
     { label: 'PROTECTED ZONE BOUNDARY', draw: (x, y) => b.rect('FP-WALL', x - 6 * s, y - 2 * s, 12 * s, 4 * s) },
     { label: 'FE-XX-NN / UNIT = TAG / UNIT TYPE', draw: (x, y) => b.circle('FP-CNTR', x, y, 0.35 * s) }
   ];
@@ -452,13 +524,21 @@ function drawLegendAndNotes(c: Ctx, lay: ExtinguisherLayout, pageIdx: number): v
   const floorsNote = fe.floorsMissing.length
     ? `WARNING - OCCUPIED FLOOR(S) WITHOUT AN EXTINGUISHER: ${fe.floorsMissing.join(', ')} (IFC SEC. 906.1 / NFPA 10 SEC. 6.1).`
     : `EVERY OCCUPIED FLOOR HAS AT LEAST ONE EXTINGUISHER (${fe.floorsCovered.join(', ')}) - IFC SEC. 906.1 / NFPA 10 SEC. 6.1.`;
-  const notes = [
-    'POSITIONS ARE COVERAGE POINTS OF A UNIFORM GRID - MOUNT EACH UNIT ON THE NEAREST WALL OR COLUMN ALONG THE NORMAL PATH OF TRAVEL, NEAR EXITS, CONSPICUOUS AND UNOBSTRUCTED (NFPA 10 SEC. 6.1.3). SIGN WHERE NOT VISIBLE (SEC. 6.1.3.3).',
-    'TRAVEL DISTANCE IS THE DIRECT DISTANCE FROM ANY POINT OF THE ZONE TO THE NEAREST UNIT (HALF CELL DIAGONAL). VERIFY THE ACTUAL WALKING TRAVEL DISTANCE ON THE ARCHITECTURAL PLAN: 75 FT CLASS A / D, 30-50 FT CLASS B, 30 FT CLASS K (NFPA 10 SEC. 6.2.1, 6.3, 6.5, 6.6).',
-    'DASHED CIRCLE = MAXIMUM TRAVEL DISTANCE FOR THAT UNIT, DRAWN TO THE SHEET SCALE. ZONE RECTANGLES ARE TO SCALE BUT SCHEMATIC - NOT ARCHITECTURAL WALLS.',
-    'MOUNTING: TOP OF UNIT 1200 MM (UNITS 40 LB OR LESS, MAX. 1530 MM) OR 1000 MM (OVER 40 LB, MAX. 1070 MM) ABOVE FLOOR; BOTTOM NOT LESS THAN 102 MM. SEE FP-109 FOR DETAILS, SCHEDULE AND SPECIFICATIONS.',
-    floorsNote
-  ];
+  const notes = layoutMode
+    ? [
+        'UNITS ARE WALL-MOUNTED ON THE ROOM OUTLINES (INSET 150 MM) ALONG THE NORMAL PATHS OF TRAVEL, NEAR EXITS, CONSPICUOUS AND UNOBSTRUCTED (NFPA 10 SEC. 6.1.3); SIGN WHERE NOT VISIBLE (SEC. 6.1.3.3). IN A ROOM DEEPER THAN THE TRAVEL DISTANCE THE MIDDLE UNITS GO ON COLUMNS OR STANDS.',
+        'TRAVEL DISTANCE IS THE WALKING DISTANCE ON A 0.5 M GRID INSIDE THE ROOM OUTLINES: 75 FT CLASS A / D, 30-50 FT CLASS B, 30 FT CLASS K (NFPA 10 TABLE 6.2.1.1, 6.3.1.1). ROOMS THAT SHARE AN EDGE ARE TAKEN AS CONNECTED BECAUSE DOORS ARE NOT DRAWN - CONFIRM THE WALKING PATHS ON THE ARCHITECTURAL PLAN.',
+        'RED HATCHED AREAS ARE BEYOND THE WALKING TRAVEL LIMIT OF EVERY UNIT: ADD OR MOVE A UNIT. ROOM OUTLINES ARE THE DESIGN ROOMS OF THE LEVEL DRAWING, NOT ARCHITECTURAL WALLS.',
+        'MOUNTING: TOP OF UNIT 1200 MM (UNITS 40 LB OR LESS, MAX. 1530 MM) OR 1000 MM (OVER 40 LB, MAX. 1070 MM) ABOVE FLOOR; BOTTOM NOT LESS THAN 102 MM. SEE FP-109 FOR DETAILS, SCHEDULE AND SPECIFICATIONS.',
+        floorsNote
+      ]
+    : [
+        'POSITIONS ARE COVERAGE POINTS OF A UNIFORM GRID - MOUNT EACH UNIT ON THE NEAREST WALL OR COLUMN ALONG THE NORMAL PATH OF TRAVEL, NEAR EXITS, CONSPICUOUS AND UNOBSTRUCTED (NFPA 10 SEC. 6.1.3). SIGN WHERE NOT VISIBLE (SEC. 6.1.3.3).',
+        'TRAVEL DISTANCE IS THE DIRECT DISTANCE FROM ANY POINT OF THE ZONE TO THE NEAREST UNIT (HALF CELL DIAGONAL). VERIFY THE ACTUAL WALKING TRAVEL DISTANCE ON THE ARCHITECTURAL PLAN: 75 FT CLASS A / D, 30-50 FT CLASS B, 30 FT CLASS K (NFPA 10 SEC. 6.2.1, 6.3, 6.5, 6.6).',
+        'DASHED CIRCLE = MAXIMUM TRAVEL DISTANCE FOR THAT UNIT, DRAWN TO THE SHEET SCALE. ZONE RECTANGLES ARE TO SCALE BUT SCHEMATIC - NOT ARCHITECTURAL WALLS.',
+        'MOUNTING: TOP OF UNIT 1200 MM (UNITS 40 LB OR LESS, MAX. 1530 MM) OR 1000 MM (OVER 40 LB, MAX. 1070 MM) ABOVE FLOOR; BOTTOM NOT LESS THAN 102 MM. SEE FP-109 FOR DETAILS, SCHEDULE AND SPECIFICATIONS.',
+        floorsNote
+      ];
   const nTop = top - h - 8;
   drawNotes(c, RIGHT_X + 2, nTop, w - 2, 'GENERAL NOTES', notes, 2.0);
   void lay;

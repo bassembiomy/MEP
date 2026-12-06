@@ -15,6 +15,7 @@ import type {
   Id,
   Level,
   LevelDrawing,
+  LevelExtinguisher,
   NewFireSystem,
   ProjectFinishIssue,
   ProjectFinishedHook,
@@ -33,6 +34,8 @@ import { calibrationMetresPerUnit, findLabelInside, insUnitsToMetres, polygonsOv
 import { alignInverse, alignMap, boundingRect, flatToPts, normalizeCcw, ptsToFlat, rectToPts, resolveEdge } from './pumpRoomGeometry';
 import { checkRoomHeads, headRulesFor, layoutRoomHeads } from '../floor/sprinklerLayout';
 import { riserInStair } from '../floor/riserPlacement';
+import { defaultExtinguisherUnitId, levelExtinguishers, normaliseExtinguishers, snapExtinguisherToWall } from '../floor/extinguisherLayout';
+import { FE_CATALOG } from '../standards/nfpa10';
 import type { SprinklerHead } from '../floor/floorTypes';
 import { CUSTOM_ROOM_TYPE_ID, findRoomType, matchRoomTypeByLabel } from './roomTypes';
 
@@ -510,6 +513,62 @@ export function resetAgentLayout(p: P, levelId: Id, roomId: Id): P {
     delete o.nozzleMoves;
     return o;
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Portable extinguishers on the drawing (sub-project 10): the first edit materialises the automatic layout
+// ---------------------------------------------------------------------------------------------
+
+function setExtinguisherUnits(p: P, levelId: Id, units: LevelExtinguisher[]): P {
+  const stored = normaliseExtinguishers(p, levelId, units);
+  return mapLevel(p, levelId, (x) => ({ ...x, extinguisherLayout: { units: stored } }));
+}
+
+/** Adds a unit at `pt` (drawing units), snapped to the nearest wall within 0.6 m (inset 0.15 m); with no wall in reach the point is kept. */
+export function addExtinguisher(p: P, levelId: Id, pt: { x: number; y: number }): { project: P; id: Id } {
+  guardEdit(p, levelId);
+  const cur = levelExtinguishers(p, levelId);
+  const at = snapExtinguisherToWall(p, levelId, pt);
+  const id = newId();
+  const unit: LevelExtinguisher = { id, tag: '', x: at.x, y: at.y, roomId: null, unitId: defaultExtinguisherUnitId(p, levelId, at), manual: true };
+  return { project: setExtinguisherUnits(p, levelId, [...cur, unit]), id };
+}
+
+function requireExtinguisher(l: Level, units: LevelExtinguisher[], id: Id): LevelExtinguisher {
+  const u = units.find((x) => x.id === id);
+  if (!u) throw new FireProjectError(`Unknown extinguisher "${id}" on level "${l.name}".`);
+  return u;
+}
+
+/** Moves a unit to `pt` with the same wall snap as addExtinguisher; the unit becomes manual. */
+export function moveExtinguisher(p: P, levelId: Id, id: Id, pt: { x: number; y: number }): P {
+  const l = guardEdit(p, levelId);
+  const cur = levelExtinguishers(p, levelId);
+  requireExtinguisher(l, cur, id);
+  const at = snapExtinguisherToWall(p, levelId, pt);
+  return setExtinguisherUnits(p, levelId, cur.map((u) => (u.id === id ? { ...u, x: at.x, y: at.y, manual: true } : u)));
+}
+
+export function deleteExtinguisher(p: P, levelId: Id, id: Id): P {
+  const l = guardEdit(p, levelId);
+  const cur = levelExtinguishers(p, levelId);
+  requireExtinguisher(l, cur, id);
+  return setExtinguisherUnits(p, levelId, cur.filter((u) => u.id !== id));
+}
+
+/** Changes the unit type (ExtinguisherUnitType id of the catalog) of one unit. */
+export function setExtinguisherUnit(p: P, levelId: Id, id: Id, unitId: string): P {
+  const l = guardEdit(p, levelId);
+  if (!FE_CATALOG.some((u) => u.id === unitId)) throw new FireProjectError(`Unknown extinguisher type "${unitId}".`);
+  const cur = levelExtinguishers(p, levelId);
+  requireExtinguisher(l, cur, id);
+  return setExtinguisherUnits(p, levelId, cur.map((u) => (u.id === id ? { ...u, unitId, manual: true } : u)));
+}
+
+/** Back to the automatic layout (computed live, not stored). */
+export function resetExtinguishers(p: P, levelId: Id): P {
+  guardEdit(p, levelId);
+  return mapLevel(p, levelId, (x) => ({ ...x, extinguisherLayout: null }));
 }
 
 function findRoomIn(l: Level, roomId: Id): Room {
