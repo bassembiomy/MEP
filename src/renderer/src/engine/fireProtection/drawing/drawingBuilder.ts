@@ -2,7 +2,8 @@
  * DrawingBuilder — fluent, format-neutral 2D drawing kernel (model space millimetres).
  * Annotation sizes are passed in PAPER millimetres and multiplied by `scale`.
  */
-import type { BBox, DrawEntity, Drawing, LayerDef, Linetype, SheetInfo, TextAlign, TextVAlign } from './drawingTypes';
+import type { BBox, DrawEntity, Drawing, LayerDef, Linetype, SheetInfo, SymbolDef, TextAlign, TextVAlign } from './drawingTypes';
+import { expandInsert, symbolDef } from './symbolLibrary';
 
 const L = (name: string, color: number, linetype: Linetype, lineweightMm: number, description: string): LayerDef => ({
   name,
@@ -57,8 +58,15 @@ export function entitiesBBox(entities: readonly DrawEntity[]): BBox {
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   };
+  const flat: DrawEntity[] = [];
   for (const e of entities) {
+    if (e.kind === 'insert') for (const q of expandInsert(e)) flat.push(q);
+    else flat.push(e);
+  }
+  for (const e of flat) {
     switch (e.kind) {
+      case 'insert':
+        break;
       case 'line':
         add(e.x1, e.y1);
         add(e.x2, e.y2);
@@ -91,6 +99,36 @@ export function entitiesBBox(entities: readonly DrawEntity[]): BBox {
 }
 
 type Pt = [number, number];
+
+/** Layer an insert goes on when the caller gives none (the block takes this layer in AutoCAD). */
+export function defaultInsertLayer(block: string): string {
+  const d = symbolDef(block);
+  if (/^FP-EQ-AGENT/.test(block)) return 'FP-AGENT';
+  if (block === 'FP-EQ-CTRL') return 'FP-ELEC';
+  switch (d.category) {
+    case 'head':
+      return 'FP-SPKR';
+    case 'equipment':
+      return 'FP-EQPM';
+    case 'annotation':
+      return block === 'FP-LEVEL' ? 'FP-LEVL' : 'FP-ANNO';
+    default:
+      return 'FP-VALV';
+  }
+}
+
+/** Block definitions used by the inserts of a set of entities, in order of first use. */
+export function usedBlocks(entities: readonly DrawEntity[]): SymbolDef[] {
+  const seen = new Set<string>();
+  const out: SymbolDef[] = [];
+  for (const e of entities) {
+    if (e.kind === 'insert' && !seen.has(e.block)) {
+      seen.add(e.block);
+      out.push(symbolDef(e.block));
+    }
+  }
+  return out;
+}
 
 export class DrawingBuilder {
   readonly entities: DrawEntity[] = [];
@@ -164,6 +202,14 @@ export class DrawingBuilder {
       align: opts.align ?? 'left',
       vAlign: opts.vAlign ?? 'baseline'
     });
+  }
+
+  /**
+   * Insert a library block (AutoCAD INSERT with attributes). `scale` defaults to the sheet scale, so a plan symbol
+   * plots at the same paper size at any drawing scale. Rotation is counter-clockwise degrees.
+   */
+  insert(block: string, x: number, y: number, rotationDeg = 0, attrs: Record<string, string> = {}, scale: number = this.scale, layer?: string): void {
+    this.add({ kind: 'insert', layer: layer ?? defaultInsertLayer(block), block, x, y, rotationDeg, scale, attrs: { ...attrs } });
   }
 
   /** Linear dimension with architectural ticks (layer FP-DIMS). Positive offset = left of p1→p2. */
@@ -426,7 +472,8 @@ export class DrawingBuilder {
       title: this.title,
       layers: this.layers.map((l) => ({ ...l })),
       entities: this.entities.slice(),
-      sheets: sheets.map((s) => ({ ...s }))
+      sheets: sheets.map((s) => ({ ...s })),
+      blocks: usedBlocks(this.entities)
     };
   }
 }

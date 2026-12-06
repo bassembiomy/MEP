@@ -3,10 +3,9 @@
  * valves with tags, trench, doors/louvres, dimension strings, equipment/valve keys and room notes.
  */
 import type { PlacedEquipment, PlacedValve, ValveKind } from '../fpTypes';
-import { butterflyValveLengthMm, formatPipeSize, gateValveLengthMm } from '../standards/pipeData';
+import { formatPipeSize, gateValveLengthMm } from '../standards/pipeData';
 import {
   ballValve,
-  butterflyValve,
   checkValve,
   concentricReducer,
   doorPlan,
@@ -47,7 +46,6 @@ export function pickPlanScale(c: Pick<Ctx, 'r'>): number {
 
 const KIND_NAME: Record<ValveKind, string> = {
   'os&y-gate': 'OS&Y GATE VALVE (SUPERVISED)',
-  butterfly: 'BUTTERFLY VALVE',
   check: 'SWING CHECK VALVE',
   relief: 'PRESSURE RELIEF VALVE',
   'circulation-relief': 'CIRCULATION RELIEF VALVE',
@@ -74,9 +72,6 @@ export function drawValveSymbol(c: Ctx, v: PlacedValve, x: number, y: number): n
   switch (v.kind) {
     case 'os&y-gate':
       gateValve(b, x, y, a, d);
-      break;
-    case 'butterfly':
-      butterflyValve(b, x, y, a, d);
       break;
     case 'check':
       checkValve(b, x, y, a, d);
@@ -767,7 +762,6 @@ export function drawPlanSheet(c: Ctx): void {
     }
     drawTable(c, lx, y2, autoCols(pr, 2.3, [12, 18, 14, 22, 14, 70]), pr, { title: 'WALL PENETRATION SCHEDULE', th: 2.3 });
   }
-  void butterflyValveLengthMm;
 }
 
 function planNotes(c: Ctx): string[] {

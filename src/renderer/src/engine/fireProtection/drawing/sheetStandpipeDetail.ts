@@ -5,7 +5,7 @@
  */
 import type { FloorLevel } from '../fpTypes';
 import { formatPipeSize } from '../standards/pipeData';
-import { ballValve, butterflyValve, checkValve, hoseValve, pressureGauge } from './symbols';
+import { ballValve, checkValve, gateValveTS, hoseValve, pressureGauge } from './symbols';
 import {
   type Ctx,
   FRAME,
@@ -204,7 +204,7 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   ln('FP-CNTR', xHV, hv, 700, hv);
   ln('FP-CNTR', -1650, fcvY, 700, fcvY);
 
-  // floor control valve assembly: tee - butterfly valve - waterflow switch - gauge - test & drain tee - to sprinklers
+  // floor control valve assembly: tee - OS&Y gate valve with tamper switch - waterflow switch - gauge - test & drain tee - to sprinklers
   const xBV = -470;
   const dB = 300;
   const xFS = -820;
@@ -215,8 +215,8 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   hp(xBV - dB / 2, xEnd, fcvY, odF);
   {
     const p = T(xBV, fcvY);
-    butterflyValve(b, p[0], p[1], 0, dB);
-    reg(xBV - dB / 2, fcvY - 0.3 * dB, xBV + dB / 2, fcvY + 0.8 * dB);
+    gateValveTS(b, p[0], p[1], 0, dB);
+    reg(xBV - dB / 2, fcvY - 0.3 * dB, xBV + dB / 2, fcvY + 1.15 * dB);
     // waterflow switch on a stem
     ln('FP-VALV', xFS, fcvY + odF / 2, xFS, fcvY + 160);
     const f0 = T(xFS - 150, fcvY + 160);
@@ -302,7 +302,7 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
     SV.text('FP-ANNO', OX + xPRV, OY + hv - 580, 2.2, 'PRESSURE-REGULATING VALVE', { align: 'center', vAlign: 'middle' });
     SV.text('FP-ANNO', OX + xPRV, OY + hv - 660, 2.2, `(PRV SET ${prvSet} PSI WHERE SCHEDULED)`, { align: 'center', vAlign: 'middle' });
   }
-  co([xBV, fcvY + 0.5 * dB], ['SUPERVISED BUTTERFLY VALVE', '(TAMPER SWITCH)'], [90, 45, 135]);
+  co([xBV, fcvY + 0.5 * dB], ['OS&Y GATE VALVE, SUPERVISED', '(TAMPER SWITCH)'], [90, 45, 135]);
   co([xFS + 100, fcvY + 300], ['WATERFLOW SWITCH'], [90, 45]);
   co([xPG, fcvY + 380], ['PRESSURE GAUGE'], [135, 90, 180, 45, 270, 0]);
   co([xTD, fcvY - 650], ['SIGHT GLASS'], [0, 45, 315]);

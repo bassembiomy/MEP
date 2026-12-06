@@ -101,6 +101,8 @@ function overlayEntities(o: OverlayPrimitive, textHeightU: number): DrawEntity[]
     }
     case 'circle':
       return o.center && (o.radius ?? 0) > 0 ? [{ kind: 'circle', layer, cx: o.center.x, cy: o.center.y, r: o.radius as number, ...lt }] : [];
+    case 'symbol': // Task C turns symbol primitives into block inserts
+      return o.center && o.block && o.sizeM ? [{ kind: 'insert', layer, block: o.block, x: o.center.x, y: o.center.y, rotationDeg: o.rotationDeg ?? 0, scale: o.sizeM / 1, attrs: o.attrs ?? {} }] : [];
     case 'text':
       return o.center && o.text
         ? [{ kind: 'text', layer, x: o.center.x, y: o.center.y, height: o.height && o.height > 0 ? o.height : textHeightU, text: o.text, rotationDeg: 0, align: 'center', vAlign: 'middle' }]

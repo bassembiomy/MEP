@@ -58,7 +58,7 @@ b.pipe('FP-PIPE-SUCT', [[0, 6000], [4000, 6000], [4000, 9000]], 168.3);
 b.sectionMark(500, 500, 500, 9000, 'A');
 b.hatchRect(0, -300, 10000, 300, 2);
 sym.gateValve(b, 1500, 6000, 0, 168.3);
-sym.butterflyValve(b, 2200, 6000, 0, 168.3);
+sym.gateValveTS(b, 2200, 6000, 0, 168.3);
 sym.checkValve(b, 2900, 6000, 0, 168.3);
 sym.reliefValve(b, 4000, 7000, 90, 88.9);
 sym.flowMeter(b, 4000, 8000, 90, 88.9);

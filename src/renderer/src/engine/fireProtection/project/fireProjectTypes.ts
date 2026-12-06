@@ -325,7 +325,7 @@ export type OverlayLayer =
 
 /** Pump room / tank overlay drawn on a level, in that level's drawing units. */
 export interface OverlayPrimitive {
-  kind: 'line' | 'polyline' | 'polygon' | 'circle' | 'text';
+  kind: 'line' | 'polyline' | 'polygon' | 'circle' | 'text' | 'symbol';
   /** Owning level. */
   levelId: Id;
   layer: OverlayLayer;
@@ -336,4 +336,12 @@ export interface OverlayPrimitive {
   /** Text height in drawing units. */
   height?: number;
   dashed?: boolean;
+  /** kind 'symbol': library block name (see drawing/symbolLibrary.ts), insertion point in `center`. */
+  block?: string;
+  /** kind 'symbol': counter-clockwise rotation in degrees (level axes, +y up). */
+  rotationDeg?: number;
+  /** kind 'symbol': attribute values (TAG, SIZE, MODEL, REMARKS, K, TEMP, ORIENT, ...). */
+  attrs?: Record<string, string>;
+  /** kind 'symbol': metres per block unit, i.e. the plotted size; scale in level units = sizeM / metresPerUnit. */
+  sizeM?: number;
 }

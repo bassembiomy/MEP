@@ -172,7 +172,7 @@ const result = designFireProtectionSystem(DEFAULT_FIRE_INPUT);
   assert(suct.length >= 2, 'suction pipes per pump');
   assert(fp1.suctionNozzle!.x >= 10 * 6 * 25.4, 'suction length ≥ 10 D');
   assert(room.valves.some((v) => v.kind === 'os&y-gate' && v.service === 'suction'), 'OS&Y gate on suction');
-  assert(!room.valves.some((v) => v.kind === 'butterfly' && v.service === 'suction'), 'no butterfly valve on suction (NFPA 20)');
+  assert(room.valves.filter((v) => v.kind === 'os&y-gate' && v.service === 'suction').length >= 2, 'OS&Y gate valve on every suction (NFPA 20, no butterfly valves in the room)');
   assert(room.valves.filter((v) => v.kind === 'eccentric-reducer').length === 2, 'eccentric reducer each pump');
   assert(room.valves.filter((v) => v.kind === 'check').length >= 3, 'check valves (2 main + jockey)');
   assert(room.valves.some((v) => v.kind === 'flow-meter'), 'flow meter');
@@ -192,7 +192,7 @@ const result = designFireProtectionSystem(DEFAULT_FIRE_INPUT);
   assert(room.louvers.length >= 2, 'louvers for diesel');
   assert(room.fireRatingHours === 1, 'non high-rise → 1 h');
   assert(room.elevations.pumpCLM === 0.6 && Math.abs(room.elevations.tankFloorM - 1.1) < 1e-9, 'elevations');
-  for (const id of ['room-working-space', 'suction-straight-run', 'no-butterfly-on-suction', 'room-rating', 'room-heating', 'room-drainage', 'equipment-clearance']) {
+  for (const id of ['room-working-space', 'suction-straight-run', 'osy-valve-on-suction', 'room-rating', 'room-heating', 'room-drainage', 'equipment-clearance']) {
     assert(check(room.checks, id).status === 'pass', `room check ${id} passes`);
   }
   // Layout recomputes directly

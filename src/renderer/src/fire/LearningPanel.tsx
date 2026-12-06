@@ -341,7 +341,7 @@ const STEPS: LearningStep[] = [
     title: 'Step 8 - The pump room layout',
     where: 'Pump Room tab and drawing FP-101',
     body: [
-      'The room is laid out automatically: suction pipes from the tank wall with OS&Y gate valve, ≥ 10 pipe diameters straight run and eccentric reducer; pumps on concrete pads; discharge with check and butterfly valves into the header; test line with flow meter back to the tank and a test header outside.',
+      'The room is laid out automatically: suction pipes from the tank wall with OS&Y gate valve, ≥ 10 pipe diameters straight run and eccentric reducer; pumps on concrete pads; discharge with check and OS&Y gate valves into the header; test line with flow meter back to the tank and a test header outside.',
       'Controllers stand on the east wall with at least 1.0 m clear working space (NFPA 70 §110.26). A 300 mm grated trench at 1 % slope collects drips into a drain pit. A high-rise building gets a 2-hour rated pump room (IBC §913.2.1).'
     ],
     live: (r) => {

@@ -4,6 +4,7 @@
  */
 import type { DrawingBuilder } from './drawingBuilder';
 import type { SheetInfo } from './drawingTypes';
+import { UNIT_LEN } from './symbolLibrary';
 
 type Pt = [number, number];
 
@@ -66,88 +67,45 @@ class Frame {
 
 const size = (od: number): number => Math.max(od, 20);
 
-/** Bow-tie body: two triangles tip-to-tip, length d, height 0.6 d. Returns half height. */
-function bowTie(f: Frame, d: number, fillLeft = false): number {
-  const hh = 0.3 * d;
-  const left: Pt[] = [[-d / 2, -hh], [-d / 2, hh], [0, 0]];
-  const right: Pt[] = [[d / 2, -hh], [d / 2, hh], [0, 0]];
-  if (fillLeft) f.solid(left);
-  else f.poly(left, true);
-  f.poly(right, true);
-  return hh;
+/** Insert a valve / device block sized like the pipe-OD-derived symbol it replaces: body length = size(od). */
+function put(b: DrawingBuilder, block: string, x: number, y: number, angleDeg: number, odMm: number): void {
+  b.insert(block, x, y, angleDeg, {}, size(odMm) / UNIT_LEN);
 }
 
-/** OS&Y gate valve: bow-tie, bonnet yoke, rising stem and handwheel. */
+/** OS&Y gate valve: bow-tie, bonnet yoke, rising stem and handwheel (block FP-VLV-OSY). */
 export function gateValve(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
-  const d = size(odMm);
-  const f = new Frame(b, x, y, angleDeg);
-  bowTie(f, d);
-  f.line(-0.1 * d, 0.06 * d, -0.1 * d, 0.8 * d); // yoke
-  f.line(0.1 * d, 0.06 * d, 0.1 * d, 0.8 * d);
-  f.line(0, 0, 0, 1.12 * d); // rising stem
-  f.poly([[-0.3 * d, 0.92 * d], [0.3 * d, 0.92 * d], [0.3 * d, 1.0 * d], [-0.3 * d, 1.0 * d]], true); // handwheel
+  put(b, 'FP-VLV-OSY', x, y, angleDeg, odMm);
 }
 
-/** Butterfly valve: bow-tie, disc bar, shaft circle, stem and lever handle. */
-export function butterflyValve(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
-  const d = size(odMm);
-  const f = new Frame(b, x, y, angleDeg);
-  bowTie(f, d);
-  f.line(0, -0.38 * d, 0, 0.38 * d); // disc
-  f.circle(0, 0, 0.07 * d); // shaft
-  f.line(0, 0.38 * d, 0, 0.7 * d); // stem / gear neck
-  f.line(-0.22 * d, 0.7 * d, 0.22 * d, 0.7 * d); // handle
+/** OS&Y gate valve with a supervisory tamper switch on the yoke: the zone / floor control valve (FP-VLV-OSY-TS). */
+export function gateValveTS(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
+  put(b, 'FP-VLV-OSY-TS', x, y, angleDeg, odMm);
 }
 
-/** Swing check valve: bow-tie with the inlet triangle filled and an open flow arrow. */
+/** Swing check valve: bow-tie with the inlet triangle filled and an open flow arrow (FP-VLV-CHK). */
 export function checkValve(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
-  const d = size(odMm);
-  const f = new Frame(b, x, y, angleDeg);
-  bowTie(f, d, true);
-  f.line(-0.25 * d, 0.5 * d, 0.25 * d, 0.5 * d);
-  f.poly([[0.1 * d, 0.58 * d], [0.25 * d, 0.5 * d], [0.1 * d, 0.42 * d]], false);
+  put(b, 'FP-VLV-CHK', x, y, angleDeg, odMm);
 }
 
-/** Pressure relief valve: angle body (inlet along the pipe, outlet to the side) with spring and adjusting screw. */
+/** Pressure relief valve: angle body (inlet along the pipe, outlet to the side) with spring (FP-VLV-RLF). */
 export function reliefValve(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
-  const d = size(odMm);
-  const f = new Frame(b, x, y, angleDeg);
-  f.poly([[-0.5 * d, -0.3 * d], [-0.5 * d, 0.3 * d], [0, 0]], true); // inlet triangle on the line
-  f.poly([[-0.3 * d, -0.5 * d], [0.3 * d, -0.5 * d], [0, 0]], true); // outlet triangle to the side
-  f.line(0, -0.5 * d, 0, -0.85 * d); // outlet stub
-  f.line(-0.5 * d, 0, -0.75 * d, 0); // inlet stub
-  // spring zig-zag
-  const pts: Pt[] = [[0, 0.1 * d]];
-  const n = 6;
-  const y0 = 0.2 * d;
-  const y1 = 0.85 * d;
-  for (let i = 0; i < n; i++) pts.push([(i % 2 === 0 ? 1 : -1) * 0.14 * d, y0 + ((i + 0.5) / n) * (y1 - y0)]);
-  pts.push([0, 0.95 * d]);
-  f.poly(pts, false);
-  f.line(-0.2 * d, 0.95 * d, 0.2 * d, 0.95 * d); // adjusting screw plate
-  f.line(0, 0.95 * d, 0, 1.1 * d);
+  put(b, 'FP-VLV-RLF', x, y, angleDeg, odMm);
 }
 
-/** In-line flow meter: circle with FM. */
+/** In-line flow meter: circle with FM (FP-DEV-FM). */
 export function flowMeter(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
-  const d = size(odMm);
-  const f = new Frame(b, x, y, angleDeg);
-  f.circle(0, 0, 0.5 * d);
-  f.line(-0.5 * d, -0.5 * d, -0.5 * d, 0.5 * d);
-  f.line(0.5 * d, -0.5 * d, 0.5 * d, 0.5 * d);
-  f.text(0, 0, 0.36 * d, 'FM');
+  put(b, 'FP-DEV-FM', x, y, angleDeg, odMm);
 }
 
-/** Pressure gauge: small circle on a stem (off the pipe on the +v side) with PG. */
+/** Pressure gauge on a gauge cock, off the pipe on the +v side (FP-DEV-PG). */
 export function pressureGauge(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
-  const d = size(odMm);
-  const f = new Frame(b, x, y, angleDeg);
-  f.line(0, 0, 0, 0.6 * d);
-  f.circle(0, 0.9 * d, 0.3 * d);
-  f.text(0, 0.9 * d, 0.24 * d, 'PG');
+  put(b, 'FP-DEV-PG', x, y, angleDeg, odMm);
 }
 
-/** Eccentric reducer, flat top: large end (odLarge) at -u, small end at +u, centred on (x, y) = large-end axis. */
+/**
+ * Eccentric reducer, flat top: large end (odLarge) at -u, small end at +u, centred on (x, y) = large-end axis.
+ * Drawn to the true pipe diameters (a library block cannot follow arbitrary size pairs); FP-FIT-RED-ECC is the legend symbol.
+ */
 export function eccentricReducer(b: DrawingBuilder, x: number, y: number, angleDeg: number, odLargeMm: number, odSmallMm: number): void {
   const f = new Frame(b, x, y, angleDeg);
   const L = Math.max(odLargeMm, odSmallMm, 20);
@@ -155,43 +113,29 @@ export function eccentricReducer(b: DrawingBuilder, x: number, y: number, angleD
   f.poly([[-L / 2, -R], [-L / 2, R], [L / 2, R], [L / 2, R - odSmallMm]], true);
 }
 
-/** Concentric reducer / increaser: flow enters at -u with odInMm and leaves at +u with odOutMm. */
+/**
+ * Concentric reducer / increaser: flow enters at -u with odInMm and leaves at +u with odOutMm. Drawn to the true pipe
+ * diameters; FP-FIT-RED-CON is the legend symbol.
+ */
 export function concentricReducer(b: DrawingBuilder, x: number, y: number, angleDeg: number, odInMm: number, odOutMm: number): void {
   const f = new Frame(b, x, y, angleDeg);
   const L = Math.max(odInMm, odOutMm, 20);
   f.poly([[-L / 2, -odInMm / 2], [-L / 2, odInMm / 2], [L / 2, odOutMm / 2], [L / 2, -odOutMm / 2]], true);
 }
 
-/** Angle hose valve with handwheel and capped outlet. */
+/** Angle hose valve with handwheel and capped outlet (FP-VLV-HOSE25). */
 export function hoseValve(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
-  const d = size(odMm);
-  const f = new Frame(b, x, y, angleDeg);
-  f.poly([[-0.5 * d, -0.3 * d], [-0.5 * d, 0.3 * d], [0, 0]], true);
-  f.poly([[-0.3 * d, 0.5 * d], [0.3 * d, 0.5 * d], [0, 0]], true);
-  f.line(0, 0.5 * d, 0, 0.8 * d); // outlet
-  f.poly([[-0.2 * d, 0.8 * d], [0.2 * d, 0.8 * d], [0.2 * d, 0.95 * d], [-0.2 * d, 0.95 * d]], true); // cap
-  f.line(0, 0, 0, -0.6 * d); // stem
-  f.line(-0.25 * d, -0.6 * d, 0.25 * d, -0.6 * d); // handwheel
+  put(b, 'FP-VLV-HOSE25', x, y, angleDeg, odMm);
 }
 
-/** Flexible (grooved / bellows) coupling: two short parallel bars joined by sleeve lines. */
+/** Flexible (grooved / bellows) coupling (FP-DEV-FLEX). */
 export function flexibleCoupling(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
-  const d = size(odMm);
-  const f = new Frame(b, x, y, angleDeg);
-  f.line(-0.15 * d, -0.6 * d, -0.15 * d, 0.6 * d);
-  f.line(0.15 * d, -0.6 * d, 0.15 * d, 0.6 * d);
-  f.line(-0.15 * d, 0.5 * d, 0.15 * d, 0.5 * d);
-  f.line(-0.15 * d, -0.5 * d, 0.15 * d, -0.5 * d);
+  put(b, 'FP-DEV-FLEX', x, y, angleDeg, odMm);
 }
 
-/** Ball valve: bow-tie with a solid ball and lever handle. */
+/** Ball valve: bow-tie with a solid ball and lever handle (FP-VLV-BALL). */
 export function ballValve(b: DrawingBuilder, x: number, y: number, angleDeg: number, odMm: number): void {
-  const d = size(odMm);
-  const f = new Frame(b, x, y, angleDeg);
-  bowTie(f, d);
-  f.disc(0, 0, 0.1 * d);
-  f.line(0, 0.1 * d, 0, 0.55 * d);
-  f.line(-0.1 * d, 0.55 * d, 0.35 * d, 0.55 * d);
+  put(b, 'FP-VLV-BALL', x, y, angleDeg, odMm);
 }
 
 // ─────────────────────────────── Plan equipment ───────────────────────────────

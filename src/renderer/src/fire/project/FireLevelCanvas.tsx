@@ -19,6 +19,8 @@ import { feedMainOverlay } from '../../engine/fireProtection/routing/feedMainOve
 import { obstacleOverlay } from '../../engine/fireProtection/routing/obstacleOverlay'
 import { autoRiserPoint } from '../../engine/fireProtection/floor/riserPlacement'
 import { FLOOR_OVERLAY_COLOR } from './floorLayers'
+import { expandInsert } from '../../engine/fireProtection/drawing/symbolLibrary'
+import type { DrawEntity } from '../../engine/fireProtection/drawing/drawingTypes'
 import { findRoomType } from '../../engine/fireProtection/project/roomTypes'
 import {
   pointInPolygon,
@@ -324,16 +326,49 @@ export const FireLevelCanvas: React.FC<{
     }
   }, [project, levelId, stairs.length])
   const overlayShapes = useMemo(() => {
-    const m = new Map<string, { layer: OverlayLayer; dashed: boolean; prims: OverlayPrimitive[] }>()
+    const m = new Map<
+      string,
+      { layer: OverlayLayer; dashed: boolean; prims: OverlayPrimitive[]; symbols: DrawEntity[] }
+    >()
     for (const p of overlay) {
       if (p.kind === 'text') continue
       const key = `${p.layer}|${p.dashed ? 1 : 0}`
-      const g = m.get(key)
-      if (g) g.prims.push(p)
-      else m.set(key, { layer: p.layer, dashed: !!p.dashed, prims: [p] })
+      let g = m.get(key)
+      if (!g) {
+        g = { layer: p.layer, dashed: !!p.dashed, prims: [], symbols: [] }
+        m.set(key, g)
+      }
+      if (p.kind === 'symbol') {
+        // library block expanded to plain entities in level units (scale = metres per symbol unit / metres per level unit)
+        if (p.block && p.center && p.sizeM && mpu > 0) {
+          try {
+            g.symbols.push(
+              ...expandInsert({
+                kind: 'insert',
+                layer: p.layer,
+                block: p.block,
+                x: p.center.x,
+                y: p.center.y,
+                rotationDeg: p.rotationDeg ?? 0,
+                scale: p.sizeM / mpu,
+                attrs: p.attrs ?? {}
+              })
+            )
+          } catch {
+            // unknown block: draw nothing
+          }
+        }
+      } else g.prims.push(p)
     }
     return [...m.entries()]
-  }, [overlay])
+  }, [overlay, mpu])
+  /** Text of the expanded symbols (block text such as FS / PG, and visible attributes), drawn in screen space. */
+  const symbolTexts = useMemo(() => {
+    const out: { layer: OverlayLayer; e: Extract<DrawEntity, { kind: 'text' }> }[] = []
+    for (const [, g] of overlayShapes)
+      for (const e of g.symbols) if (e.kind === 'text') out.push({ layer: g.layer, e })
+    return out
+  }, [overlayShapes])
 
   const containerRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -1255,7 +1290,35 @@ export const FireLevelCanvas: React.FC<{
                         if (p.kind === 'polygon') ctx.closePath()
                       }
                     }
+                    // expanded library symbols (level units, y up like the rest of the level)
+                    for (const e of g.symbols) {
+                      if (e.kind === 'line') {
+                        ctx.moveTo(e.x1, e.y1)
+                        ctx.lineTo(e.x2, e.y2)
+                      } else if (e.kind === 'polyline') {
+                        e.points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)))
+                        if (e.closed) ctx.closePath()
+                      } else if (e.kind === 'circle') {
+                        ctx.moveTo(e.cx + e.r, e.cy)
+                        ctx.arc(e.cx, e.cy, e.r, 0, Math.PI * 2)
+                      } else if (e.kind === 'arc') {
+                        const a0 = (e.startDeg * Math.PI) / 180
+                        let a1 = (e.endDeg * Math.PI) / 180
+                        while (a1 <= a0) a1 += Math.PI * 2
+                        ctx.moveTo(e.cx + e.r * Math.cos(a0), e.cy + e.r * Math.sin(a0))
+                        ctx.arc(e.cx, e.cy, e.r, a0, a1)
+                      }
+                    }
                     ctx.fillStrokeShape(shape)
+                    // solid fills (arrowheads, filled discs) in the layer colour
+                    ctx.setAttr('fillStyle', OVERLAY_COLOR[g.layer])
+                    for (const e of g.symbols) {
+                      if (e.kind !== 'solid') continue
+                      ctx.beginPath()
+                      e.points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)))
+                      ctx.closePath()
+                      ctx.fill()
+                    }
                   }}
                 />
               ))}
@@ -1306,6 +1369,32 @@ export const FireLevelCanvas: React.FC<{
                     text={p.text}
                     fontSize={px}
                     fill={OVERLAY_COLOR[p.layer]}
+                    shadowColor="#000"
+                    shadowBlur={3}
+                    shadowOpacity={0.9}
+                  />
+                )
+              })}
+              {symbolTexts.map(({ layer, e }, i) => {
+                const px = e.height * view.zoom * 1.1
+                if (px < 4 || px > 60) return null
+                const c = toScreen(e.x, e.y)
+                const w = e.text.length * px * 0.62
+                const ox = e.align === 'left' ? 0 : e.align === 'center' ? w / 2 : w
+                return (
+                  <Text
+                    key={`st-${i}`}
+                    listening={false}
+                    x={c.x}
+                    y={c.y}
+                    offsetX={ox}
+                    offsetY={e.vAlign === 'middle' ? px / 2 : px}
+                    rotation={-e.rotationDeg}
+                    width={w}
+                    align={e.align}
+                    text={e.text}
+                    fontSize={px}
+                    fill={OVERLAY_COLOR[layer]}
                     shadowColor="#000"
                     shadowBlur={3}
                     shadowOpacity={0.9}

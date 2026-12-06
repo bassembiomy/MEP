@@ -767,7 +767,6 @@ export interface PipeSegment2D {
 
 export type ValveKind =
   | 'os&y-gate'
-  | 'butterfly'
   | 'check'
   | 'relief'
   | 'circulation-relief'

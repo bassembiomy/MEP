@@ -279,7 +279,7 @@ function boosterSection(result: FireDesignResult): string[] {
       `Bypass BYP-Z${b.zoneIndex} ${formatPipeSize(b.bypassSizeIn)}, zone main HDR-Z${b.zoneIndex} ${formatPipeSize(b.zoneMainSizeIn)}`,
       'Hookups:',
       `   suction: OS&Y gate valve with tamper switch + suction gauge from the lower zone header`,
-      `   discharge: gauge, check valve and butterfly valve per pump, circulation relief valve`,
+      `   discharge: gauge, check valve and OS&Y gate valve per pump, circulation relief valve`,
       `   BYP-Z${b.zoneIndex}: bypass around the set with a check valve and two OS&Y valves (NFPA 20 4.14.4)`,
       `   TST-Z${b.zoneIndex}: flow meter test loop returned to the tank`,
       `   sensing line per controller (two check valves, 3/32" orifice); sequential start - ${b.pumps[0].tag} starts only when the supplying pump is running`,

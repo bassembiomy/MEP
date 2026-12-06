@@ -5,7 +5,7 @@
  * hookup (FDC, ball drip, check valve, feed main, riser isolation valve) and the trim schedule per level.
  * NFPA 13-2019 §16.9, §16.10, §16.11, §16.12.5, §16.14; NFPA 14-2019 §6.3.5.1, §6.4; NFPA 72.
  */
-import { ballValve, butterflyValve, checkValve, gateValve, pressureGauge, reliefValve } from './symbols';
+import { ballValve, checkValve, gateValve, gateValveTS, pressureGauge, reliefValve } from './symbols';
 import { type Ctx, FRAME, PX, PY, drawNotes, drawTable, notesHeight, sheetTitle } from './sheetKit';
 import { prvSymbol } from './sheetStandpipe';
 import type { SystemRiserSheetData } from './sheetSystemRiser';
@@ -56,10 +56,7 @@ export function drawValveDetailsSheet(c: Ctx, data: SystemRiserSheetData): void 
   pipe(50, yA, 440, yA);
   lines(50, 362, TH, ['STANDPIPE / SPRINKLER', 'SUPPLY RISER'], 'center');
   // 1 control valve with tamper switch
-  butterflyValve(b, X(105), Y(yA), 0, 12 * S);
-  rect('FP-ELEC', 101, yA + 12.5, 8, 5);
-  tx(105, yA + 15, 1.8, 'TS', 'center');
-  ln('FP-ELEC', 105, yA + 8.4, 105, yA + 12.5);
+  gateValveTS(b, X(105), Y(yA), 0, 12 * S);
   // 2 waterflow switch (vane type)
   rect('FP-ELEC', 164, yA + 3, 12, 8);
   tx(170, yA + 7, 2.0, 'FS', 'center');
@@ -99,17 +96,14 @@ export function drawValveDetailsSheet(c: Ctx, data: SystemRiserSheetData): void 
   tx(105, yA - 12, TH, `${fmt(feedIn)}`, 'center');
   tx(170, yA - 12, TH, `${fmt(feedIn)}`, 'center');
   tx(235, yA - 12, TH, 'SYSTEM SIDE', 'center');
-  lines(105, yA - 20, 2.0, ['SUPERVISED BUTTERFLY', 'OR OS&Y VALVE'], 'center');
+  lines(105, yA - 20, 2.0, ['SUPERVISED OS&Y', 'GATE VALVE + TS'], 'center');
 
   // ──────────────────────────── B: PRV / relief variant ────────────────────────────
   heading(28, 322, 'B  ASSEMBLY WITH PRESSURE-REGULATING VALVE AND RELIEF VALVE', `WHERE STATIC EXCEEDS 175 PSI: PRV SET 165 PSI, 1/2" RELIEF VALVE SET 175 PSI, GAUGES BOTH SIDES (NFPA 13 SEC. 16.11)${hasPrv ? '' : ' (VARIANT)'}`);
   const yB = 238;
   pipe(50, 160, 50, yB);
   pipe(50, yB, 440, yB);
-  butterflyValve(b, X(85), Y(yB), 0, 12 * S);
-  rect('FP-ELEC', 81, yB + 12.5, 8, 5);
-  tx(85, yB + 15, 1.8, 'TS', 'center');
-  ln('FP-ELEC', 85, yB + 8.4, 85, yB + 12.5);
+  gateValveTS(b, X(85), Y(yB), 0, 12 * S);
   pressureGauge(b, X(130), Y(yB), 0, 12 * S);
   prvSymbol(b, X(180), Y(yB), 12 * S);
   pressureGauge(b, X(230), Y(yB), 0, 12 * S);
@@ -195,7 +189,7 @@ export function drawValveDetailsSheet(c: Ctx, data: SystemRiserSheetData): void 
   ln('FP-ANNO', 553, yF + 16, 553, yF + 2);
   lines(610, yF + 24, TH, ['CHECK VALVE', 'CV-FDC'], 'center');
   ln('FP-ANNO', 610, yF + 17, 610, yF + 7);
-  lines(745, yM - 20, TH, ['RISER ISOLATION VALVE', 'RIV-<ST> (OS&Y OR BUTTERFLY,', 'SUPERVISED OPEN)'], 'center');
+  lines(745, yM - 20, TH, ['RISER ISOLATION VALVE', 'RIV-<ST> (OS&Y GATE,', 'SUPERVISED OPEN)'], 'center');
   tx(x0C + 2, yM + 6, TH, `FEED MAIN ${fmt(mainIn)} FROM PUMP ROOM`, 'left');
   tx(661, yF + 6, TH, `FDC LINE ${fmt(fdcIn)}`, 'center');
   lines(697, yM + 18, 2.0, ['TIE TO FEED MAIN', '(UPSTREAM OF THE', 'RISER ISOLATION VALVE)'], 'left');

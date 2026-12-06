@@ -79,7 +79,7 @@ function check(input: FireDesignInput, label: string): void {
   // containment + DXF
   const frames = d.sheets.map(frame);
   for (const e of d.entities) {
-    const pts: [number, number][] = e.kind === 'line' ? [[e.x1, e.y1], [e.x2, e.y2]] : e.kind === 'circle' || e.kind === 'arc' ? [[e.cx - e.r, e.cy - e.r], [e.cx + e.r, e.cy + e.r]] : e.kind === 'text' ? [[e.x, e.y]] : e.points;
+    const pts: [number, number][] = e.kind === 'line' ? [[e.x1, e.y1], [e.x2, e.y2]] : e.kind === 'circle' || e.kind === 'arc' ? [[e.cx - e.r, e.cy - e.r], [e.cx + e.r, e.cy + e.r]] : e.kind === 'text' ? [[e.x, e.y]] : e.kind === 'insert' ? (([bb]) => [[bb.minX, bb.minY], [bb.maxX, bb.maxY]] as [number, number][])([entitiesBBox([e])]) : e.points;
     assert(frames.some((f) => pts.every(([x, y]) => x >= f.x0 - 1 && x <= f.x1 + 1 && y >= f.y0 - 1 && y <= f.y1 + 1)), `${label}: entity inside a frame`);
   }
   assert(writeDxf(d).includes('AC1009'), `${label}: DXF`);

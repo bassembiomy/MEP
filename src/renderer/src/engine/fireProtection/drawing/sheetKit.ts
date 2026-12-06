@@ -2,18 +2,18 @@
  * Shared helpers for the FP-101 … FP-105 sheet generators: paper-space mapping, text/tag collision
  * avoidance (Placer), auto-sized tables, wrapped note blocks, wall segmentation and the symbol legend.
  */
-import type { DrawingBuilder } from './drawingBuilder';
+import { type DrawingBuilder, entitiesBBox } from './drawingBuilder';
 import type { SheetInfo, TextAlign, TextVAlign } from './drawingTypes';
 import type { FireDesignResult } from '../fpTypes';
 import {
   ballValve,
-  butterflyValve,
   checkValve,
   concentricReducer,
   eccentricReducer,
   flexibleCoupling,
   flowMeter,
   gateValve,
+  gateValveTS,
   hoseValve,
   pressureGauge,
   reliefValve
@@ -78,6 +78,17 @@ export class Placer {
 
   setBounds(b: Box): void {
     this.bounds = b;
+  }
+
+  /**
+   * Register the footprint of a block insert (its geometry plus the attributes that will be visible) as an obstacle and
+   * return the box. Scale defaults to the sheet scale, like DrawingBuilder.insert.
+   */
+  addInsert(block: string, x: number, y: number, rotationDeg = 0, attrs: Record<string, string> = {}, scale: number = this.c.sheet.scale, soft = false): Box {
+    const bb = entitiesBBox([{ kind: 'insert', layer: 'FP-VALV', block, x, y, rotationDeg, scale, attrs }]);
+    const box: Box = { x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY };
+    (soft ? this.soft : this.hard).push(box);
+    return box;
   }
 
   addHard(b: Box): void {
@@ -493,7 +504,7 @@ export function drawSymbolLegend(c: Ctx, xP: number, yTopP: number, colW = 100):
   const Y = (v: number): number => PY(c, v);
   const items: [string, (x: number, y: number, d: number) => void][] = [
     ['OS&Y GATE VALVE (SUPERVISED OPEN)', (x, y, d) => gateValve(b, x, y, 0, d)],
-    ['BUTTERFLY VALVE (SUPERVISED)', (x, y, d) => butterflyValve(b, x, y, 0, d)],
+    ['OS&Y GATE VALVE WITH TAMPER SWITCH', (x, y, d) => gateValveTS(b, x, y, 0, d)],
     ['SWING CHECK VALVE', (x, y, d) => checkValve(b, x, y, 0, d)],
     ['PRESSURE RELIEF VALVE', (x, y, d) => reliefValve(b, x, y, 0, d)],
     ['FLOW METER (TEST LINE)', (x, y, d) => flowMeter(b, x, y, 0, d)],

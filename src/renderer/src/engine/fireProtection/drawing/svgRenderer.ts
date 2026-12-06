@@ -1,5 +1,6 @@
 /** SVG preview renderer — same Drawing model as the DXF writer (what you see = what is exported). */
 import { entitiesBBox } from './drawingBuilder';
+import { expandInsert } from './symbolLibrary';
 import type { Drawing, DrawEntity, LayerDef, Linetype } from './drawingTypes';
 
 export interface SvgOptions {
@@ -107,6 +108,8 @@ function decodeText(t: string): string {
 
 function entitySvg(e: DrawEntity, color: string): string {
   switch (e.kind) {
+    case 'insert':
+      return e.block ? expandInsert(e).map((q) => entitySvg(q, color)).join('') : '';
     case 'line':
       return `<line x1="${n(e.x1)}" y1="${n(-e.y1)}" x2="${n(e.x2)}" y2="${n(-e.y2)}"/>`;
     case 'polyline': {
@@ -178,14 +181,16 @@ export function renderSvg(drawing: Drawing, opts: SvgOptions = {}): string {
 
   const layers: LayerDef[] = drawing.layers.slice();
   const names = new Set(layers.map((l) => l.name));
-  for (const e of drawing.entities) {
+  // inserts are drawn as their expanded geometry (blocks are expanded on the fly: what the preview shows is what AutoCAD shows)
+  const drawn = drawing.entities.flatMap((e): DrawEntity[] => (e.kind === 'insert' ? expandInsert(e) : [e]));
+  for (const e of drawn) {
     if (!names.has(e.layer)) {
       names.add(e.layer);
       layers.push({ name: e.layer, color: 7, linetype: 'CONTINUOUS', lineweightMm: 0.25, description: '' });
     }
   }
   for (const l of layers) {
-    const ents = drawing.entities.filter((e) => e.layer === l.name);
+    const ents = drawn.filter((e) => e.layer === l.name);
     if (ents.length === 0) continue;
     const color = aciColor(l.color, dark);
     const dash = DASH[l.linetype].map((d) => n(d * scale * 0.5)).join(' ');

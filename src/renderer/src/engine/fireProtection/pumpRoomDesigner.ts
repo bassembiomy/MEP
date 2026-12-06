@@ -29,7 +29,6 @@ import {
 import { velocityFps } from './hydraulics';
 import { NEMA_MOTOR_HP } from './standards/nfpa20';
 import {
-  butterflyValveLengthMm,
   checkValveLengthMm,
   gateValveLengthMm,
   internalDiameterIn,
@@ -143,11 +142,11 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   const gateLen = gateValveLengthMm(maxSuctionIn);
   const xPadW = ceilN(300 + gateLen + suctionRun + odSmax, 10);
   const nozzleX = xPadW + PAD_MARGIN;
-  const dischargeChain = odD + 200 + checkValveLengthMm(dischargeIn) + 150 + butterflyValveLengthMm(dischargeIn) + 300;
+  const dischargeChain = odD + 200 + checkValveLengthMm(dischargeIn) + 150 + gateValveLengthMm(dischargeIn) + 300;
 
   const skids = allPumps.map(skidSize);
   const dischargeX = skids.map((s) => nozzleX + s.wid);
-  const chainOf = (dIn: number): number => outsideDiameterMm(dIn) + 200 + checkValveLengthMm(dIn) + 150 + butterflyValveLengthMm(dIn) + 300;
+  const chainOf = (dIn: number): number => outsideDiameterMm(dIn) + 200 + checkValveLengthMm(dIn) + 150 + gateValveLengthMm(dIn) + 300;
   const bpChain = bpList.length ? Math.max(...bpList.map((q) => chainOf(q.sizes.dischargeIn))) : 0;
 
   // ── Y chain: corridor, [pump pad + 1200]..., jockey row, [1000, fuel row], 1000 ──
@@ -336,7 +335,7 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     valves.push({ tag: `V-${String(vn).padStart(2, '0')}`, kind, sizeIn, x: Math.round(x), y: Math.round(y), angleDeg, service });
   };
   const checkX: number[] = [];
-  const bflyX: number[] = [];
+  const dischX: number[] = [];
   const addPumpValves = (p: FirePumpSelection, i: number): void => {
     const y = nozzleY[i];
     const sIn = p.sizes.suctionIn;
@@ -355,17 +354,17 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     if (p.circulationReliefIn !== null) addValve('circulation-relief', p.circulationReliefIn, dx + odd + 100, y - 300, 90, 'discharge');
     const chk = checkValveLengthMm(dIn);
     checkX.push(dx + odd + 200 + chk / 2);
-    bflyX.push(dx + odd + 200 + chk + 150 + butterflyValveLengthMm(dIn) / 2);
+    dischX.push(dx + odd + 200 + chk + 150 + gateValveLengthMm(dIn) / 2);
     addValve('check', dIn, checkX[i], y, 0, 'discharge');
-    addValve('butterfly', dIn, bflyX[i], y, 0, 'discharge');
+    addValve('os&y-gate', dIn, dischX[i], y, 0, 'discharge');
   };
   main.forEach(addPumpValves);
   if (pumps.mainReliefValve.required) addValve('relief', pumps.mainReliefValve.sizeIn, headerX - 350, 1400, 180, 'relief');
-  addValve('butterfly', dischargeIn, headerX, jockeyY + (nJ > 1 ? 1000 : 600), 90, 'discharge');
-  addValve('butterfly', pumps.flowMeterIn, headerX - 350, 600, 180, 'test');
+  addValve('os&y-gate', dischargeIn, headerX, jockeyY + (nJ > 1 ? 1000 : 600), 90, 'discharge');
+  addValve('os&y-gate', pumps.flowMeterIn, headerX - 350, 600, 180, 'test');
   addValve('flow-meter', pumps.flowMeterIn, headerX - 1100, 600, 180, 'test');
-  addValve('butterfly', pumps.flowMeterIn, headerX - 1900, 600, 180, 'test');
-  addValve('butterfly', pumps.testHeaderIn, headerX - 1500, 300, 90, 'test');
+  addValve('os&y-gate', pumps.flowMeterIn, headerX - 1900, 600, 180, 'test');
+  addValve('os&y-gate', pumps.testHeaderIn, headerX - 1500, 300, 90, 'test');
   for (let k = 0; k < pumps.testHeaderHoseValves; k++) {
     const dx = (k - (pumps.testHeaderHoseValves - 1) / 2) * 300;
     addValve('hose-valve', 2.5, headerX - 1500 + dx, -wallN, 90, 'test');
@@ -406,9 +405,9 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     addValve('os&y-gate', bIn, x3, bypassY[j], 0, 'discharge');
     // zone flow-meter test loop TST-Zi back to the tank
     const mIn = b.pumps[0].sizes.meterDeviceIn;
-    addValve('butterfly', mIn, 1900, testY[j], 180, 'test');
+    addValve('os&y-gate', mIn, 1900, testY[j], 180, 'test');
     addValve('flow-meter', mIn, 1200, testY[j], 180, 'test');
-    addValve('butterfly', mIn, 500, testY[j], 180, 'test');
+    addValve('os&y-gate', mIn, 500, testY[j], 180, 'test');
   });
 
   // ── Pipes ──
@@ -481,7 +480,7 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
         ? [zoneX[zone] - 300, zoneJockeyY[zone]]
         : isJockey
           ? [headerX - 300, jockeyHdrY(idx)]
-          : [(checkX[idx] + bflyX[idx]) / 2, nozzleY[idx]];
+          : [(checkX[idx] + dischX[idx]) / 2, nozzleY[idx]];
     const pts = routeSensingLine(tap, ctrlRects[i]);
     const checkPts = [pointAlong(pts, 300), pointAlong(pts, 1800)];
     sensingLines.push({
@@ -673,13 +672,13 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
     status: worst.run >= worst.need - 1e-6 ? 'pass' : 'fail',
     detail: `Straight run between suction gate valve and eccentric reducer = ${worst.run.toFixed(0)} mm vs 10 × OD ${odS.toFixed(1)} mm = ${worst.need.toFixed(0)} mm`
   });
-  const bflySuction = valves.some((v) => v.kind === 'butterfly' && v.service === 'suction');
+  const suctionGates = valves.filter((v) => v.kind === 'os&y-gate' && v.service === 'suction').length;
   checks.push({
-    id: 'no-butterfly-on-suction',
-    title: 'OS&Y gate valve (not butterfly) on pump suction',
+    id: 'osy-valve-on-suction',
+    title: 'OS&Y gate valve on pump suction',
     reference: 'NFPA 20-2019 §4.14.5 (suction valves); IBC 2021 §913.4',
-    status: bflySuction ? 'fail' : 'pass',
-    detail: `${valves.filter((v) => v.kind === 'os&y-gate' && v.service === 'suction').length} OS&Y gate valve(s) with tamper switch on suction; no butterfly valve on suction`
+    status: suctionGates >= main.length ? 'pass' : 'fail',
+    detail: `${suctionGates} OS&Y gate valve(s) with tamper switch on suction, one per main pump; OS&Y gate valves are used for every isolating valve (suction, discharge, test and bypass)`
   });
   checks.push({
     id: 'room-rating',

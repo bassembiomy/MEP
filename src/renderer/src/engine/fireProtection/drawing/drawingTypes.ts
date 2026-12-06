@@ -1,6 +1,6 @@
 /**
  * Format-neutral 2D drawing model. One model → two serializers:
- *   - dxfWriter.ts  : AutoCAD R12 (AC1009) ASCII DXF, millimetre model space
+ *   - dxfWriter.ts  : AutoCAD ASCII DXF, millimetre model space
  *   - svgRenderer.ts: SVG preview used in the application (what you see = what is exported)
  *
  * Coordinates: model space millimetres, +x right, +y up (CAD convention).
@@ -40,7 +40,53 @@ export type DrawEntity =
       vAlign: TextVAlign;
     }
   /** Filled triangle / quadrilateral (arrowheads, filled symbols). 3 or 4 points, in drawing order. */
-  | { kind: 'solid'; layer: string; points: [number, number][] };
+  | { kind: 'solid'; layer: string; points: [number, number][] }
+  /**
+   * Block insert (AutoCAD INSERT with ATTRIBs). The block is a SymbolDef from symbolLibrary.ts: unit geometry where
+   * 1 unit = 1 paper mm, x along the pipe, origin on the pipe centreline. `scale` is uniform; `attrs` maps attribute tags
+   * (TAG, SIZE, MODEL, REMARKS, ...) to their values; rotation is counter-clockwise in degrees.
+   */
+  | { kind: 'insert'; layer: string; block: string; x: number; y: number; rotationDeg: number; scale: number; attrs: Record<string, string> };
+
+/** Connection point of a symbol, in block units. `dirDeg` points from the symbol outwards, towards the connecting pipe. */
+export interface SymbolPort {
+  x: number;
+  y: number;
+  dirDeg: number;
+}
+
+export interface SymbolAttribute {
+  tag: string;
+  prompt: string;
+  /** Anchor in block units. */
+  x: number;
+  y: number;
+  /** Text height in block units (paper mm at scale 1). */
+  height: number;
+  visible: boolean;
+  /** Horizontal justification about the anchor (middle vertically). Default 'left'. */
+  align?: 'left' | 'center';
+}
+
+export type SymbolCategory = 'head' | 'valve' | 'device' | 'fitting' | 'equipment' | 'annotation';
+
+/** Library symbol = AutoCAD block definition. */
+export interface SymbolDef {
+  /** AutoCAD block name, e.g. 'FP-VLV-OSY-TS'. */
+  name: string;
+  category: SymbolCategory;
+  /** Legend text, e.g. 'OS&Y GATE VALVE WITH TAMPER SWITCH'. */
+  label: string;
+  /** Standard reference, e.g. 'NFPA 170 / NFPA 13 §16.9'. */
+  reference: string;
+  /** Unit block; entities are on layer '0' and take the layer of the insert. No nested inserts. */
+  geometry: DrawEntity[];
+  /** Pipe connection points. In-line items: [-L/2, 0] and [L/2, 0]. Side items (angle valves, stubs): the inlet. */
+  ports: SymbolPort[];
+  /** Secondary connections that are not on the pipe axis (drain / hose / discharge outlets). */
+  outlets?: SymbolPort[];
+  attributes: SymbolAttribute[];
+}
 
 export interface SheetInfo {
   number: string; // FP-101
@@ -60,6 +106,8 @@ export interface Drawing {
   layers: LayerDef[];
   entities: DrawEntity[];
   sheets: SheetInfo[];
+  /** Definitions of every block used by an `insert` entity (filled by DrawingBuilder.build). */
+  blocks?: SymbolDef[];
 }
 
 export interface BBox {

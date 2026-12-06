@@ -76,7 +76,6 @@ export function formatPipeSize(nominalIn: number): string {
 
 const GATE_MM: Record<number, number> = { 2: 178, 2.5: 190, 3: 203, 4: 229, 5: 254, 6: 267, 8: 292, 10: 330, 12: 356, 14: 381, 16: 406 };
 const CHECK_MM: Record<number, number> = { 2: 203, 2.5: 216, 3: 241, 4: 292, 5: 330, 6: 356, 8: 495, 10: 622, 12: 698, 14: 787, 16: 864 };
-const BFLY_MM: Record<number, number> = { 2: 43, 2.5: 46, 3: 46, 4: 52, 5: 56, 6: 56, 8: 60, 10: 68, 12: 78, 14: 92, 16: 102 };
 
 function lookupMm(table: Record<number, number>, nominalIn: number): number {
   const key = Math.max(2, nominalIn);
@@ -95,7 +94,3 @@ export function checkValveLengthMm(nominalIn: number): number {
   return lookupMm(CHECK_MM, nominalIn);
 }
 
-/** Butterfly valve face-to-face length, mm (class 125/150 wafer/lug); sizes < 2" use 2". */
-export function butterflyValveLengthMm(nominalIn: number): number {
-  return lookupMm(BFLY_MM, nominalIn);
-}

@@ -23,6 +23,10 @@ function entityPoints(e: DrawEntity): [number, number][] {
       const w = e.height * 0.6 * e.text.length;
       return [[e.x - w, e.y - e.height], [e.x + w, e.y + e.height]];
     }
+    case 'insert': {
+      const bb = entitiesBBox([e]);
+      return [[bb.minX, bb.minY], [bb.maxX, bb.maxY]];
+    }
   }
 }
 const frameOf = (s: SheetInfo) => ({ x0: s.originX, y0: s.originY, x1: s.originX + s.paperWidthMm * s.scale, y1: s.originY + s.paperHeightMm * s.scale });
@@ -89,7 +93,7 @@ const drawing = generateFireDrawings(result);
   const texts = drawing.entities.filter((e): e is Extract<DrawEntity, { kind: 'text' }> => e.kind === 'text').map((e) => e.text);
   const all = texts.join('\n').toUpperCase();
   const has = (s: string): boolean => all.includes(s.toUpperCase());
-  for (const s of ['FP-1', 'FP-2', 'JP-1', 'FPC-1', 'FPC-2', 'JPC-1', 'SECTION A-A', 'SECTION B-B', 'SUMP', 'ANTI-VORTEX', 'TWL', 'LWL', 'OVERFLOW', 'TRENCH', 'FLOW METER', 'TEST HEADER', 'RELIEF', 'OS&Y', 'ECCENTRIC REDUCER', 'CHECK', 'BUTTERFLY', 'JOCKEY', 'DIESEL', 'ELECTRIC', 'FUEL', 'NFPA 20', 'NFPA 22', 'NFPA 13', 'IBC', 'IPC', 'UPC', 'GENERAL NOTES', 'LEGEND', '1%']) {
+  for (const s of ['FP-1', 'FP-2', 'JP-1', 'FPC-1', 'FPC-2', 'JPC-1', 'SECTION A-A', 'SECTION B-B', 'SUMP', 'ANTI-VORTEX', 'TWL', 'LWL', 'OVERFLOW', 'TRENCH', 'FLOW METER', 'TEST HEADER', 'RELIEF', 'OS&Y', 'ECCENTRIC REDUCER', 'CHECK', 'JOCKEY', 'DIESEL', 'ELECTRIC', 'FUEL', 'NFPA 20', 'NFPA 22', 'NFPA 13', 'IBC', 'IPC', 'UPC', 'GENERAL NOTES', 'LEGEND', '1%']) {
     assert(has(s), `drawing text contains "${s}"`);
   }
   for (const s of drawing.sheets) assert(texts.includes(s.number), `title block number ${s.number}`);

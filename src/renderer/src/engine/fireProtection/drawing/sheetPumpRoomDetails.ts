@@ -4,7 +4,7 @@
  * (1:10 or 1:20) on the 1:20 sheet; every dimension carries the TRUE value (override text).
  */
 import { formatPipeSize } from '../standards/pipeData';
-import { ballValve, butterflyValve, checkValve, gateValve, pressureGauge } from './symbols';
+import { ballValve, checkValve, gateValve, pressureGauge } from './symbols';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, dimBoxes, drawNotes, drawTag, textWidth } from './sheetKit';
 import { odOf, westWallMm } from './sheetGeom';
 
@@ -378,7 +378,7 @@ export function drawPumpRoomDetailsSheet(c: Ctx): void {
     // discharge pipe with check valve, tap and isolation valve
     sk.pipe('FP-PIPE-DISC', [[-300, 0], [2700, 0]], dOd, true);
     checkValve(b, sk.m(0, 0)[0], sk.m(0, 0)[1], 0, sym * sk.f);
-    butterflyValve(b, sk.m(1900, 0)[0], sk.m(1900, 0)[1], 0, sym * sk.f);
+    gateValve(b, sk.m(1900, 0)[0], sk.m(1900, 0)[1], 0, sym * sk.f);
     sk.text(0, -420, 2.2, 'DISCHARGE CHECK VALVE', { align: 'center' });
     sk.text(1900, -420, 2.2, 'DISCHARGE ISOLATION VALVE', { align: 'center' });
     sk.reg(-300, -dOd / 2 - 20, 2700, dOd / 2 + 20);
