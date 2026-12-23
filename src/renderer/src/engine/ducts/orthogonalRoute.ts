@@ -12,11 +12,11 @@ export interface RouteSection {
   offAxis: number;
 }
 
-/** `minBranch`: a terminal closer than this to the main duct sits on it. All in drawing units. */
-export function routeOrthogonalSupply(unit: { x: number; y: number }, terminals: readonly RouteTerminal[], minBranch = 4): RouteSection[] {
+/** `axis`: direction of the main duct, else the longer reach. `minBranch`: a terminal closer than this to the main duct sits on it. All in drawing units. */
+export function routeOrthogonalSupply(unit: { x: number; y: number }, terminals: readonly RouteTerminal[], minBranch = 4, axis?: 'x' | 'y'): RouteSection[] {
   const u = { x: Math.round(unit.x), y: Math.round(unit.y) };
   const reach = (k: 'x' | 'y'): number => Math.max(0, ...terminals.map((d) => Math.abs(d[k] - u[k])));
-  const main: 'x' | 'y' = reach('x') >= reach('y') ? 'x' : 'y';
+  const main: 'x' | 'y' = axis ?? (reach('x') >= reach('y') ? 'x' : 'y');
   const cross = main === 'x' ? 'y' : 'x';
   const at = (along: number, off: number): [number, number] => (main === 'x' ? [u.x + along, u.y + off] : [u.x + off, u.y + along]);
   const flow = (list: readonly RouteTerminal[]): number => list.reduce((sum, t) => sum + t.cfm, 0);

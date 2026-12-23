@@ -5,6 +5,9 @@ import { calculateZoneLoad, DEFAULT_SHGC, SIDES, zoneLoadInIp } from '../engine/
 import { flowUnit } from '../engine/units';
 import { placeDiffusers } from '../engine/diffuserPlacer';
 import { routeDucts } from '../engine/ductRouter';
+import { keepLayout, ownership, reroute } from '../engine/hvacEdit/moveParts';
+import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
+import { outdoorUnitsOutside } from '../engine/hvacDrawing/components';
 import { calculateOptimalOutdoorUnitPos, calculateOptimalIndoorUnitPos } from '../engine/geometry';
 import { getCatalogSizingForZone } from '../engine/systemDesigner';
 import { STANDARD_DUCT_TYPES } from '../engine/hvacCatalogs';
@@ -27,7 +30,7 @@ import {
 import { DuctLocationCategory } from '../engine/types';
 
 export const ZonePropertiesPanel: React.FC = () => {
-  const { selectedZoneId, zones, updateZone, project, dxfEntities, loadedCatalogs } = useProjectStore();
+  const { selectedZoneId, zones, updateZone, recordUndo, project, dxfEntities, loadedCatalogs } = useProjectStore();
 
   const selectedZone = zones.find((z) => z.id === selectedZoneId);
 
@@ -86,6 +89,9 @@ export const ZonePropertiesPanel: React.FC = () => {
     'trunk',
     isEnhanced
   );
+
+  // the same route as after moving a part by hand
+  const squared = (z: Zone): DuctSegment[] => (z.isDuctLocked ? z.ducts : reroute(z, project, ownership(z, project), [0]).ducts);
 
   const handleOptimizePlacement = () => {
     const optOdu = calculateOptimalOutdoorUnitPos(selectedZone.points, zones, dxfEntities);
@@ -161,11 +167,15 @@ export const ZonePropertiesPanel: React.FC = () => {
       finalDucts = isDucted ? selectedZone.ducts : [];
     }
 
+    recordUndo(zones, 'Auto-layout');
     updateZone(selectedZone.id, {
+      manualLayout: undefined,
       unitPos: optIu,
+      unitPositions: undefined,
       outdoorUnitPos: optOdu,
+      outdoorUnitPositions: undefined,
       diffusers,
-      ducts: finalDucts,
+      ducts: squared({ ...selectedZone, unitPos: optIu, unitPositions: undefined, diffusers, ducts: finalDucts }),
       catalogQty: sizing.qty,
       catalogModel: sizing.model,
       catalogEsp: sizing.esp,
@@ -175,6 +185,8 @@ export const ZonePropertiesPanel: React.FC = () => {
   };
 
   const handleUpdate = (field: keyof Zone, value: any) => {
+    // a name or a lock changes nothing in the design
+    if (field === 'name' || field === 'isEquipmentLocked' || field === 'isDuctLocked' || field === 'isDiffusersLocked') return updateZone(selectedZone.id, { [field]: value });
     let updatedZone: Zone = {
       ...selectedZone,
       [field]: value
@@ -200,6 +212,20 @@ export const ZonePropertiesPanel: React.FC = () => {
       newLoads.supplyCfm,
       loadedCatalogs
     );
+
+    // parts placed by hand stay where they are; rooms designed with several units are designed again as a whole
+    if (field !== 'systemType' && updatedZone.diffusers.length > 0) {
+      if (updatedZone.manualLayout) {
+        const before = zoneLoadInIp(calculateZoneLoad(selectedZone, project), project.units).supplyCfm;
+        const fixed = updatedZone.isDuctLocked || updatedZone.isDiffusersLocked;
+        return updateZone(selectedZone.id, fixed ? updatedZone : keepLayout(updatedZone, project, before, newLoads.supplyCfm));
+      }
+      if (updatedZone.unitPositions?.length && updatedZone.ducts.length > 0) {
+        if (updatedZone.isEquipmentLocked || updatedZone.isDuctLocked || updatedZone.isDiffusersLocked) return updateZone(selectedZone.id, updatedZone);
+        const next = { ...updatedZone, ...designAirDistributionForZone(updatedZone, project).payload };
+        return updateZone(selectedZone.id, outdoorUnitsOutside(zones.map((z) => (z.id === next.id ? next : z)), new Set([next.id]), project).find((z) => z.id === next.id)!);
+      }
+    }
 
     const isSystemDucted =
       updatedZone.systemType === 'concealed' ||
@@ -288,10 +314,13 @@ export const ZonePropertiesPanel: React.FC = () => {
 
     updateZone(selectedZone.id, {
       ...updatedZone,
+      manualLayout: undefined,
       diffusers,
-      ducts: finalDucts,
+      ducts: squared({ ...updatedZone, unitPos: finalUnitPos, unitPositions: undefined, diffusers, ducts: finalDucts }),
       unitPos: finalUnitPos,
+      unitPositions: undefined,
       outdoorUnitPos: finalOutdoorUnitPos,
+      outdoorUnitPositions: undefined,
       catalogQty: sizing.qty,
       catalogModel: sizing.model,
       catalogEsp: sizing.esp

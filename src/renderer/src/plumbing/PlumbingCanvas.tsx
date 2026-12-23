@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { usePlumbingStore } from '../store/plumbingStore'
 import { FIXTURES } from '../engine/plumbing/codes'
 import { buildingBox, chamberPoints, insertChamber, plantPoint, sewerPoint } from '../engine/plumbing/drainage'
@@ -7,9 +7,11 @@ import { drawPipes, odOfLabel, type PipeLine } from '../engine/pipes/pipeGeometr
 import type { Fixture, FloorPipe, PlUnderlay, Point } from '../engine/plumbing/plTypes'
 import { snapToWall, visible, wallSegments } from '../engine/plumbing/wallSnap'
 import { FixtureGlyph } from './FixtureGlyph'
+import { usePlumbingMove } from './usePlumbingMove'
 
 const COLORS = { cold: '#38bdf8', hot: '#f87171', return: '#fb923c', drain: '#a3a34a', garage: '#a3a34a' } as const
 export const PIPE_COLORS = COLORS
+const ARROWS: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }
 
 const Plan = React.memo(({ u }: { u: PlUnderlay }): React.JSX.Element => {
   const { path, texts } = useMemo(() => {
@@ -34,7 +36,7 @@ const Plan = React.memo(({ u }: { u: PlUnderlay }): React.JSX.Element => {
 })
 Plan.displayName = 'Plan'
 
-type Drag = { mode: 'pan'; sx: number; sy: number; vx: number; vy: number } | { mode: 'move'; from: Point; ids: string[] } | { mode: 'box'; from: Point }
+type Drag = { mode: 'pan'; sx: number; sy: number; vx: number; vy: number } | { mode: 'move' } | { mode: 'box'; from: Point }
 
 /** Pipes of one service with their fittings: at the real diameter once that is a few pixels wide. */
 const PipePaths = ({ pipes, drain, color, perPx }: { pipes: FloorPipe[]; drain: boolean; color: string; perPx: number }): React.JSX.Element => {
@@ -51,9 +53,14 @@ const PipePaths = ({ pipes, drain, color, perPx }: { pipes: FloorPipe[]; drain: 
 
 export const PlumbingCanvas: React.FC = () => {
   const s = usePlumbingStore()
-  const { project, design, tool, selection, change, setSelection } = s
+  const { tool, selection, change, setSelection } = s
+  const underlay = s.project.levels.find((l) => l.id === s.activeLevelId)!.underlay
+  const walls = useMemo(() => wallSegments(underlay), [underlay])
+  const move = usePlumbingMove(s.activeLevelId, walls)
+  const [note, setNote] = useState('')
+  // during a drag: the project with the parts at their new place, and its design
+  const { project, design } = move.state ?? s
   const level = project.levels.find((l) => l.id === s.activeLevelId)!
-  const walls = useMemo(() => wallSegments(level.underlay), [level.underlay])
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 900, h: 560 })
   const [view, setView] = useState({ x: -3, y: -3, k: 26 })
@@ -92,6 +99,8 @@ export const PlumbingCanvas: React.FC = () => {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setAlignFrom(null); setTurn(0) }, [tool])
 
+  const moveRef = useRef(move)
+  useLayoutEffect(() => { moveRef.current = move })
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return
@@ -100,7 +109,13 @@ export const PlumbingCanvas: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) st.redo(); else st.undo() }
       else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); st.redo() }
       else if (e.ctrlKey || e.metaKey) return
-      else if (k === 'escape') st.setTool({ kind: 'select' })
+      else if (k === 'escape') {
+        if (moveRef.current.active()) { moveRef.current.cancel(); setDrag(null) } else st.setTool({ kind: 'select' })
+      } else if (ARROWS[k] && st.selection.length) {
+        e.preventDefault()
+        const n = e.shiftKey ? 0.5 : 0.05
+        setNote(moveRef.current.nudge(st.selection, { x: ARROWS[k][0] * n, y: ARROWS[k][1] * n }) ?? '')
+      }
       else if (k === 'delete' || k === 'backspace') st.removeSelected()
       else if (k === 'r') {
         if (st.selection.length) {
@@ -176,22 +191,11 @@ export const PlumbingCanvas: React.FC = () => {
     }
   }
 
-  const moved = (ids: string[], dx: number, dy: number): void => {
-    const m = <T extends Point & { id: string }>(q: T): T => (ids.includes(q.id) ? { ...q, x: Math.round((q.x + dx) * 1000) / 1000, y: Math.round((q.y + dy) * 1000) / 1000 } : q)
-    change((p) => {
-      const site = { ...p.site }
-      if (ids.some((id) => chamberPoints(p).some((c) => c.id === id))) site.chambers = chamberPoints(p).map(m).map((c) => ({ ...c, id: c.id.startsWith('auto-') ? plId() : c.id }))
-      for (const k of ['sewer', 'groundTank', 'roofTank', 'sump'] as const) {
-        const at = k === 'sewer' ? sewerPoint(p) : plantPoint(p, k)
-        if (ids.includes(k)) site[k] = { x: at.x + dx, y: at.y + dy }
-      }
-      return { ...p, shafts: p.shafts.map(m), site, levels: p.levels.map((l) => (l.id === level.id ? { ...l, fixtures: l.fixtures.map(m), guides: l.guides.map(m) } : l)) }
-    })
-  }
-
   const onDown = (e: React.PointerEvent): void => {
     (document.activeElement as HTMLElement | null)?.blur?.()
+    setNote('')
     const p = toModel(e)
+    if (tool.kind === 'select' || e.button) e.currentTarget.setPointerCapture(e.pointerId)
     if (e.button === 1 || e.button === 2) return setDrag({ mode: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y })
     if (tool.kind !== 'select') return place(p)
     const id = hit(p)
@@ -202,17 +206,18 @@ export const PlumbingCanvas: React.FC = () => {
     }
     const ids = e.shiftKey ? (selection.includes(id) ? selection.filter((q) => q !== id) : [...selection, id]) : selection.includes(id) ? selection : [id]
     setSelection(ids)
-    setDrag({ mode: 'move', from: p, ids })
+    if (!ids.length) return
+    move.begin(ids, p)
+    setDrag({ mode: 'move' })
   }
   const onMove = (e: React.PointerEvent): void => {
     if (drag?.mode === 'pan') return setView({ ...view, x: drag.vx - (e.clientX - drag.sx) / view.k, y: drag.vy - (e.clientY - drag.sy) / view.k })
+    if (drag?.mode === 'move') move.move(toModel(e), 8 / view.k, e.altKey)
     setCursor(toModel(e))
   }
   const onUp = (e: React.PointerEvent): void => {
     if (drag?.mode === 'move') {
-      const p = toModel(e)
-      const d = { x: p.x - drag.from.x, y: p.y - drag.from.y }
-      if (Math.hypot(d.x, d.y) * view.k > 3) moved(drag.ids, Math.round(d.x * 20) / 20, Math.round(d.y * 20) / 20)
+      move.end()
     } else if (drag?.mode === 'box') {
       const p = toModel(e)
       const inside = (q: Point): boolean => q.x >= Math.min(p.x, drag.from.x) && q.x <= Math.max(p.x, drag.from.x) && q.y >= Math.min(p.y, drag.from.y) && q.y <= Math.max(p.y, drag.from.y)
@@ -236,22 +241,18 @@ export const PlumbingCanvas: React.FC = () => {
     return () => el?.removeEventListener('wheel', zoom)
   }, [zoom])
 
-  const shift = (id: string): string => {
-    if (drag?.mode !== 'move' || !cursor || !drag.ids.includes(id)) return ''
-    return `translate(${cursor.x - drag.from.x} ${cursor.y - drag.from.y})`
-  }
   const px = 1 / view.k
   const sel = new Set(selection)
   const pipes = design.floorPipes[level.id] ?? []
   const chambers = isGround ? chamberPoints(project) : []
   const sewer = sewerPoint(project)
   const fixture = (f: Fixture, ghost = false): React.ReactNode => (
-    <g key={ghost ? `g${f.x},${f.y},${f.type}` : f.id} transform={`${shift(f.id)} translate(${f.x} ${f.y}) rotate(${f.rot})`} data-fixture={ghost ? undefined : f.type} opacity={ghost ? 0.6 : 1} color={sel.has(f.id) ? '#fbbf24' : '#e5e7eb'} stroke="currentColor" strokeWidth={1.4} fill="rgba(23,23,23,.6)" style={{ vectorEffect: 'non-scaling-stroke' }}>
+    <g key={ghost ? `g${f.x},${f.y},${f.type}` : f.id} transform={`translate(${f.x} ${f.y}) rotate(${f.rot})`} data-fixture={ghost ? undefined : f.type} opacity={ghost ? 0.6 : 1} color={sel.has(f.id) ? '#fbbf24' : '#e5e7eb'} stroke="currentColor" strokeWidth={1.4} fill="rgba(23,23,23,.6)" style={{ vectorEffect: 'non-scaling-stroke' }}>
       <g className="[&_*]:[vector-effect:non-scaling-stroke]"><FixtureGlyph type={f.type} /></g>
     </g>
   )
   const marker = (id: string, p: Point, label: string, color: string, shape: 'box' | 'circle'): React.ReactNode => (
-    <g key={id} transform={`${shift(id)} translate(${p.x} ${p.y})`} stroke={sel.has(id) ? '#fbbf24' : color} fill="rgba(23,23,23,.8)">
+    <g key={id} transform={`translate(${p.x} ${p.y})`} stroke={sel.has(id) ? '#fbbf24' : color} fill="rgba(23,23,23,.8)">
       {shape === 'box' ? <rect x={-0.35} y={-0.35} width={0.7} height={0.7} strokeWidth={2 * px} /> : <circle r={0.4} strokeWidth={2 * px} />}
       <text x={0.5} y={-0.4} fontSize={12 * px} stroke="none" fill={sel.has(id) ? '#fbbf24' : color}>{label}</text>
     </g>
@@ -259,7 +260,7 @@ export const PlumbingCanvas: React.FC = () => {
 
   return (
     <div ref={box} data-testid="pl-canvas" className="relative w-full h-[62vh] min-h-[420px] bg-neutral-950 border border-neutral-800 rounded-2xl overflow-hidden touch-none select-none" style={{ cursor: tool.kind === 'select' ? (drag?.mode === 'pan' ? 'grabbing' : 'default') : 'crosshair' }}>
-      <svg width={size.w} height={size.h} viewBox={`${view.x} ${view.y} ${size.w / view.k} ${size.h / view.k}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { setCursor(null); setDrag(null) }} onContextMenu={(e) => e.preventDefault()}>
+      <svg width={size.w} height={size.h} viewBox={`${view.x} ${view.y} ${size.w / view.k} ${size.h / view.k}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { if (drag?.mode !== 'move') { setCursor(null); setDrag(null) } }} onPointerCancel={() => { move.cancel(); setDrag(null) }} onContextMenu={(e) => e.preventDefault()}>
         <defs>
           <pattern id="pl-grid" width={1} height={1} patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#1f2937" strokeWidth={px} /></pattern>
         </defs>
@@ -285,10 +286,10 @@ export const PlumbingCanvas: React.FC = () => {
         )}
         {level.fixtures.map((f) => fixture(f))}
         {level.guides.map((g) => (
-          <circle key={g.id} transform={shift(g.id)} cx={g.x} cy={g.y} r={5 * px} fill={sel.has(g.id) ? '#fbbf24' : COLORS[g.service === 'water' ? 'cold' : 'drain']} />
+          <circle key={g.id} cx={g.x} cy={g.y} r={5 * px} fill={sel.has(g.id) ? '#fbbf24' : COLORS[g.service === 'water' ? 'cold' : 'drain']} />
         ))}
         {project.shafts.map((q) => (
-          <g key={q.id} data-testid="pl-shaft" transform={`${shift(q.id)} translate(${q.x} ${q.y})`}>
+          <g key={q.id} data-testid="pl-shaft" transform={`translate(${q.x} ${q.y})`}>
             <rect x={-0.35} y={-0.3} width={0.7} height={0.6} fill="rgba(16,185,129,.15)" stroke={sel.has(q.id) ? '#fbbf24' : '#10b981'} strokeWidth={2 * px} />
             <text x={0.42} y={-0.32} fontSize={12 * px} fill={sel.has(q.id) ? '#fbbf24' : '#10b981'}>{q.tag}</text>
           </g>
@@ -296,13 +297,15 @@ export const PlumbingCanvas: React.FC = () => {
         {chambers.map((c, i) => marker(c.id, c, design.drainage.chambers[i]?.tag ?? 'IC', '#a3a34a', 'box'))}
         {isGround && marker('sewer', sewer, 'Sewer', '#f59e0b', 'circle')}
         {plant.map((k) => marker(k, plantPoint(project, k), k === 'groundTank' ? 'Tank and pumps' : k === 'sump' ? 'Sump' : 'Roof tank', k === 'sump' ? '#a3a34a' : '#38bdf8', 'box'))}
+        {move.state?.guides.x !== undefined && <line x1={move.state.guides.x} x2={move.state.guides.x} y1={view.y} y2={view.y + size.h / view.k} stroke="#22c55e" strokeWidth={px} strokeDasharray={`${6 * px} ${4 * px}`} pointerEvents="none" />}
+        {move.state?.guides.y !== undefined && <line y1={move.state.guides.y} y2={move.state.guides.y} x1={view.x} x2={view.x + size.w / view.k} stroke="#22c55e" strokeWidth={px} strokeDasharray={`${6 * px} ${4 * px}`} pointerEvents="none" />}
         {preview.map((f) => fixture(f, true))}
         {tool.kind === 'align' && alignFrom && cursor && <line x1={alignFrom.x} y1={alignFrom.y} x2={cursor.x} y2={cursor.y} stroke="#fbbf24" strokeWidth={2 * px} />}
         {drag?.mode === 'box' && cursor && <rect x={Math.min(drag.from.x, cursor.x)} y={Math.min(drag.from.y, cursor.y)} width={Math.abs(cursor.x - drag.from.x)} height={Math.abs(cursor.y - drag.from.y)} fill="rgba(251,191,36,.1)" stroke="#fbbf24" strokeWidth={px} />}
       </svg>
       <button onClick={fit} className="absolute right-3 top-3 px-3 py-1.5 rounded-lg text-xs font-bold bg-neutral-900 border border-neutral-700 text-neutral-200 cursor-pointer">Fit</button>
       <div className="absolute left-3 bottom-3 right-3 text-[11px] text-neutral-400 pointer-events-none">
-        {hint(tool.kind, !!alignFrom)}
+        {move.state?.problem || note ? <span className="text-amber-400" data-testid="pl-move-problem">{move.state?.problem ?? note}</span> : hint(tool.kind, !!alignFrom)}
         {cursor && <span className="float-right font-mono">{cursor.x.toFixed(2)}, {cursor.y.toFixed(2)} m</span>}
       </div>
     </div>
@@ -318,7 +321,7 @@ function hint(kind: string, second: boolean): string {
     case 'guide-drain': return 'Click a point that the drains of this level must pass.'
     case 'chamber': return 'Click to add an inspection chamber to the outside drain.'
     case 'align': return second ? 'Click the place where this point belongs.' : 'Click a point of the plan, a column corner for example.'
-    case 'select': return 'Drag to move, Shift+drag selects an area, R rotates, Delete removes. Wheel zooms.'
+    case 'select': return 'Drag any part to move it: the pipes follow. Arrow keys: 50 mm, with Shift 500 mm. Alt: no snap. Shift+drag selects an area, R rotates, Delete removes, Ctrl+Z undoes.'
     default: return 'Click the location.'
   }
 }

@@ -1,6 +1,11 @@
 import { useFireProjectStore } from '../../store/fireProjectStore'
 import { resolveLevel } from '../../engine/fireProtection/project/fireProjectModel'
-import type { Id, Level, ResolvedLevel } from '../../engine/fireProtection/project/fireProjectTypes'
+import type {
+  FireProject,
+  Id,
+  Level,
+  ResolvedLevel
+} from '../../engine/fireProtection/project/fireProjectTypes'
 
 export interface LevelEditState {
   level: Level | undefined
@@ -14,8 +19,10 @@ export interface LevelEditState {
 }
 
 /** What may be done on a level right now (shared by the toolbar, canvas and level view). */
-export function useLevelEditState(levelId: Id): LevelEditState {
-  const project = useFireProjectStore((s) => s.project)
+/** `shown`: a project in the middle of a drag, in place of the stored one. */
+export function useLevelEditState(levelId: Id, shown?: FireProject | null): LevelEditState {
+  const stored = useFireProjectStore((s) => s.project)
+  const project = shown ?? stored
   const level = project.levels.find((l) => l.id === levelId)
   let resolved: ResolvedLevel | null = null
   if (level) {

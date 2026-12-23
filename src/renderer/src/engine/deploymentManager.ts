@@ -302,6 +302,10 @@ export function executeDeploymentTransaction(
     ducts: finalDucts,
     unitPos: finalUnitPos,
     outdoorUnitPos: finalOutdoorPos,
+    // left over from an earlier design with several units, or from parts placed by hand
+    unitPositions: undefined,
+    outdoorUnitPositions: undefined,
+    manualLayout: undefined,
     catalogQty: manifest.equipment.cassetteUnits?.length || 1,
     catalogModel: manifest.equipment.indoorUnit?.model || manifest.equipment.outdoorUnit?.model || '',
     catalogEsp: manifest.criticalPath.espRequiredInWg > 0

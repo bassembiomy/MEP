@@ -136,6 +136,13 @@ interface FireProjectState {
   setEquipmentOverride: (tag: string, o: EquipmentOverride | null) => void
   resetEquipmentOverrides: () => void
   undoOverride: () => void
+  /** Earlier and later projects (every edit of the tree or a drawing). */
+  past: FireProject[]
+  future: FireProject[]
+  undo: () => void
+  redo: () => void
+  /** Stores a project made by a drag on the canvas. */
+  commitProject: (project: FireProject) => void
   /** Rotate the selected equipment 90 degrees about its centre. */
   rotatePrSelected: () => void
   /** Drop the override of the selected equipment. */
@@ -318,11 +325,35 @@ import.meta.hot?.dispose(() => {
 })
 
 export const useFireProjectStore = create<FireProjectState>((set, get) => {
+  const remember = (
+    before: FireProject,
+    next: FireProject
+  ): Partial<Pick<FireProjectState, 'past' | 'future'>> =>
+    next === before ? {} : { past: [...get().past, before].slice(-60), future: [] }
+  /** Go to an earlier or later project; the project form and the engine settings are not part of the history. */
+  const travel = (from: 'past' | 'future', to: 'past' | 'future'): void => {
+    const s = get()
+    const target = s[from][s[from].length - 1]
+    if (!target) return
+    const cur = s.project
+    const project = { ...target, info: cur.info, building: cur.building, settings: cur.settings }
+    const movedBack = target.pumpRoom.overrides !== cur.pumpRoom.overrides
+    set({
+      project,
+      [from]: s[from].slice(0, -1),
+      [to]: [...s[to], cur],
+      overrideHistory: movedBack ? s.overrideHistory.slice(0, -1) : s.overrideHistory,
+      dirty: true,
+      lastError: null
+    } as Partial<FireProjectState>)
+    syncResolver(project)
+  }
   /** Run a model operation; on success commit the new project, on failure show the error. */
   const apply = (fn: (p: FireProject) => FireProject): boolean => {
     try {
-      const next = fn(get().project)
-      set({ project: next, dirty: true, lastError: null })
+      const before = get().project
+      const next = fn(before)
+      set({ project: next, dirty: true, lastError: null, ...remember(before, next) })
       syncResolver(next)
       return true
     } catch (e) {
@@ -351,8 +382,9 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
   /** Same, for operations that also return an id. */
   const applyWithId = (fn: (p: FireProject) => { project: FireProject; id: Id }): Id | null => {
     try {
-      const r = fn(get().project)
-      set({ project: r.project, dirty: true, lastError: null })
+      const before = get().project
+      const r = fn(before)
+      set({ project: r.project, dirty: true, lastError: null, ...remember(before, r.project) })
       syncResolver(r.project)
       return r.id
     } catch (e) {
@@ -373,6 +405,8 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
     prLevelChoice: null,
     alignDraft: null,
     overrideHistory: [],
+    past: [],
+    future: [],
     pumpFocus: null,
     levelFocus: null,
 
@@ -445,6 +479,11 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       if (apply((p) => M.resetEquipmentOverrides(p)))
         set((s) => ({ overrideHistory: [...s.overrideHistory, before].slice(-100) }))
     },
+    undo: () => travel('past', 'future'),
+    redo: () => travel('future', 'past'),
+    commitProject: (project) => {
+      apply(() => project)
+    },
     undoOverride: () => {
       const hist = get().overrideHistory
       if (hist.length === 0) return
@@ -497,7 +536,9 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
         prSelected: null,
         prLevelChoice: null,
         alignDraft: null,
-        overrideHistory: []
+        overrideHistory: [],
+        past: [],
+        future: []
       })
       syncResolver(project)
       set({ dirty: false })
@@ -839,7 +880,9 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
           prSelected: null,
           prLevelChoice: null,
           alignDraft: null,
-          overrideHistory: []
+          overrideHistory: [],
+          past: [],
+          future: []
         })
         syncResolver(project)
         useFireProtectionStore.getState().replaceProjectSettings(settings)

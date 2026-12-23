@@ -102,6 +102,11 @@ export interface Zone {
   isEquipmentLocked?: boolean;
   isDuctLocked?: boolean;
   isDiffusersLocked?: boolean;
+  /** Parts were moved by hand: later changes of the room keep their places. */
+  manualLayout?: {
+    /** Room airflow and the airflow of each part before the first change of the load. */
+    base?: { supplyCfm: number; cfm: Record<string, number> };
+  };
   diffusers: Diffuser[];
   ducts: DuctSegment[];
   unitPos?: { x: number; y: number };
@@ -244,6 +249,10 @@ interface ProjectState {
   setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms') => void;
   setPreview: (preview: DeploymentPreview | null) => void;
   applyCandidateTransaction: (candidate: SystemDesignCandidate) => { success: boolean; error?: string };
+  /** Undo step back to `zones`, the rooms before a change that is already made. */
+  recordUndo: (zones: Zone[], description: string) => void;
+  /** Drops an unfinished change. */
+  restoreZones: (zones: Zone[]) => void;
   undo: () => void;
   redo: () => void;
 }
@@ -274,7 +283,7 @@ const enter = (levels: HvacLevel[], id: string): Partial<ProjectState> => ({
 const GROUND = emptyLevel('level-ground', 'Ground Floor', 0);
 
 /** Same outside plan, new system: what a room keeps when its air system is cleared. */
-export const withoutDesign = (z: Zone): Zone => ({ ...z, diffusers: [], ducts: [], unitPos: undefined, unitPositions: undefined, outdoorUnitPos: undefined, outdoorUnitPositions: undefined, catalogModel: undefined, catalogQty: undefined, catalogEsp: undefined });
+export const withoutDesign = (z: Zone): Zone => ({ ...z, manualLayout: undefined, diffusers: [], ducts: [], unitPos: undefined, unitPositions: undefined, outdoorUnitPos: undefined, outdoorUnitPositions: undefined, catalogModel: undefined, catalogQty: undefined, catalogEsp: undefined });
 
 /** The project with one more room and its first design. */
 function withZone(state: ProjectState, from: { points: number[]; name?: string; spaceTypeId?: string }): Pick<ProjectState, 'zones' | 'selectedZoneId'> {
@@ -478,7 +487,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (!ids.includes(z.id) || z.isEquipmentLocked || z.isDuctLocked || z.isDiffusersLocked) return z;
       try {
         const type = z.systemType ?? 'concealed';
-        if (type !== 'cassette' && type !== 'high-wall') return { ...z, ...designAirDistributionForZone(z, state.project).payload };
+        if (type !== 'cassette' && type !== 'high-wall') return { ...z, manualLayout: undefined, ...designAirDistributionForZone(z, state.project).payload };
         const load = calculateZoneLoad(z, state.project);
         const best = generateSystemCandidates(load.totalLoad, load.sensibleLoad, load.supplyCfm, z.spaceTypeId, load.area, state.project.units === 'imperial', state.optimizationWeights, [type], state.loadedCatalogs, [], [], pixelsPerFoot(state.project)).candidates[0];
         if (!best) throw new Error('no unit');
@@ -709,6 +718,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
     return { success: true };
   },
+
+  recordUndo: (zones, description) => set((state) => ({
+    undoStack: [...state.undoStack.slice(-99), { snapshotId: newId('snap'), timestamp: Date.now(), zones, selectedZoneId: state.selectedZoneId, project: { ...state.project }, description }],
+    redoStack: []
+  })),
+  restoreZones: (zones) => set({ zones }),
 
   undo: () => {
     const state = get();

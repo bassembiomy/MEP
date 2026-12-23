@@ -3,16 +3,18 @@ import { closedOutline, gridStep, snapCorners, snapPointer } from './drawSnap';
 import { PartSymbol, ZoneDucts } from './HvacParts';
 import { symbolScale } from './zoneLabels';
 import { CONDENSER, refrigerantRoute, mmPerPixel, terminalWidthMm, unitPart, unitShape, unitTurn, wallTurn } from '../engine/hvacDrawing/components';
-import { isReturn } from '../engine/hvacDrawing/tags';
+import { isReturn, outdoorUnitsOf, unitTerminals, unitsOf } from '../engine/hvacDrawing/tags';
 import { pixelsPerFoot } from '../engine/units';
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { Stage, Layer, Line, Circle, Text, Group, Shape } from 'react-konva';
 import { useProjectStore } from '../store/projectStore';
 import { snapToGrid } from '../engine/geometry';
-import { routeDucts } from '../engine/ductRouter';
+import { refitZone } from '../engine/hvacEdit/moveParts';
+import { useHvacMove } from './useHvacMove';
+import { MoveOverlay } from './MoveOverlay';
 import { CadLayerManagerModal } from '../components/CadLayerManagerModal';
 import Konva from 'konva';
-import { ZoomIn, ZoomOut, Maximize2, RotateCcw, Target, Layers } from 'lucide-react';
+import { Undo2, Redo2, ZoomIn, ZoomOut, Maximize2, RotateCcw, Target, Layers } from 'lucide-react';
 
 export const FloorPlanCanvas: React.FC = () => {
   const {
@@ -31,7 +33,12 @@ export const FloorPlanCanvas: React.FC = () => {
     dxfLayers,
     annotationVisibility,
     activePreview,
-    activeLevelId
+    activeLevelId,
+    undo,
+    redo,
+    undoStack,
+    redoStack,
+    recordUndo
   } = useProjectStore();
 
   const stageRef = useRef<Konva.Stage>(null);
@@ -68,6 +75,9 @@ export const FloorPlanCanvas: React.FC = () => {
   };
 
   const lodTier = getLodTier(stageScale);
+
+  const move = useHvacMove(stageScale, lodTier >= 2 && drawMode === 'select' && !isSpacePressed);
+  const outlineBefore = useRef<typeof zones | null>(null);
 
   // The proposed design, drawn with the same parts as a real one
   const previewZone = useMemo(() => {
@@ -384,82 +394,6 @@ export const FloorPlanCanvas: React.FC = () => {
     updateZone(zoneId, { points: updatedPoints });
   };
 
-  const handleDiffuserDrag = (zoneId: string, diffuserId: string, newX: number, newY: number) => {
-    const zone = zones.find(z => z.id === zoneId);
-    if (!zone) return;
-
-    const snapX = snapToGrid(newX, gridSpacing);
-    const snapY = snapToGrid(newY, gridSpacing);
-
-    const updatedDiffusers = zone.diffusers.map((dif) =>
-      dif.id === diffuserId ? { ...dif, x: snapX, y: snapY } : dif
-    );
-
-    const isDucted = zone.systemType === 'concealed' || zone.systemType === 'packaged' || zone.systemType === 'ahu';
-
-    if (isDucted) {
-      const { ducts, unitPos } = routeDucts(
-        zone.points,
-        updatedDiffusers,
-        project.units,
-        zone.id,
-        zone.unitPos,
-        zone.systemType
-      );
-      updateZone(zoneId, {
-        diffusers: updatedDiffusers,
-        ducts,
-        unitPos
-      });
-    } else {
-      updateZone(zoneId, {
-        diffusers: updatedDiffusers,
-        ducts: []
-      });
-    }
-  };
-
-  const handleIndoorUnitDrag = (zoneId: string, newX: number, newY: number) => {
-    const zone = zones.find(z => z.id === zoneId);
-    if (!zone) return;
-
-    const snapX = snapToGrid(newX, gridSpacing);
-    const snapY = snapToGrid(newY, gridSpacing);
-
-    const isDucted = zone.systemType === 'concealed' || zone.systemType === 'packaged' || zone.systemType === 'ahu';
-
-    if (isDucted) {
-      const { ducts, unitPos } = routeDucts(
-        zone.points,
-        zone.diffusers,
-        project.units,
-        zone.id,
-        { x: snapX, y: snapY },
-        zone.systemType
-      );
-      updateZone(zoneId, {
-        ducts,
-        unitPos
-      });
-    } else {
-      updateZone(zoneId, {
-        unitPos: { x: snapX, y: snapY }
-      });
-    }
-  };
-
-  const handleOutdoorUnitDrag = (zoneId: string, newX: number, newY: number) => {
-    const zone = zones.find(z => z.id === zoneId);
-    if (!zone) return;
-
-    const snapX = snapToGrid(newX, gridSpacing);
-    const snapY = snapToGrid(newY, gridSpacing);
-
-    updateZone(zoneId, {
-      outdoorUnitPos: { x: snapX, y: snapY }
-    });
-  };
-
   // Draw background grid lines with scale adjustment
   const drawGridLines = () => {
     if (!annotationVisibility.grid || lodTier === 1) return null; // Declutter grid at far zoom or if hidden
@@ -618,23 +552,18 @@ export const FloorPlanCanvas: React.FC = () => {
                   fill={isSelected ? 'rgba(59, 130, 246, 0.18)' : 'rgba(255, 255, 255, 0.03)'}
                   stroke={isSelected ? '#3b82f6' : '#525252'}
                   strokeWidth={getStrokeWidth(isSelected ? 2.5 : 1.2, isSelected ? 2.5 : 1.5)}
-                  onClick={() => selectZone(zone.id)}
+                  onClick={() => {
+                    selectZone(zone.id);
+                    move.clear();
+                  }}
                   onTap={() => selectZone(zone.id)}
                 />
 
                 {/* Refrigerant line sets */}
                 {(() => {
-                  const unitList = zone.unitPositions && zone.unitPositions.length > 0
-                    ? zone.unitPositions
-                    : zone.unitPos
-                    ? [zone.unitPos]
-                    : [];
+                  const unitList = unitsOf(zone);
 
-                  const outdoorList = zone.outdoorUnitPositions && zone.outdoorUnitPositions.length > 0
-                    ? zone.outdoorUnitPositions
-                    : zone.outdoorUnitPos
-                    ? [zone.outdoorUnitPos]
-                    : [];
+                  const outdoorList = zone.systemType === 'packaged' ? [] : outdoorUnitsOf(zone);
 
                   if (unitList.length === 0 && outdoorList.length === 0) return null;
 
@@ -695,8 +624,7 @@ export const FloorPlanCanvas: React.FC = () => {
                     key={dif.id}
                     x={dif.x}
                     y={dif.y}
-                    draggable={lodTier >= 2}
-                    onDragMove={(e) => handleDiffuserDrag(zone.id, dif.id, e.target.x(), e.target.y())}
+                    {...move.handlers(zone.id, { kind: 'terminal', id: dif.id })}
                   >
                     {annotationVisibility.diffusers && (
                       <PartSymbol
@@ -717,21 +645,15 @@ export const FloorPlanCanvas: React.FC = () => {
 
                 {/* Multiple Indoor Units (FCU / Concealed Split / AHU / RTU) */}
                 {annotationVisibility.indoorUnits && (() => {
-                  const unitList = zone.unitPositions && zone.unitPositions.length > 0
-                    ? zone.unitPositions
-                    : zone.unitPos
-                    ? [zone.unitPos]
-                    : [];
+                  // cassettes and wall units kept as terminals are drawn above
+                  const unitList = unitTerminals(zone).length ? [] : unitsOf(zone);
 
                   return unitList.map((pos, uIdx) => (
                     <Group
                       key={`unit-${zone.id}-${uIdx}`}
                       x={pos.x}
                       y={pos.y}
-                      draggable={lodTier >= 2}
-                      onDragMove={(e) => {
-                        if (uIdx === 0) handleIndoorUnitDrag(zone.id, e.target.x(), e.target.y());
-                      }}
+                      {...move.handlers(zone.id, { kind: 'unit', index: uIdx })}
                     >
                       <PartSymbol {...unitPart(zone, pos)} project={project} stageScale={stageScale} color="#f87171" />
                     </Group>
@@ -740,21 +662,14 @@ export const FloorPlanCanvas: React.FC = () => {
 
                 {/* Multiple Outdoor Units (ACU) along bottom wall */}
                 {annotationVisibility.outdoorUnits && (() => {
-                  const outdoorList = zone.outdoorUnitPositions && zone.outdoorUnitPositions.length > 0
-                    ? zone.outdoorUnitPositions
-                    : zone.outdoorUnitPos
-                    ? [zone.outdoorUnitPos]
-                    : [];
+                  const outdoorList = zone.systemType === 'packaged' ? [] : outdoorUnitsOf(zone);
 
                   return outdoorList.map((oPos, oIdx) => (
                     <Group
                       key={`odu-${zone.id}-${oIdx}`}
                       x={oPos.x}
                       y={oPos.y}
-                      draggable={lodTier >= 2}
-                      onDragMove={(e) => {
-                        if (oIdx === 0) handleOutdoorUnitDrag(zone.id, e.target.x(), e.target.y());
-                      }}
+                      {...move.handlers(zone.id, { kind: 'outdoor', index: oIdx })}
                     >
                       <PartSymbol block={CONDENSER.block} widthMm={CONDENSER.w} ratio={CONDENSER.ratio} turn={wallTurn(zone, oPos)} project={project} stageScale={stageScale} color="#fbbf24" />
                     </Group>
@@ -773,6 +688,19 @@ export const FloorPlanCanvas: React.FC = () => {
                       stroke="#ffffff"
                       strokeWidth={getStrokeWidth(1.0, 1.2)}
                       draggable
+                      onDragStart={(e) => {
+                        e.cancelBubble = true;
+                        outlineBefore.current = zones;
+                      }}
+                      onDragEnd={(e) => {
+                        e.cancelBubble = true;
+                        if (!outlineBefore.current) return;
+                        recordUndo(outlineBefore.current, 'Changed the outline of a room');
+                        outlineBefore.current = null;
+                        // parts left outside go back in and the ducts follow
+                        const now = useProjectStore.getState().zones.find((z) => z.id === zone.id);
+                        if (now) updateZone(zone.id, refitZone(now, project));
+                      }}
                       onDragMove={(e) => {
                         handleVertexDrag(zone.id, idx, e.target.x(), e.target.y());
                       }}
@@ -783,6 +711,7 @@ export const FloorPlanCanvas: React.FC = () => {
           })}
 
           <CanvasLabels zones={zones} project={project} stageScale={stageScale} visibility={annotationVisibility} selectedZoneId={selectedZoneId} />
+          <MoveOverlay move={move.moving} selected={move.selected} zones={zones} project={project} stageScale={stageScale} />
 
           {/* Non-Destructive Deployment Ghost Preview Layer */}
           {activePreview && (
@@ -907,6 +836,12 @@ export const FloorPlanCanvas: React.FC = () => {
         </button>
       </div>
 
+      {(move.moving?.problem || move.notice || move.selected) && (
+        <div data-testid="move-hint" className={`absolute bottom-4 left-4 max-w-[45%] px-3 py-1.5 rounded-xl text-[11px] font-medium backdrop-blur border ${move.moving?.problem || move.notice ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' : 'bg-neutral-900/90 border-neutral-800 text-neutral-300'}`}>
+          {move.moving?.problem ?? move.notice ?? 'Drag to move. Arrow keys: 50 mm, with Shift 500 mm. Esc cancels. Ctrl+Z undoes.'}
+        </div>
+      )}
+
       {/* Floating CAD Layer & Annotation Manager Popover Modal */}
       <CadLayerManagerModal
         isOpen={isLayerManagerOpen}
@@ -915,6 +850,12 @@ export const FloorPlanCanvas: React.FC = () => {
 
       {/* Viewport Floating Zoom Navigation Controls */}
       <div className="absolute bottom-4 right-4 flex items-center gap-1.5 bg-neutral-900/90 border border-neutral-800 p-1.5 rounded-2xl backdrop-blur-md shadow-2xl">
+        {([['Undo', 'Undo (Ctrl+Z)', undo, undoStack.length, Undo2], ['Redo', 'Redo (Ctrl+Y)', redo, redoStack.length, Redo2]] as const).map(([name, title, run, count, Icon]) => (
+          <button key={name} onClick={run} disabled={!count} title={title} aria-label={name} className="p-1.5 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40 disabled:cursor-default text-neutral-200 hover:text-white rounded-lg transition-colors cursor-pointer">
+            <Icon size={14} />
+          </button>
+        ))}
+        <div className="w-[1px] h-4 bg-neutral-700 mx-0.5" />
         <button
           onClick={() => handleZoomBtn(1.25)}
           title="Zoom In (+)"
