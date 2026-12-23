@@ -6,6 +6,7 @@ import { type LoadResult, calculateZoneLoad, zoneLoadInIp } from '../loadCalc';
 import { solveDirectedNetworkStaticPressure } from '../staticPressureCalc';
 import type { EquipmentCatalogItem } from '../types';
 import { isReturn } from './tags';
+import { mmPerPixel, zoneDuctGeometry } from './components';
 import { BTUH_PER_W, pixelsPerFoot } from '../units';
 export { flowForDisplay, flowUnit, pixelsPerFoot } from '../units';
 
@@ -36,22 +37,22 @@ export interface DuctQuantity {
   areaM2: number;
 }
 
-/** Straight duct by service and size (centre line length, no fittings or waste). */
+/** Straight sheet metal duct by service and size, between the fittings (no waste). */
 export function ductQuantities(zones: readonly Zone[], project: ProjectMetadata): DuctQuantity[] {
-  const ftPerPx = 1 / pixelsPerFoot(project);
+  const k = mmPerPixel(project);
   const rows = new Map<string, DuctQuantity>();
-  const length = (d: DuctSegment): number => {
-    let l = 0;
-    for (let i = 0; i + 3 < d.points.length; i += 2) l += Math.hypot(d.points[i + 2] - d.points[i], d.points[i + 3] - d.points[i + 1]);
-    return l * ftPerPx * 0.3048;
-  };
-  for (const d of zones.flatMap((z) => z.ducts)) {
+  const straight = new Map<DuctSegment, number>();
+  for (const z of zones) {
+    const lengths = new Map<string, number>();
+    for (const p of zoneDuctGeometry(z, project, (x, y) => [x * k, y * k]).pieces) if (p.kind === 'straight') lengths.set(p.ductId, (lengths.get(p.ductId) ?? 0) + p.lengthMm / 1000);
+    for (const d of z.ducts) if (lengths.has(d.id)) straight.set(d, lengths.get(d.id)!);
+  }
+  for (const [d, l] of straight) {
     const service = d.type === 'return' ? 'RETURN' : 'SUPPLY';
     const sizeLabel = d.sizeLabel.replace(/\s*\(R\)/, '');
     const key = `${service}|${sizeLabel}`;
     const g = SMACNA_GAUGE_TABLE.find((r) => Math.max(d.widthIn, d.heightIn) <= r.maxDimension)!;
     const row = rows.get(key) ?? { service, sizeLabel, gauge: g.gauge, thicknessMm: g.thicknessMm, lengthM: 0, areaM2: 0 };
-    const l = length(d);
     row.lengthM += l;
     row.areaM2 += l * (d.shape === 'round' && d.diameterIn ? Math.PI * d.diameterIn : 2 * (d.widthIn + d.heightIn)) * 0.025;
     rows.set(key, row);

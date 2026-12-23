@@ -20,6 +20,7 @@ export const P_LAYERS: LayerDef[] = [
   L('P-DOMW-COLD', 5, 'CONTINUOUS', 0.5, 'Domestic cold water'),
   L('P-DOMW-HOTW', 1, 'DASHED', 0.5, 'Domestic hot water'),
   L('P-DOMW-RETN', 30, 'PHANTOM', 0.35, 'Hot water return'),
+  L('P-PIPE-FITG', 8, 'CONTINUOUS', 0.18, 'Pipe fitting joints'),
   L('P-DOMW-VALV', 7, 'CONTINUOUS', 0.35, 'Valves'),
   L('P-SANR-PIPE', 34, 'CONTINUOUS', 0.6, 'Soil and waste'),
   L('P-SANR-VENT', 3, 'DASHED', 0.35, 'Vent'),

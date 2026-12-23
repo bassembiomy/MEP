@@ -1,7 +1,7 @@
 import { EquipmentServiceZone } from '../zoning/zonePartitioner';
 import { CoordinatedAirTerminal } from './terminalPlacer';
 import { selectBestDiffuserFromCatalog } from './diffuserSelector';
-import { getPolygonScanlineSpan, clampPointInsidePolygon } from '../geometry';
+import { isPointInPolygon, getPolygonScanlineSpan, clampPointInsidePolygon } from '../geometry';
 
 function getPolygonBoundingBox(points: number[]) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -105,6 +105,31 @@ export function placeReturnGrillesForZone(
         deltaPInWg: 0.025,
         status: 'pass'
       });
+    }
+  }
+
+  // a grille cannot sit where the unit hangs: move it to the closest free place that is as far from the supply air
+  const unit = zone.equipmentPosition;
+  const CLEAR_FT = 3.5;
+  const REACH_FT = 14;
+  if (unit) {
+    const nearest = (p: { x: number; y: number }, list: readonly CoordinatedAirTerminal[]): number => Math.min(...list.map((t) => Math.hypot(t.position.x - p.x, t.position.y - p.y)), Infinity);
+    const onUnit = (p: { x: number; y: number }): boolean => Math.abs(p.x - unit.x) < CLEAR_FT && Math.abs(p.y - unit.y) < CLEAR_FT;
+    const inRoom = (p: { x: number; y: number }): boolean => [-1, 1].every((a) => [-1, 1].every((b) => isPointInPolygon(p.x + a, p.y + b, zone.serviceAreaPolygon)));
+    for (const r of returns) {
+      if (!onUnit(r.position)) continue;
+      const from = r.position;
+      const others = returns.filter((t) => t !== r);
+      const places: { x: number; y: number; air: number; move: number }[] = [];
+      for (let x = -REACH_FT; x <= REACH_FT; x += 0.5) {
+        for (let y = -REACH_FT; y <= REACH_FT; y += 0.5) {
+          const p = { x: from.x + x, y: from.y + y };
+          if (!onUnit(p) && inRoom(p) && nearest(p, others) >= 4) places.push({ ...p, air: nearest(p, supplyTerminals), move: Math.hypot(x, y) });
+        }
+      }
+      const air = Math.min(nearest(from, supplyTerminals), Math.max(...places.map((p) => p.air)));
+      const best = places.filter((p) => p.air >= air).sort((p, q) => p.move - q.move)[0];
+      if (best) r.position = { x: parseFloat(best.x.toFixed(2)), y: parseFloat(best.y.toFixed(2)) };
     }
   }
 

@@ -392,6 +392,8 @@ export interface OverlayPrimitive {
   /** Text height in drawing units. */
   height?: number;
   dashed?: boolean;
+  /** kind 'line' of a pipe, drawn from its upstream end: outside diameter in mm. */
+  odMm?: number;
   /** kind 'symbol': library block name (see drawing/symbolLibrary.ts), insertion point in `center`. */
   block?: string;
   /** kind 'symbol': counter-clockwise rotation in degrees (level axes, +y up). */

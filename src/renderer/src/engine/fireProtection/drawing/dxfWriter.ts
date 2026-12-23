@@ -218,7 +218,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
     g(330, ctx.owner);
     g(100, 'AcDbEntity');
     if (ctx.paper) gi(67, 1);
-    g(8, ctx.block ? '0' : layer);
+    g(8, ctx.block && !layer.startsWith('M-') ? '0' : layer);
     if (ltype) g(6, ltype);
     if (ctx.block) gi(62, 0);
   };

@@ -4,7 +4,9 @@ import type { Drawing, SheetInfo } from '../fireProtection/drawing/drawingTypes'
 import { type SheetCtx, type Tbl, autoCols, drawNotes, drawSymbolLegend, drawTable, fitsSheet, notesHeight, packTables, wrapText } from '../fireProtection/drawing/sheetKit';
 import { titleBlock } from '../fireProtection/drawing/symbols';
 import { catalogOf, ductQuantities, flowForDisplay, flowUnit, heatText, pressureText, requiredEsp, supplyFlow } from './hvacData';
-import { drawHvacDetails } from './hvacDetails';
+import { drawFittingDetails, drawHvacDetails } from './hvacDetails';
+import { fittingSchedule } from '../ducts/ductGeometry';
+import { mmPerPixel, zoneDuctGeometry } from './components';
 import { HVAC_SYMBOLS, M_LAYERS, layerName, renameLayers } from './hvacKit';
 import { type HvacDrawingInput, type HvacPlanLevel, type PlanModel, drawDuctPlan, drawEquipmentPlan, drawSettingOutPlan, pickHvacScale, planModel } from './hvacPlan';
 import { outdoorUnitsOf, sizeText, terminalKey, terminalsOf, unitsOf } from './tags';
@@ -52,6 +54,7 @@ export function generateHvacDrawings(input: HvacSetInput | HvacDrawingInput, dat
     if (level.zones.some((z) => unitsOf(z).length > 0)) plan('EQUIPMENT & REFRIGERANT PIPING PLAN', drawEquipmentPlan);
   }
   drawHvacDetails(open('M-501', 'HVAC INSTALLATION DETAILS', 10, '1:10'), m);
+  if (m.zones.some((z) => z.ducts.length > 0)) drawFittingDetails(open('M-502', 'DUCT FITTING DETAILS', 10, '1:10'));
   let page = 1;
   drawSchedules(open('M-601', 'HVAC SCHEDULES', 10, 'NTS'), m, () => open(`M-601${String.fromCharCode(64 + page++)}`, `HVAC SCHEDULES (${page})`, 10, 'NTS'));
   return renameLayers(b.build(sheets));
@@ -133,6 +136,11 @@ export function scheduleTables(m: PlanModel): Tbl[] {
   const ducts = ductQuantities(zones, project).map((d) => [d.service, sizeText(d.sizeLabel, metric), `${d.thicknessMm.toFixed(2)} mm / ${d.gauge} GA`, d.lengthM.toFixed(1), d.areaM2.toFixed(1)]);
   if (ducts.length) out.push(...chunk('DUCT QUANTITIES', ['SERVICE', 'SIZE', 'SHEET THICKNESS', 'LENGTH\nm', 'SURFACE\nm2'], ducts));
 
+  const k = mmPerPixel(project);
+  const side = (mm: number): string => String(metric ? Math.round(mm) : Math.round(mm / 25));
+  const fittings = fittingSchedule(zones.map((z) => zoneDuctGeometry(z, project, (x, y) => [x * k, y * k])), side).map((r) => [r.service, r.item, `${r.size.replace(/DIA /g, '%%c')}`, String(r.count), r.lengthM ? r.lengthM.toFixed(1) : '-']);
+  if (fittings.length) out.push(...chunk('DUCT FITTINGS AND ACCESSORIES', ['SERVICE', 'ITEM', `SIZE\n${metric ? 'mm' : 'in'}`, 'QTY', 'TOTAL LENGTH\nm'], fittings));
+
   const load = zones.map((z) => {
     const l = m.loads.get(z.id)!;
     return [z.name.toUpperCase(), area(l.area), String(l.occupants), heatText(l.sensibleLoad, metric), heatText(l.latentLoad, metric), heatText(l.totalLoad, metric), flow(l.supplyCfm), flow(l.vozCfm), flow(l.exhaustCfm)];
@@ -166,7 +174,7 @@ function drawSchedules(c: SheetCtx, m: PlanModel, nextPage: () => SheetCtx): voi
   });
   const notes = [
     ...warnings,
-    'Duct quantities are straight duct on the centre line, without fittings, insulation or waste.',
+    'Duct quantities are the straight joints between fittings, without insulation or waste. Fittings are counted in their own schedule.',
     'Loads are a preliminary peak estimate, not an hourly simulation. Verify them before equipment is ordered.',
     'Unit models are the basis of design. Capacity and fan data come from the application catalogue; confirm them with the manufacturer at the design conditions.',
     ...[...byText].map(([a, names]) => `Assumed (${names.length === m.zones.length ? 'all rooms' : names.join(', ')}): ${a}`)

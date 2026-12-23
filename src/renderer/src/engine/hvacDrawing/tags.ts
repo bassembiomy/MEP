@@ -49,6 +49,8 @@ export function sizeText(label: string, metric: boolean): string {
   const n = [...label.replace(/\(.*?\)/g, '').matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
   if (n.length === 0) return label;
   const round = /[øØ⌀]|round/i.test(label);
-  const v = n.slice(0, 2).map((q) => (metric ? Math.round(q * 25) : q));
+  // projects saved by older versions hold some duct sizes in millimetres, without an inch mark
+  const inMm = !/["\u2033]|in/.test(label) && Math.max(...n) > 60;
+  const v = n.slice(0, 2).map((q) => (inMm ? (metric ? q : Math.round(q / 25)) : metric ? Math.round(q * 25) : q));
   return `${round ? '%%c' : ''}${v.join('x')}${metric ? '' : ' in'}`;
 }

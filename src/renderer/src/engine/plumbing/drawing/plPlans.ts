@@ -2,6 +2,7 @@
 import { type ArchBackground, archBackground } from '../../fireProtection/drawing/archBackground';
 import { type Box, PX, PY, Placer, type Pt, type SheetCtx, clipLine, drawNotes, drawSymbolLegend, drawTable, sheetTitle, textWidth } from '../../fireProtection/drawing/sheetKit';
 import { drawGrid } from '../../fireProtection/drawing/sheetSprinklerPlan';
+import { drawPipes, odOfLabel } from '../../pipes/pipeGeometry';
 import { FIXTURES, clause } from '../codes';
 import { buildingBox, plantPoint, sewerPoint } from '../drainage';
 import { pickWater, drainLabel } from '../pipes';
@@ -65,15 +66,20 @@ class Plan {
     lines('A-WALL', b.arch.walls);
     drawGrid(c as never, b.arch, up, this.P);
   }
-  pipe(layer: string, q: { a: Point; b: Point }): void {
-    const a = this.pt(q.a);
-    const b = this.pt(q.b);
-    this.c.b.line(layer, ...a, ...b);
+  /** Pipes of one service with their fittings. */
+  pipes(layer: string, list: readonly { a: Point; b: Point; label: string }[], drain = false): void {
     const m = 0.4 * this.c.sheet.scale;
-    this.P.addSoft({ x0: Math.min(a[0], b[0]) - m, y0: Math.min(a[1], b[1]) - m, x1: Math.max(a[0], b[0]) + m, y1: Math.max(a[1], b[1]) + m });
+    const runs = list.map((q) => ({ a: this.pt(q.a), b: this.pt(q.b), odMm: odOfLabel(q.label), drain }));
+    const g = drawPipes(runs, this.c.sheet.scale);
+    for (const l of g.lines) this.c.b.polyline(layer, l.points);
+    for (const l of g.joints) this.c.b.polyline('P-PIPE-FITG', l.points);
+    for (const { a, b, odMm } of runs) {
+      const h = Math.max(m, odMm / 2);
+      this.P.addSoft({ x0: Math.min(a[0], b[0]) - h, y0: Math.min(a[1], b[1]) - h, x1: Math.max(a[0], b[0]) + h, y1: Math.max(a[1], b[1]) + h });
+    }
   }
   /** Text along a pipe; false when the pipe is too short or the place is taken. */
-  along(q: { a: Point; b: Point }, text: string, h = 2.5): boolean {
+  along(q: { a: Point; b: Point; label?: string }, text: string, h = 2.5): boolean {
     const s = this.c.sheet.scale;
     const [ax, ay] = this.pt(q.a);
     const [bx, by] = this.pt(q.b);
@@ -84,7 +90,7 @@ class Plan {
     for (const t of [0.5, 0.35, 0.65, 0.2, 0.8]) {
       const at = Math.min(Math.max(t * len, w / 2 + s), len - w / 2 - s) / len;
       for (const side of [1, -1]) {
-        const off = side * (h / 2 + 1) * s;
+        const off = side * ((h / 2 + 1) * s + (q.label ? odOfLabel(q.label) / 2 : 0));
         const x = ax + (bx - ax) * at + (flat ? 0 : -off);
         const y = ay + (by - ay) * at + (flat ? off : 0);
         const hw = (flat ? w : h * s) / 2;
@@ -207,9 +213,9 @@ export function drawWaterPlan(c: SheetCtx, x: PlSheetData, l: PlLevel): void {
   sheetTitle(c, 28, 574, `WATER SUPPLY PLAN - ${l.name.toUpperCase()}`, subtitle(x, l, s));
   const used = drawFixtures(v, l, (t) => FIXTURES[t].supplyIn > 0);
   const pipes = (d.floorPipes[l.id] ?? []).filter((q) => q.service === 'cold' || q.service === 'hot');
-  for (const q of pipes) v.pipe(LAYER[q.service], q);
+  for (const k of ['cold', 'hot'] as const) v.pipes(LAYER[k], pipes.filter((q) => q.service === k));
   const mains = d.mains.filter((q) => q.levelId === l.id && q.service === 'cold');
-  for (const q of mains) v.pipe('P-DOMW-COLD', q);
+  v.pipes('P-DOMW-COLD', mains);
   drawPlant(v, x, l);
   // isolating valve at the shaft
   for (const q of pipes) {
@@ -254,7 +260,7 @@ export function drawDrainPlan(c: SheetCtx, x: PlSheetData, l: PlLevel): void {
   sheetTitle(c, 28, 574, `DRAINAGE PLAN - ${l.name.toUpperCase()}`, subtitle(x, l, s));
   const used = drawFixtures(v, l, (t) => FIXTURES[t].trapIn > 0 || t === 'rd');
   const pipes = (d.floorPipes[l.id] ?? []).filter((q) => q.service === 'drain' || q.service === 'garage');
-  for (const q of pipes) v.pipe(LAYER[q.service], q);
+  for (const k of ['drain', 'garage'] as const) v.pipes(LAYER[k], pipes.filter((q) => q.service === k), true);
   // fall arrow on the pipes long enough for it
   for (const q of pipes) {
     if ((q.length * M) / s < 14) continue;
@@ -322,8 +328,10 @@ export function drawSitePlan(c: SheetCtx, x: PlSheetData): void {
   const ch = d.drainage.chambers;
   const sewer = sewerPoint(p);
   const mains = d.mains.filter((q) => q.service !== 'cold');
-  for (const q of mains) v.pipe(q.service === 'drain' ? 'P-SANR-PIPE' : 'P-SANR-PUMP', q);
-  ch.forEach((q, i) => v.pipe('P-SANR-PIPE', { a: q, b: ch[i + 1] ?? sewer }));
+  v.pipes('P-SANR-PIPE', mains.filter((q) => q.service === 'drain'), true);
+  v.pipes('P-SANR-PUMP', mains.filter((q) => q.service === 'pumped'));
+  // each run between two chambers is its own straight pipe
+  ch.forEach((q, i) => v.pipes('P-SANR-PIPE', [{ a: q, b: ch[i + 1] ?? sewer, label: drainLabel(q.next.sizeIn) }], true));
   for (const q of p.shafts) {
     const [cx, cy] = v.pt(q);
     c.b.rect('P-SHFT', cx - 350, cy - 300, 700, 600);

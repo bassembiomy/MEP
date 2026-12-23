@@ -1,4 +1,5 @@
 /** M-501: typical installation details, drawn at 1:10. Only the details the design uses are drawn. */
+import { type DuctRun, type Pt, type TerminalBox, type UnitBox, buildDuctGeometry } from '../ducts/ductGeometry';
 import { type Box, FRAME, PX, PY, Placer, type SheetCtx, sheetTitle } from '../fireProtection/drawing/sheetKit';
 import type { PlanModel } from './hvacPlan';
 
@@ -174,7 +175,6 @@ const cassette: Draw = (d) => {
 };
 
 export function drawHvacDetails(c: SheetCtx, m: PlanModel): void {
-  const s = c.sheet.scale;
   const has = (...t: string[]): boolean => m.zones.some((z) => t.includes(z.systemType ?? 'concealed'));
   const ducted = m.zones.some((z) => z.ducts.length > 0);
   const list: [string, Draw][] = [
@@ -184,6 +184,11 @@ export function drawHvacDetails(c: SheetCtx, m: PlanModel): void {
     ['CONDENSATE DRAIN TRAP', condensateTrap],
     ...([...m.cuTags.values()].some((t) => t.length > 0) ? ([['CONDENSING UNIT BASE', outdoorUnit]] as [string, Draw][]) : [])
   ];
+  drawCells(c, list);
+}
+
+function drawCells(c: SheetCtx, list: readonly [string, Draw][]): void {
+  const s = c.sheet.scale;
   const W = 268;
   list.forEach(([title, draw], i) => {
     const col = i % 3;
@@ -195,4 +200,39 @@ export function drawHvacDetails(c: SheetCtx, m: PlanModel): void {
     draw(new D(c, PX(c, x + 12), PY(c, bottom + 45), cell));
     sheetTitle(c, x + 4, bottom + 9, `${i + 1}. ${title}`, `SCALE 1:${s}`);
   });
+}
+
+/** Fittings as on the plans, made by the same rules, at 1:10. */
+const fitting = (runs: DuctRun[], units: UnitBox[], terminals: TerminalBox[], notes: [number, number, string[], number[]][], dims: [number, number, number, number, number, string][] = []): Draw => (d) => {
+  const at = ([x, y]: Pt): Pt => [d.x0 + x, d.y0 + y];
+  const g = buildDuctGeometry(runs, units, terminals, 5);
+  for (const q of g.pieces) {
+    const soft = q.kind === 'flex' || q.kind === 'connector';
+    for (const w of q.walls) {
+      const line = w.map(at);
+      d.c.b.polyline(soft ? 'M-DUCT-FLEX' : 'M-DUCT-SUPL', line);
+      line.slice(1).forEach((b, i) => d.P.addHard({ x0: Math.min(line[i][0], b[0]) - 5, y0: Math.min(line[i][1], b[1]) - 5, x1: Math.max(line[i][0], b[0]) + 5, y1: Math.max(line[i][1], b[1]) + 5 }));
+    }
+    for (const w of q.detail) d.c.b.polyline(soft ? 'M-DUCT-FLEX' : 'M-DUCT-FITG', w.map(at));
+  }
+  for (const c of g.centres) d.c.b.polyline('FP-CNTR', c.points.map(at));
+  for (const q of g.dampers) d.c.b.insert('M-DAMP-VOLU', ...at([q.x, q.y]), (Math.atan2(q.dir[1], q.dir[0]) * 180) / Math.PI, { TAG: 'VD' }, q.widthMm, 'M-DUCT-DAMP');
+  for (const u of units) d.rect(u.x - u.halfX, u.y - u.halfY, 2 * u.halfX, 2 * u.halfY, 'M-HVAC-EQPM');
+  for (const t of terminals) d.c.b.insert('M-DIFF-SUPL', ...at([t.x, t.y]), 0, {}, 2 * t.half, 'M-HVAC-SDFF');
+  for (const q of dims) d.dim(...q);
+  for (const [x, y, text, dirs] of notes) d.note(x, y, text, dirs);
+};
+const duct = (id: string, points: Pt[], widthMm: number, heightMm: number, branch = false): DuctRun => ({ id, service: 'supply', branch, points, widthMm, heightMm });
+
+/** Sheet of the duct fittings; only for rooms with ductwork. */
+export function drawFittingDetails(c: SheetCtx): void {
+  const list: [string, Draw][] = [
+    ['RADIUS ELBOW', fitting([duct('a', [[200, 1200], [1500, 1200]], 400, 250), duct('b', [[1500, 1200], [1500, 0]], 400, 250)], [], [], [[1290, 850, ['CENTRE LINE RADIUS R = 1.5 x W', '(1.0 x W MIN.)'], [225, 200, 210]], [500, 1400, ['FLANGED JOINT (TYP.)'], UP]], [[200, 1000, 200, 1400, 8, 'W']])],
+    ['SQUARE ELBOW WITH TURNING VANES', fitting([duct('a', [[700, 1100], [1300, 1100]], 500, 250), duct('b', [[1300, 1100], [1300, 500]], 500, 250)], [], [], [[1330, 1130, ['TURNING VANES, 50 mm RADIUS,', 'USED WHERE A RADIUS ELBOW HAS NO ROOM'], [45, 60, 30, 90]]], [[700, 850, 700, 1350, 8, 'W']])],
+    ['REDUCER', fitting([duct('a', [[100, 900], [1000, 900]], 600, 300), duct('b', [[1000, 900], [2200, 900]], 350, 250)], [], [], [[1200, 1160, ['SLOPE 15 DEG MAX. EACH SIDE', 'WHERE SPACE ALLOWS'], UP]], [[100, 600, 100, 1200, 8, 'W1'], [2200, 725, 2200, 1075, -8, 'W2']])],
+    ['BRANCH TAKE-OFF', fitting([duct('a', [[100, 1200], [1100, 1200]], 500, 250), duct('b', [[1100, 1200], [2300, 1200]], 350, 250), duct('c', [[1100, 1200], [1100, 100]], 300, 200, true)], [], [], [[900, 900, ['45 DEG ENTRY ON THE UPSTREAM SIDE,', 'LENGTH W / 4, 100 mm MIN.'], [200, 225, 180]], [1250, 720, ['VOLUME DAMPER WITH', 'LOCKING QUADRANT'], [0, 330, 30]], [1700, 1390, ['REDUCER AFTER THE TAKE-OFF'], UP]], [[950, 100, 1250, 100, -8, 'W']])],
+    ['CONNECTION TO UNIT', fitting([duct('a', [[300, 900], [2200, 900]], 350, 250)], [{ x: 300, y: 900, halfX: 300, halfY: 500 }], [], [[675, 1300, ['CANVAS CONNECTOR 150 mm'], UP], [900, 1160, ['TRANSITION, 30 DEG MAX.', 'EACH SIDE'], [45, 30, 60]], [300, 900, ['UNIT'], [270, 240, 300]]])],
+    ['FLEXIBLE DUCT TO DIFFUSER', fitting([duct('a', [[0, 900], [2100, 900]], 300, 200)], [], [{ x: 2100, y: 900, half: 225, service: 'supply' }], [[1200, 1050, ['INSULATED FLEXIBLE DUCT, 1.5 m MAX.'], UP], [600, 760, ['SPIGOT, RECTANGULAR TO ROUND'], DOWN], [2100, 675, ['DIFFUSER WITH PLENUM BOX'], DOWN]])]
+  ];
+  drawCells(c, list);
 }

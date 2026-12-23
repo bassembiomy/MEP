@@ -22,6 +22,7 @@ import { type HvacLevel, emptyLevel, parseHvacProject, serializeHvacProject } fr
 import { type CadUnit, guessCadUnit, placeUnderlay, rescaleUnderlay } from '../engine/hvacProject/underlay';
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO';
 import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
+import { outdoorUnitsOutside } from '../engine/hvacDrawing/components';
 
 export interface Diffuser {
   id: string;
@@ -378,7 +379,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   addFoundRooms: (rooms) => set((state) => {
     let next = state;
     for (const r of rooms) next = { ...next, ...withZone(next, r) };
-    return { zones: next.zones, selectedZoneId: next.selectedZoneId };
+    const old = new Set(state.zones.map((z) => z.id));
+    const added = new Set(next.zones.filter((z) => !old.has(z.id)).map((z) => z.id));
+    return { zones: outdoorUnitsOutside(next.zones, added, state.project), selectedZoneId: next.selectedZoneId };
   }),
 
   updateZone: (id, updates) => set((state) => ({
@@ -471,7 +474,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   designRooms: (ids) => {
     const state = get();
     const failed: string[] = [];
-    const zones = state.zones.map((z) => {
+    const designed = state.zones.map((z) => {
       if (!ids.includes(z.id) || z.isEquipmentLocked || z.isDuctLocked || z.isDiffusersLocked) return z;
       try {
         const type = z.systemType ?? 'concealed';
@@ -488,6 +491,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         return z;
       }
     });
+    const zones = outdoorUnitsOutside(designed, new Set(ids.filter((id) => { const z = designed.find((q) => q.id === id); return z && !z.isEquipmentLocked && !z.isDuctLocked && !z.isDiffusersLocked; })), state.project);
     const snapshot: WorkspaceSnapshot = { snapshotId: newId('snap'), timestamp: Date.now(), zones: structuredClone(state.zones), selectedZoneId: state.selectedZoneId, project: { ...state.project }, description: 'Designed rooms' };
     set({ zones, undoStack: [...state.undoStack, snapshot], redoStack: [], activePreview: null });
     return failed;
@@ -595,7 +599,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         ceilingHeight: 9,
         occupants: 2,
         systemType: 'high-wall',
-        unitPos: { x: 505, y: 120 },
+        unitPos: { x: 536, y: 120 },
         outdoorUnitPos: { x: 580, y: 120 },
         diffusers: [],
         ducts: [],

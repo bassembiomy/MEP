@@ -3,7 +3,8 @@ import { usePlumbingStore } from '../store/plumbingStore'
 import { FIXTURES } from '../engine/plumbing/codes'
 import { buildingBox, chamberPoints, insertChamber, plantPoint, sewerPoint } from '../engine/plumbing/drainage'
 import { FIXTURE_BLOCKS, placeBlock, plId } from '../engine/plumbing/plumbingFile'
-import type { Fixture, PlUnderlay, Point } from '../engine/plumbing/plTypes'
+import { drawPipes, odOfLabel, type PipeLine } from '../engine/pipes/pipeGeometry'
+import type { Fixture, FloorPipe, PlUnderlay, Point } from '../engine/plumbing/plTypes'
 import { snapToWall, visible, wallSegments } from '../engine/plumbing/wallSnap'
 import { FixtureGlyph } from './FixtureGlyph'
 
@@ -34,6 +35,19 @@ const Plan = React.memo(({ u }: { u: PlUnderlay }): React.JSX.Element => {
 Plan.displayName = 'Plan'
 
 type Drag = { mode: 'pan'; sx: number; sy: number; vx: number; vy: number } | { mode: 'move'; from: Point; ids: string[] } | { mode: 'box'; from: Point }
+
+/** Pipes of one service with their fittings: at the real diameter once that is a few pixels wide. */
+const PipePaths = ({ pipes, drain, color, perPx }: { pipes: FloorPipe[]; drain: boolean; color: string; perPx: number }): React.JSX.Element => {
+  const mm = (q: Point): [number, number] => [q.x * 1000, q.y * 1000]
+  const g = drawPipes(pipes.map((q) => ({ a: mm(q.a), b: mm(q.b), odMm: odOfLabel(q.label), drain })), perPx * 2500)
+  const path = (list: PipeLine[]): string => list.map((l) => `M${l.points.map(([x, y]) => `${(x / 1000).toFixed(3)} ${(y / 1000).toFixed(3)}`).join('L')}`).join('')
+  return (
+    <g fill="none" stroke={color} strokeLinecap="round">
+      <path d={path(g.lines)} strokeWidth={drain ? 1.8 : 1.6} vectorEffect="non-scaling-stroke" />
+      <path d={path(g.joints)} strokeWidth={1} opacity={0.8} vectorEffect="non-scaling-stroke" />
+    </g>
+  )
+}
 
 export const PlumbingCanvas: React.FC = () => {
   const s = usePlumbingStore()
@@ -252,11 +266,11 @@ export const PlumbingCanvas: React.FC = () => {
         {view.k > 9 && <rect x={view.x} y={view.y} width={size.w / view.k} height={size.h / view.k} fill="url(#pl-grid)" />}
         {level.underlay && <Plan u={level.underlay} />}
         <g pointerEvents="none">
+          {(['drain', 'garage', 'cold', 'hot', 'return'] as const).map((k) => <PipePaths key={k} pipes={pipes.filter((q) => q.service === k)} drain={k === 'drain' || k === 'garage'} color={COLORS[k]} perPx={px} />)}
           {pipes.map((q, i) => (
             <g key={i}>
-              <line x1={q.a.x} y1={q.a.y} x2={q.b.x} y2={q.b.y} stroke={COLORS[q.service]} strokeWidth={q.service === 'drain' || q.service === 'garage' ? 3 : 2} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
               {q.length * view.k > 60 && (
-                <text transform={`translate(${(q.a.x + q.b.x) / 2} ${(q.a.y + q.b.y) / 2}) rotate(${q.a.x === q.b.x ? -90 : 0})`} y={(q.service === 'cold' ? -4 : 12) * px} fontSize={10 * px} textAnchor="middle" fill={COLORS[q.service]}>{q.label}</text>
+                <text transform={`translate(${(q.a.x + q.b.x) / 2} ${(q.a.y + q.b.y) / 2}) rotate(${q.a.x === q.b.x ? -90 : 0})`} y={(q.service === 'cold' ? -1 : 1) * (odOfLabel(q.label) / 2000) + (q.service === 'cold' ? -4 : 12) * px} fontSize={10 * px} textAnchor="middle" fill={COLORS[q.service]}>{q.label}</text>
               )}
             </g>
           ))}

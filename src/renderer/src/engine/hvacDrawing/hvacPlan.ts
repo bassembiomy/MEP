@@ -1,12 +1,13 @@
 /** Plan sheets: ductwork (M-101), ceiling setting-out (M-102), equipment and refrigerant piping (M-103). */
 import type { DuctSegment, DxfEntity, ProjectMetadata, Zone } from '../../store/projectStore';
-import { STANDARD_EQUIPMENT_CATALOG } from '../hvacCatalogs';
 import { entitiesBBox } from '../fireProtection/drawing/drawingBuilder';
 import { type Box, FRAME, PX, PY, Placer, type SheetCtx, TBLK, clipLine, drawNotes, drawSymbolLegend, sheetBlocks, sheetTitle, textBox, textWidth } from '../fireProtection/drawing/sheetKit';
-import { routeOrthogonalRefrigerantPiping } from '../spatialPlanner';
 import { flowForDisplay, flowUnit, pixelsPerFoot, supplyFlow, zoneLoads, type ZoneLoads } from './hvacData';
-import { type Pt, type Quad, type Run, quadOf, runOutline } from './outline';
+import type { Pt } from '../ducts/ductGeometry';
+import { CONDENSER, refrigerantRoute, ductWidthMm as nominalWidth, terminalWidthMm as terminalWidth, unitHalf, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from './components';
 import { isReturn, outdoorTags, outdoorUnitsOf, sizeText, terminalKey, terminalMarks, terminalsOf, unitTags, unitsOf } from './tags';
+
+type Quad = [Pt, Pt, Pt, Pt];
 
 export interface HvacDrawingInput {
   project: ProjectMetadata;
@@ -160,47 +161,20 @@ const label = (v: View, at: Pt, half: Pt, lines: string[], hP = 2): void => {
 };
 const ring = (at: Pt, s: number): Pt[] => [8, 14, 20, 28, 38, 50, 65].flatMap((r) => Array.from({ length: 16 }, (_, i): Pt => [at[0] + r * s * Math.cos((i * Math.PI) / 8), at[1] + r * s * Math.sin((i * Math.PI) / 8)]));
 
-const nominalWidth = (d: DuctSegment): number => (d.diameterIn && d.shape === 'round' ? d.diameterIn : d.widthIn) * 25;
-
-function unitSize(z: Zone): { block: string; w: number; ratio: number } {
-  const cat = STANDARD_EQUIPMENT_CATALOG.find((e) => e.model === z.catalogModel);
-  const w = cat ? cat.dimensionsIn.width * 25.4 : 0;
-  if (z.systemType === 'cassette') return { block: 'M-EQ-CASS', w: w || 840, ratio: 1 };
-  if (z.systemType === 'high-wall') return { block: 'M-EQ-WALL', w: w || 1000, ratio: 0.25 };
-  if (z.systemType === 'packaged' || z.systemType === 'ahu') return { block: 'M-EQ-RTU', w: w || 2000, ratio: 0.6 };
-  return { block: 'M-EQ-FCU', w: w || 1200, ratio: 0.5 };
-}
-
-/** Air leaves the long side of a unit: turned when the main duct runs along x. */
-function unitRotation(z: Zone, u: { x: number; y: number }): number {
-  if (z.systemType === 'cassette') return 0;
-  const first = z.ducts.find((d) => d.type === 'trunk' && Math.hypot(d.points[0] - u.x, d.points[1] - u.y) < 3);
-  return first && Math.abs(first.points[2] - first.points[0]) > Math.abs(first.points[3] - first.points[1]) ? 90 : 0;
-}
-
-function unitQuads(v: View, z: Zone): Quad[] {
-  const { w, ratio } = unitSize(z);
-  return unitsOf(z).map((u) => {
-    const [x, y] = v.at(u.x, u.y);
-    const turned = unitRotation(z, u) === 90;
-    const hw = (turned ? w * ratio : w) / 2;
-    const hh = (turned ? w : w * ratio) / 2;
-    return [[x - hw, y - hh], [x + hw, y - hh], [x + hw, y + hh], [x - hw, y + hh]];
-  });
-}
+const boxOf = ([x, y]: Pt, [hx, hy]: Pt): Box => ({ x0: x - hx, y0: y - hy, x1: x + hx, y1: y + hy });
+const quadOf = (b: Box): Quad => [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]];
+const unitBoxes = (v: View, z: Zone): Box[] => unitsOf(z).map((u) => boxOf(v.at(u.x, u.y), unitHalf(unitShape(z), unitTurn(z, u))));
+const unitQuads = (v: View, z: Zone): Quad[] => unitBoxes(v, z).map(quadOf);
 
 function drawUnits(v: View, z: Zone): void {
-  const { block, w, ratio } = unitSize(z);
+  const { block, w } = unitShape(z);
+  const boxes = unitBoxes(v, z);
   unitsOf(z).forEach((u, i) => {
     const [x, y] = v.at(u.x, u.y);
-    const rot = unitRotation(z, u);
-    v.c.b.insert(block, x, y, rot, { TAG: v.m.tags.get(z.id)![i], MODEL: z.catalogModel ?? '' }, w, 'M-HVAC-EQPM');
-    const [hw, hh] = rot ? [(w * ratio) / 2, w / 2] : [w / 2, (w * ratio) / 2];
-    v.P.addHard({ x0: x - hw, y0: y - hh, x1: x + hw, y1: y + hh });
+    v.c.b.insert(block, x, y, unitTurn(z, u), { TAG: v.m.tags.get(z.id)![i], MODEL: z.catalogModel ?? '' }, w, 'M-HVAC-EQPM');
+    v.P.addHard(boxes[i]);
   });
 }
-
-const terminalWidth = (size: string): number => Math.max(150, firstNumber(size) * 25);
 
 function drawTerminals(v: View, z: Zone): void {
   for (const d of terminalsOf(z)) {
@@ -251,7 +225,7 @@ function finish(v: View, title: string, notes: string[]): void {
   for (const i of [0, 2, 4]) c.b.text('FP-ANNO', x0 + part * i, y0 + 3.5 * s, 2, `${(part * i) / 1000}${i === 4 ? ' m' : ''}`, { align: 'center' });
   c.b.insert('M-NORTH', PX(c, 815), PY(c, 562), 0, {}, 16 * s, 'FP-ANNO');
   const used = sheetBlocks(c).filter((n) => n !== 'M-NORTH');
-  const layers: [string, string][] = ([['M-DUCT-SUPL', 'SUPPLY AIR DUCT'], ['M-DUCT-RETN', 'RETURN AIR DUCT'], ['M-REFG-PIPE', 'REFRIGERANT LINE SET (LIQUID + GAS)'], ['A-ROOM', 'ROOM OUTLINE'], ['A-BKGD', 'ARCHITECTURAL BACKGROUND']] as [string, string][]).filter(([l]) => c.b.entities.some((e) => e.layer === l && 'x1' in e ? inSheet(c, e.x1) : e.layer === l && e.kind === 'polyline' && inSheet(c, e.points[0][0])));
+  const layers: [string, string][] = ([['M-DUCT-SUPL', 'SUPPLY AIR DUCT'], ['M-DUCT-RETN', 'RETURN AIR DUCT'], ['M-DUCT-FLEX', 'FLEXIBLE DUCT / CANVAS CONNECTOR'], ['M-REFG-PIPE', 'REFRIGERANT LINE SET (LIQUID + GAS)'], ['A-ROOM', 'ROOM OUTLINE'], ['A-BKGD', 'ARCHITECTURAL BACKGROUND']] as [string, string][]).filter(([l]) => c.b.entities.some((e) => e.layer === l && 'x1' in e ? inSheet(c, e.x1) : e.layer === l && e.kind === 'polyline' && inSheet(c, e.points[0][0])));
   const lg = drawSymbolLegend(c, TBLK.x0 + 3, 540, 87, { blocks: used, lines: layers });
   drawNotes(c, TBLK.x0 + 3, 540 - lg.h - 8, 174, 'NOTES', notes, 2.3);
 }
@@ -263,43 +237,35 @@ export function drawDuctPlan(c: SheetCtx, m: PlanModel): Placer {
   const u = flowUnit(m.project.units);
   drawBase(v);
   for (const z of m.zones) {
-    const holes = unitQuads(v, z);
-    for (const kind of ['supply', 'return'] as const) {
-      const ducts = z.ducts.filter((d) => (d.type === 'return') === (kind === 'return') && d.points.length >= 4);
-      const runs: Run[] = ducts.flatMap((d) => Array.from({ length: d.points.length / 2 - 1 }, (_, i): Run => ({ a: v.at(d.points[2 * i], d.points[2 * i + 1]), b: v.at(d.points[2 * i + 2], d.points[2 * i + 3]), width: nominalWidth(d) })));
-      const layer = kind === 'supply' ? 'M-DUCT-SUPL' : 'M-DUCT-RETN';
-      for (const [p, q] of runOutline(runs, holes)) b.line(layer, p[0], p[1], q[0], q[1]);
-      for (const r of runs) {
-        b.line('FP-CNTR', r.a[0], r.a[1], r.b[0], r.b[1]);
-        const bb = entitiesBBox([{ kind: 'polyline', layer, points: quadOf(r), closed: true }]);
-        v.P.addSoft({ x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY });
-      }
+    const g = zoneDuctGeometry(z, m.project, v.at);
+    for (const q of g.pieces) {
+      const soft = q.kind === 'flex' || q.kind === 'connector';
+      const layer = soft ? 'M-DUCT-FLEX' : q.service === 'supply' ? 'M-DUCT-SUPL' : 'M-DUCT-RETN';
+      for (const w of q.walls) b.polyline(layer, w);
+      for (const w of q.detail) b.polyline(soft ? layer : 'M-DUCT-FITG', w);
+      if (!q.outline.length) continue;
+      const bb = entitiesBBox([{ kind: 'polyline', layer, points: q.outline, closed: true }]);
+      const box = { x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY };
+      if (q.kind === 'straight') v.P.addSoft(box);
+      else v.P.addHard(box);
     }
+    for (const c of g.centres) b.polyline('FP-CNTR', c.points);
     drawTerminals(v, z);
     drawUnits(v, z);
-    // a volume damper in every branch, just after the take-off
-    const atTerminal = (x: number, y: number): boolean => terminalsOf(z).some((t) => Math.hypot(t.x - x, t.y - y) < 3);
-    for (const d of z.ducts.filter((q) => q.type === 'branch' && atTerminal(q.points[2], q.points[3]))) {
-      const main = z.ducts.filter((q) => q.type === 'trunk').reduce((w, q) => Math.max(w, nominalWidth(q)), 0) / 2;
-      const p = v.at(d.points[0], d.points[1]);
-      const q = v.at(d.points[2], d.points[3]);
-      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      const w = nominalWidth(d);
-      const t = main + w * 0.35;
-      if (l < t + w * 0.35) continue;
-      const x = p[0] + ((q[0] - p[0]) * t) / l;
-      const y = p[1] + ((q[1] - p[1]) * t) / l;
-      b.insert('M-DAMP-VOLU', x, y, (Math.atan2(q[1] - p[1], q[0] - p[0]) * 180) / Math.PI, { TAG: 'VD' }, w, 'M-DUCT-DAMP');
-      v.P.addHard({ x0: x - w * 0.6, y0: y - w * 0.6, x1: x + w * 0.6, y1: y + w * 0.6 });
+    for (const d of g.dampers) {
+      b.insert('M-DAMP-VOLU', d.x, d.y, (Math.atan2(d.dir[1], d.dir[0]) * 180) / Math.PI, { TAG: 'VD' }, d.widthMm, 'M-DUCT-DAMP');
+      v.P.addHard(boxOf([d.x, d.y], [d.widthMm * 0.6, d.widthMm * 0.6]));
     }
   }
-  for (const z of m.zones) unitsOf(z).forEach((p, i) => label(v, v.at(p.x, p.y), [unitSize(z).w / 2, unitSize(z).w / 2], [m.tags.get(z.id)![i]], 2.5));
+  for (const z of m.zones) unitsOf(z).forEach((p, i) => label(v, v.at(p.x, p.y), unitHalf(unitShape(z), unitTurn(z, p)), [m.tags.get(z.id)![i]], 2.5));
   for (const z of m.zones) {
     const holes = unitQuads(v, z);
     for (const d of z.ducts) {
-      // a collar hidden by its unit gets no label
-      const visible = outside(v.at(d.points[0], d.points[1]), v.at(d.points[2], d.points[3]), holes).length > 0;
-      if (visible) ductLabel(v, d, u);
+      // the size stands at the part that shows: a duct hidden by its unit gets no label
+      const n = d.points.length;
+      const legs = Array.from({ length: n / 2 - 1 }, (_, i) => outside(v.at(d.points[2 * i], d.points[2 * i + 1]), v.at(d.points[2 * i + 2], d.points[2 * i + 3]), holes)).flat();
+      const leg = legs.sort((e, f) => Math.hypot(f[1][0] - f[0][0], f[1][1] - f[0][1]) - Math.hypot(e[1][0] - e[0][0], e[1][1] - e[0][1]))[0];
+      if (leg) ductLabel(v, d, leg, u);
     }
   }
   for (const z of m.zones) {
@@ -314,18 +280,16 @@ export function drawDuctPlan(c: SheetCtx, m: PlanModel): Placer {
     'Ductwork: galvanized steel sheet, constructed and supported to SMACNA HVAC Duct Construction Standards. Sheet thickness: see M-601.',
     'Every branch has a manual volume damper (VD) at the take-off, with a locking quadrant and access.',
     'Flexible duct at diffusers: 1.5 m maximum, fully extended, no sharp bends.',
-    'Transitions between duct sizes: 15 degrees maximum on each side where space allows.',
+    'Reducers: 15 degrees on each side where space allows. Elbows: centre line radius 1.5 x width, 1.0 x width where space is short, else square with turning vanes.',
+    'Take-offs have a 45 degree entry on the upstream side. Units connect through a canvas connector. Straight duct is drawn in 1.2 m joints.',
     'Duct routes are schematic between terminals. Coordinate levels with structure, lighting and sprinklers before fabrication.',
     ...(m.zones.some((z) => terminalsOf(z).some((t) => isReturn(t) && !z.ducts.some((d) => d.type === 'return' && [0, d.points.length - 2].some((i) => Math.hypot(d.points[i] - t.x, d.points[i + 1] - t.y) < 3)))) ? ['Return grilles without a duct open into the ceiling void; the unit takes return air from the void through its return collar.'] : [])
   ]);
   return v.P;
 }
 
-function ductLabel(v: View, d: DuctSegment, u: string): void {
+function ductLabel(v: View, d: DuctSegment, [p, q]: [Pt, Pt], u: string): void {
   const { s } = v;
-  const p = v.at(d.points[0], d.points[1]);
-  const n = d.points.length;
-  const q = v.at(d.points[n - 2], d.points[n - 1]);
   const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
   if (l < 1) return;
   const size = sizeText(d.sizeLabel, v.m.metric);
@@ -434,7 +398,7 @@ export function drawSettingOutPlan(c: SheetCtx, m: PlanModel): Placer {
       const w = terminalWidth(d.size) / 2;
       label(v, v.at(d.x, d.y), [w, w], [m.marks.get(terminalKey(d))!, sizeText(d.size, m.metric)]);
     }
-    if (z.systemType === 'cassette') unitsOf(z).forEach((p, i) => label(v, v.at(p.x, p.y), [unitSize(z).w / 2, unitSize(z).w / 2], [m.tags.get(z.id)![i]]));
+    if (z.systemType === 'cassette') unitsOf(z).forEach((p, i) => label(v, v.at(p.x, p.y), unitHalf(unitShape(z), unitTurn(z, p)), [m.tags.get(z.id)![i]]));
   }
   roomNames(v, (z) => [`CEILING HT. ${m.metric ? `${z.ceilingHeight.toFixed(2)} m` : `${z.ceilingHeight} ft`}`]);
   finish(v, 'AIR TERMINAL SETTING-OUT PLAN', [
@@ -457,12 +421,13 @@ export function drawEquipmentPlan(c: SheetCtx, m: PlanModel): Placer {
     const idus = unitsOf(z);
     odus.forEach((o, i) => {
       const [x, y] = v.at(o.x, o.y);
-      const w = 950;
-      b.insert('M-EQ-CU', x, y, 0, { TAG: m.cuTags.get(z.id)![i] }, w, 'M-HVAC-EQPM');
-      v.P.addHard({ x0: x - w / 2, y0: y - w * 0.2, x1: x + w / 2, y1: y + w * 0.2 });
+      const turn = wallTurn(z, o);
+      const box = boxOf([x, y], unitHalf(CONDENSER, turn));
+      b.insert(CONDENSER.block, x, y, turn, { TAG: m.cuTags.get(z.id)![i] }, CONDENSER.w, 'M-HVAC-EQPM');
+      v.P.addHard(box);
       const targets = odus.length === idus.length ? [idus[i]] : i === 0 ? idus : [];
-      const blocked: Quad[] = [...unitQuads(v, z), [[x - w / 2, y - w * 0.2], [x + w / 2, y - w * 0.2], [x + w / 2, y + w * 0.2], [x - w / 2, y + w * 0.2]]];
-      for (const sg of routeOrthogonalRefrigerantPiping(o, targets).segments) {
+      const blocked: Quad[] = [...unitQuads(v, z), quadOf(box)];
+      for (const sg of refrigerantRoute(z, o, targets, m.project).segments) {
         for (let j = 0; j + 3 < sg.length; j += 2) {
           const p = v.at(sg[j], sg[j + 1]);
           const q = v.at(sg[j + 2], sg[j + 3]);
@@ -475,12 +440,10 @@ export function drawEquipmentPlan(c: SheetCtx, m: PlanModel): Placer {
   }
   for (const z of m.zones) settingOut(v, unitsOf(z).map((d) => v.at(d.x, d.y)), poly(v, z));
   for (const z of m.zones) {
-    const { w, ratio } = unitSize(z);
     unitsOf(z).forEach((p, i) => {
-      const r = unitRotation(z, p);
-      label(v, v.at(p.x, p.y), r ? [(w * ratio) / 2, w / 2] : [w / 2, (w * ratio) / 2], [m.tags.get(z.id)![i], ...(z.catalogModel ? [z.catalogModel] : [])]);
+      label(v, v.at(p.x, p.y), unitHalf(unitShape(z), unitTurn(z, p)), [m.tags.get(z.id)![i], ...(z.catalogModel ? [z.catalogModel] : [])]);
     });
-    if (m.cuTags.get(z.id)!.length) outdoorUnitsOf(z).forEach((p, i) => label(v, v.at(p.x, p.y), [475, 190], [m.cuTags.get(z.id)![i]]));
+    if (m.cuTags.get(z.id)!.length) outdoorUnitsOf(z).forEach((p, i) => label(v, v.at(p.x, p.y), unitHalf(CONDENSER, wallTurn(z, p)), [m.cuTags.get(z.id)![i]]));
   }
   roomNames(v, () => []);
   finish(v, 'EQUIPMENT AND REFRIGERANT PIPING PLAN', [

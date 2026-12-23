@@ -4,6 +4,7 @@
  * the hatched hydraulically remote area, a legend, the demand notes and the penetration note.
  * NFPA 13-2019 §10.2 (heads), §27.1.3 (working plans), §27.2 (hydraulic calculation); IBC §714 (penetrations).
  */
+import { type PipeRun, drawPipes } from '../../pipes/pipeGeometry';
 import { agentLabel, agentOverlay } from '../agent/agentOverlay';
 import { freshOwnerAgents } from '../agent/agentDesign';
 import { floorPipingOverlay } from '../floor/floorPipingOverlay';
@@ -221,14 +222,19 @@ export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData, detailSheet
       }
     }
   };
+  const pipes: PipeRun[] = [];
   for (const o of d.overlay) {
     if ((o.layer !== 'FP-PIPE-MAIN' && o.layer !== 'FP-PIPE-BRANCH') || !o.points || o.points.length < 4) continue;
     const a = P(o.points[0], o.points[1]);
     const z = P(o.points[2], o.points[3]);
     if (Math.hypot(a[0] - z[0], a[1] - z[1]) < 1e-6) continue;
-    b.line(o.layer, a[0], a[1], z[0], z[1]);
+    if (o.kind === 'line' && o.odMm) pipes.push({ a, b: z, odMm: o.odMm, tag: o.layer });
+    else b.line(o.layer, a[0], a[1], z[0], z[1]);
     keepClear([a, z]);
   }
+  // pipes with their tees, elbows and reducers
+  const network = drawPipes(pipes, s);
+  for (const l of [...network.lines, ...network.joints]) b.polyline(l.tag, l.points, false);
 
   // feed main: polylines of the pump-room feed and the FDC line
   for (const o of d.overlay) {
