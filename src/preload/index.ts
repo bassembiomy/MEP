@@ -12,7 +12,11 @@ const api = {
   saveFireProject: (payload: { json: string; suggestedName: string; path?: string }) =>
     ipcRenderer.invoke('fire:save-project', payload),
   /** Pick and read a fire project file (.mepfire). */
-  openFireProject: () => ipcRenderer.invoke('fire:open-project')
+  openFireProject: () => ipcRenderer.invoke('fire:open-project'),
+  /** The same for an HVAC project (.mephvac). */
+  saveHvacProject: (payload: { json: string; suggestedName: string; path?: string }) =>
+    ipcRenderer.invoke('hvac:save-project', payload),
+  openHvacProject: () => ipcRenderer.invoke('hvac:open-project')
 }
 
 if (process.contextIsolated) {

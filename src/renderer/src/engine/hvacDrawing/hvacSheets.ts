@@ -6,7 +6,7 @@ import { titleBlock } from '../fireProtection/drawing/symbols';
 import { catalogOf, ductQuantities, flowForDisplay, flowUnit, heatText, pressureText, requiredEsp, supplyFlow } from './hvacData';
 import { drawHvacDetails } from './hvacDetails';
 import { HVAC_SYMBOLS, M_LAYERS, layerName, renameLayers } from './hvacKit';
-import { type HvacDrawingInput, type PlanModel, drawDuctPlan, drawEquipmentPlan, drawSettingOutPlan, pickHvacScale, planModel } from './hvacPlan';
+import { type HvacDrawingInput, type HvacPlanLevel, type PlanModel, drawDuctPlan, drawEquipmentPlan, drawSettingOutPlan, pickHvacScale, planModel } from './hvacPlan';
 import { outdoorUnitsOf, sizeText, terminalKey, terminalsOf, unitsOf } from './tags';
 
 export type { HvacDrawingInput } from './hvacPlan';
@@ -14,10 +14,21 @@ export type { HvacDrawingInput } from './hvacPlan';
 const GAP = 5000;
 const STANDARDS = 'ASHRAE 62.1 / ASHRAE HANDBOOK FUNDAMENTALS / SMACNA / IMC';
 
-export function generateHvacDrawings(input: HvacDrawingInput, date = new Date().toISOString().slice(0, 10)): Drawing {
-  const zones = input.zones.filter((z) => z.points.length >= 6);
-  if (zones.length === 0) throw new Error('Draw at least one room before making HVAC sheets.');
-  const m = planModel({ ...input, zones });
+export interface HvacSetInput {
+  project: HvacDrawingInput['project'];
+  /** Lowest level first. */
+  levels: HvacPlanLevel[];
+}
+
+/** One set for the building: plans per level (three sheets each), then details and schedules. */
+export function generateHvacDrawings(input: HvacSetInput | HvacDrawingInput, date = new Date().toISOString().slice(0, 10)): Drawing {
+  const levels = ('levels' in input ? input.levels : [{ name: '', zones: input.zones, background: input.background }])
+    .map((l) => ({ ...l, zones: l.zones.filter((z) => z.points.length >= 6) }))
+    .filter((l) => l.zones.length > 0);
+  if (levels.length === 0) throw new Error('Draw at least one room before making HVAC sheets.');
+  const several = levels.length > 1;
+  // in the schedules a room is named with its level
+  const m = planModel({ project: input.project, zones: levels.flatMap((l) => l.zones.map((z) => (several ? { ...z, name: `${l.name} - ${z.name}` } : z))) });
   const b = new DrawingBuilder(`HVAC - ${input.project.name}`, M_LAYERS);
   const sheets: SheetInfo[] = [];
   let ox = 0;
@@ -25,14 +36,21 @@ export function generateHvacDrawings(input: HvacDrawingInput, date = new Date().
     const sheet: SheetInfo = { number, title, scale, paper: 'A1', paperWidthMm: 841, paperHeightMm: 594, originX: ox, originY: 0 };
     ox += 841 * scale + GAP;
     sheets.push(sheet);
-    titleBlock(b, sheet, { project: input.project.name, projectNumber: '', drawingTitle: title, sheetNumber: number, scaleText, date, drawnBy: '', checkedBy: '', standards: STANDARDS });
+    titleBlock(b, sheet, { project: input.project.name, projectNumber: input.project.number ?? '', drawingTitle: title, sheetNumber: number, scaleText, date, drawnBy: input.project.designer ?? '', checkedBy: '', standards: STANDARDS });
     return { b, sheet };
   };
   drawFrontSheet(open('M-001', 'HVAC LEGEND, DESIGN CRITERIA & GENERAL NOTES', 10, 'NTS'), m);
-  const scale = pickHvacScale(m);
-  if (zones.some((z) => z.ducts.length > 0 || terminalsOf(z).length > 0)) drawDuctPlan(open('M-101', 'DUCTWORK LAYOUT PLAN', scale), m);
-  if (zones.some((z) => terminalsOf(z).length > 0 || z.systemType === 'cassette')) drawSettingOutPlan(open('M-102', 'AIR TERMINAL SETTING-OUT PLAN', scale), m);
-  if (zones.some((z) => unitsOf(z).length > 0)) drawEquipmentPlan(open('M-103', 'EQUIPMENT & REFRIGERANT PIPING PLAN', scale), m);
+  let sheetNo = 101;
+  for (const level of levels) {
+    const lm = planModel({ project: input.project, zones: level.zones, background: level.background }, m.zones);
+    const scale = pickHvacScale(lm);
+    const plan = (title: string, draw: (c: SheetCtx, model: PlanModel) => unknown): void => {
+      draw(open(`M-${sheetNo++}`, several ? `${title} - ${level.name.toUpperCase()}` : title, scale), lm);
+    };
+    if (level.zones.some((z) => z.ducts.length > 0 || terminalsOf(z).length > 0)) plan('DUCTWORK LAYOUT PLAN', drawDuctPlan);
+    if (level.zones.some((z) => terminalsOf(z).length > 0 || z.systemType === 'cassette')) plan('AIR TERMINAL SETTING-OUT PLAN', drawSettingOutPlan);
+    if (level.zones.some((z) => unitsOf(z).length > 0)) plan('EQUIPMENT & REFRIGERANT PIPING PLAN', drawEquipmentPlan);
+  }
   drawHvacDetails(open('M-501', 'HVAC INSTALLATION DETAILS', 10, '1:10'), m);
   let page = 1;
   drawSchedules(open('M-601', 'HVAC SCHEDULES', 10, 'NTS'), m, () => open(`M-601${String.fromCharCode(64 + page++)}`, `HVAC SCHEDULES (${page})`, 10, 'NTS'));

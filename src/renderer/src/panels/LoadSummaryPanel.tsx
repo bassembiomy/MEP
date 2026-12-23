@@ -1,10 +1,14 @@
 import React from 'react';
-import { useProjectStore } from '../store/projectStore';
+import { allLevels, useProjectStore } from '../store/projectStore';
 import { calculateZoneLoad } from '../engine/loadCalc';
 import { Table } from 'lucide-react';
 
 export const LoadSummaryPanel: React.FC = () => {
-  const { zones, project } = useProjectStore();
+  const state = useProjectStore();
+  const { project } = state;
+  const levels = allLevels(state);
+  // the whole building; with several levels a room is named with its level
+  const zones = levels.flatMap((l) => l.zones.map((z) => (levels.length > 1 ? { ...z, name: `${l.name} - ${z.name}` } : z)));
 
   const isImperial = project.units === 'imperial';
 

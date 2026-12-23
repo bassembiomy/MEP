@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useProjectStore } from '../store/projectStore';
+import { CAD_UNITS, type CadUnit } from '../engine/hvacProject/underlay';
 import { parseDxfText } from '../engine/dxfParser';
 import { parseDwgBuffer } from '../engine/dwgParser';
 import { MousePointer, PenTool, Hand, RefreshCw, Trash2, ShieldAlert, Upload, X, CheckCircle, LayoutGrid } from 'lucide-react';
@@ -15,20 +16,22 @@ export const Toolbar: React.FC = () => {
     selectedZoneId,
     deleteZone,
     dxfEntities,
-    setDxfData,
+    importUnderlay,
+    setUnderlayUnit,
+    underlay,
+    dxfBoundingBox,
     clearDxfData,
-    loadDemoSystems
+    loadDemoSystems,
+    zones
   } = useProjectStore();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setFileName(file.name);
     setIsLoading(true);
 
     const isDwg = file.name.toLowerCase().endsWith('.dwg');
@@ -40,7 +43,7 @@ export const Toolbar: React.FC = () => {
           const buffer = event.target?.result as ArrayBuffer;
           parseDwgBuffer(new Uint8Array(buffer))
             .then((parsed) => {
-              setDxfData(parsed.entities, parsed.bbox);
+              importUnderlay(parsed, file.name);
             })
             .catch((err) => {
               alert(`Error parsing DWG: ${err.message}`);
@@ -51,7 +54,7 @@ export const Toolbar: React.FC = () => {
         } else {
           const text = event.target?.result as string;
           const parsed = parseDxfText(text);
-          setDxfData(parsed.entities, parsed.bbox);
+          importUnderlay(parsed, file.name);
           setIsLoading(false);
         }
       } catch (err: any) {
@@ -69,7 +72,6 @@ export const Toolbar: React.FC = () => {
 
   const handleClearDxf = () => {
     clearDxfData();
-    setFileName(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -120,7 +122,7 @@ export const Toolbar: React.FC = () => {
         </button>
 
         <button
-          onClick={loadDemoSystems}
+          onClick={() => (zones.length === 0 || window.confirm('Replace the rooms of this level with the demo rooms?')) && loadDemoSystems()}
           className="flex items-center gap-3 w-full px-4 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-blue-600 to-teal-500 hover:from-blue-500 hover:to-teal-400 text-white shadow-lg shadow-blue-500/10 hover:shadow-blue-500/25 transition-all duration-300 border border-blue-500/20"
         >
           <LayoutGrid size={16} />
@@ -153,7 +155,7 @@ export const Toolbar: React.FC = () => {
       <hr className="border-neutral-800" />
 
       {/* DXF/DWG Upload Section */}
-      <div className="flex flex-col gap-2">
+      <div id="underlay-section" className="flex flex-col gap-2">
         <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">AutoCAD Underlay (.dxf, .dwg)</span>
         <input
           ref={fileInputRef}
@@ -177,8 +179,8 @@ export const Toolbar: React.FC = () => {
             <div className="flex items-center justify-between bg-neutral-950 p-2.5 rounded-xl border border-neutral-800">
               <div className="flex items-center gap-1.5 min-w-0">
                 <CheckCircle size={14} className="text-emerald-500 shrink-0" />
-                <span className="text-[10px] text-neutral-400 truncate max-w-[100px]" title={fileName || 'dxf'}>
-                  {fileName || 'CAD Plan'}
+                <span className="text-[10px] text-neutral-400 truncate max-w-[100px]" title={underlay?.fileName ?? 'dxf'}>
+                  {underlay?.fileName ?? 'CAD Plan'}
                 </span>
               </div>
               <button
@@ -189,8 +191,30 @@ export const Toolbar: React.FC = () => {
               </button>
             </div>
             <p className="text-[9px] text-neutral-500 text-right -mt-1 mr-1">
+              {dxfBoundingBox && project.scale > 0 && (
+                <span className="mr-2" data-testid="underlay-size">
+                  {((dxfBoundingBox.maxX - dxfBoundingBox.minX) / project.scale).toFixed(1)} x {((dxfBoundingBox.maxY - dxfBoundingBox.minY) / project.scale).toFixed(1)}{' '}
+                  {project.units === 'metric' ? 'm' : 'ft'}
+                </span>
+              )}
               CAD Elements: <strong className="text-neutral-400 font-mono font-medium">{dxfEntities.length}</strong>
             </p>
+            {underlay && (
+              <label className="text-[10px] text-neutral-400 flex flex-col gap-1">
+                <span>Drawing unit of the file</span>
+                <select
+                  data-testid="underlay-unit"
+                  value={underlay.unit}
+                  onChange={(e) => setUnderlayUnit(e.target.value as CadUnit)}
+                  className="bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1.5 text-xs text-neutral-200"
+                >
+                  {CAD_UNITS.map((u) => (
+                    <option key={u.id} value={u.id}>{u.label}</option>
+                  ))}
+                </select>
+                {!underlay.sure && <span className="text-amber-400">The file does not give a usable unit. Check the plan size above, then pick the unit.</span>}
+              </label>
+            )}
           </div>
         )}
       </div>
@@ -223,7 +247,7 @@ export const Toolbar: React.FC = () => {
       <div className="bg-blue-950/20 border border-blue-900/30 p-3 rounded-xl flex gap-2">
         <ShieldAlert size={16} className="text-blue-500 shrink-0 mt-0.5" />
         <p className="text-[10px] text-blue-400 leading-normal">
-          Click on the canvas to place points. Double-click near your first point to close the zone boundary.
+          Click the room corners. They catch the corners of the floor plan. Click the first corner again, or double-click, to close the room.
         </p>
       </div>
     </div>

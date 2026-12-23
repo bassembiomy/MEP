@@ -1,7 +1,10 @@
 /**
- * Fire project file I/O (.mepfire). Uses the Electron IPC bridge when available and falls back to a
+ * Project file I/O (.mepfire, .mephvac). Uses the Electron IPC bridge when available and falls back to a
  * browser download / <input type=file> when the app runs in a plain browser (dev).
  */
+export type ProjectKind = 'fire' | 'hvac'
+const EXTENSION: Record<ProjectKind, string> = { fire: 'mepfire', hvac: 'mephvac' }
+
 export interface SaveResult {
   ok: boolean
   path?: string
@@ -21,18 +24,21 @@ function bridge(): Window['api'] | undefined {
 export async function saveProjectFile(
   json: string,
   suggestedName: string,
-  path?: string | null
+  path?: string | null,
+  kind: ProjectKind = 'fire'
 ): Promise<SaveResult> {
   const api = bridge()
-  if (api && typeof api.saveFireProject === 'function') {
-    return api.saveFireProject({ json, suggestedName, path: path ?? undefined })
+  const ext = EXTENSION[kind]
+  const save = kind === 'hvac' ? api?.saveHvacProject : api?.saveFireProject
+  if (typeof save === 'function') {
+    return save({ json, suggestedName, path: path ?? undefined })
   }
   try {
     const blob = new Blob([json], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = suggestedName.replace(/\.mepfire$/i, '') + '.mepfire'
+    a.download = `${suggestedName.replace(/\.mep(fire|hvac)$/i, '')}.${ext}`
     document.body.appendChild(a)
     a.click()
     a.remove()
@@ -43,15 +49,14 @@ export async function saveProjectFile(
   }
 }
 
-export function openProjectFile(): Promise<OpenResult> {
+export function openProjectFile(kind: ProjectKind = 'fire'): Promise<OpenResult> {
   const api = bridge()
-  if (api && typeof api.openFireProject === 'function') {
-    return api.openFireProject()
-  }
+  const open = kind === 'hvac' ? api?.openHvacProject : api?.openFireProject
+  if (typeof open === 'function') return open()
   return new Promise<OpenResult>((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = '.mepfire,application/json'
+    input.accept = `.${EXTENSION[kind]},application/json`
     input.onchange = () => {
       const file = input.files?.[0]
       if (!file) {

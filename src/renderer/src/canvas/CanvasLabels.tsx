@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { Group, Line, Rect, Text } from 'react-konva';
-import type { AnnotationVisibility, ProjectMetadata, Zone } from '../store/projectStore';
+import { useProjectStore, type AnnotationVisibility, type ProjectMetadata, type Zone } from '../store/projectStore';
 import { LINE_HEIGHT, placeLabels } from './labelLayout';
 import { zoneLabels } from './zoneLabels';
 
@@ -13,10 +13,14 @@ interface Props {
 }
 
 export const CanvasLabels: React.FC<Props> = ({ zones, project, stageScale, visibility, selectedZoneId }) => {
+  const levels = useProjectStore((s) => s.levels);
+  const activeLevelId = useProjectStore((s) => s.activeLevelId);
   const placed = useMemo(() => {
-    const { labels, obstacles } = zoneLabels(zones, project, stageScale, visibility, selectedZoneId);
+    // tags are numbered through the building
+    const building = levels.flatMap((l) => (l.id === activeLevelId ? zones : l.zones));
+    const { labels, obstacles } = zoneLabels(zones, project, stageScale, visibility, selectedZoneId, building);
     return placeLabels(labels, obstacles);
-  }, [zones, project, stageScale, visibility, selectedZoneId]);
+  }, [zones, project, stageScale, visibility, selectedZoneId, levels, activeLevelId]);
 
   return (
     <Group listening={false}>

@@ -1,7 +1,8 @@
 import { CanvasLabels } from './CanvasLabels';
+import { closedOutline, gridStep, snapCorners, snapPointer } from './drawSnap';
 import { symbolScale } from './zoneLabels';
 import { pixelsPerFoot } from '../engine/units';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { Stage, Layer, Line, Circle, Text, Group, Shape, Rect } from 'react-konva';
 import { useProjectStore } from '../store/projectStore';
 import { snapToGrid } from '../engine/geometry';
@@ -28,7 +29,8 @@ export const FloorPlanCanvas: React.FC = () => {
     dxfBoundingBox,
     dxfLayers,
     annotationVisibility,
-    activePreview
+    activePreview,
+    activeLevelId
   } = useProjectStore();
 
   const stageRef = useRef<Konva.Stage>(null);
@@ -174,15 +176,15 @@ export const FloorPlanCanvas: React.FC = () => {
     });
   }, [selectedZoneId, zones, handleFitDesign, stageSize]);
 
-  const hasAutoFittedRef = useRef<boolean>(false);
-
-  // Auto-fit ONLY on initial mount or when a new CAD drawing/bounding box is loaded
+  // Auto-fit once per level and floor plan, as soon as there is something to show
+  const fittedRef = useRef<{ level: string; bbox: unknown } | null>(null);
   useEffect(() => {
-    if (!hasAutoFittedRef.current && (zones.length > 0 || dxfBoundingBox)) {
+    const f = fittedRef.current;
+    if ((zones.length > 0 || dxfBoundingBox) && (f?.level !== activeLevelId || f.bbox !== dxfBoundingBox)) {
       handleFitDesign();
-      hasAutoFittedRef.current = true;
+      fittedRef.current = { level: activeLevelId, bbox: dxfBoundingBox };
     }
-  }, [dxfBoundingBox, handleFitDesign, zones.length]);
+  }, [activeLevelId, dxfBoundingBox, handleFitDesign, zones.length]);
 
   // Global keyboard listener for Spacebar panning
   useEffect(() => {
@@ -226,7 +228,15 @@ export const FloorPlanCanvas: React.FC = () => {
     };
   }, [drawMode, isPanning, isSpacePressed]);
 
-  const gridSpacing = project.units === 'imperial' ? 10 : 10;
+  const gridSpacing = 10;
+  const corners = useMemo(() => (drawMode === 'polyline' ? snapCorners(dxfEntities, dxfLayers, zones) : []), [drawMode, dxfEntities, dxfLayers, zones]);
+  const lastClickRef = useRef<{ x: number; y: number } | null>(null);
+  const SNAP_PX = 10;
+  const finishRoom = (points: number[]): void => {
+    const outline = closedOutline(points, 2 / stageScale);
+    if (outline) addZone(outline);
+    clearTempPoints();
+  };
 
   const handleMouseMove = (e: Konva.KonvaEventObject<MouseEvent>) => {
     const stage = stageRef.current;
@@ -248,13 +258,13 @@ export const FloorPlanCanvas: React.FC = () => {
     const pos = stage.getPointerPosition();
     if (pos) {
       const localPos = transform.point(pos);
-      const nx = snapToGrid(localPos.x, gridSpacing);
-      const ny = snapToGrid(localPos.y, gridSpacing);
+      const { x: nx, y: ny } = snapPointer(localPos, [...tempPoints.slice(0, 2), ...corners], SNAP_PX / stage.scaleX(), gridStep(project));
       setMousePos((prev) => (prev.x === nx && prev.y === ny ? prev : { x: nx, y: ny }));
     }
   };
 
   const handleMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
+    handlePointerDownPosition();
     // Middle click pan OR Left click when Spacebar is held OR Left click in 'pan' mode
     if (e.evt.button === 1 || (e.evt.button === 0 && (isSpacePressed || drawMode === 'pan'))) {
       e.evt.preventDefault();
@@ -271,17 +281,27 @@ export const FloorPlanCanvas: React.FC = () => {
     if (e.evt.button !== 0 || isSpacePressed || drawMode === 'pan') return;
 
     if (drawMode === 'polyline') {
-      const sx = mousePos.x;
-      const sy = mousePos.y;
-      addTempPoint(sx, sy);
+      const stage = stageRef.current;
+      const pointer = stage?.getPointerPosition();
+      if (!stage || !pointer) return;
+      lastClickRef.current = pointer;
+      const at = stage.getAbsoluteTransform().copy().invert().point(pointer);
+      const p = snapPointer(at, [...tempPoints.slice(0, 2), ...corners], SNAP_PX / stage.scaleX(), gridStep(project));
+      // a click on the first corner closes the room
+      if (tempPoints.length >= 6 && Math.hypot(p.x - tempPoints[0], p.y - tempPoints[1]) < 0.5) finishRoom(tempPoints);
+      else addTempPoint(p.x, p.y);
     }
   };
 
+  // Two quick clicks on different corners also arrive as a double click: only one on the same spot ends the room.
+  const firstClickRef = useRef<{ x: number; y: number } | null>(null);
+  const handlePointerDownPosition = (): void => {
+    firstClickRef.current = lastClickRef.current;
+  };
   const handleDoubleClick = () => {
-    if (drawMode === 'polyline' && tempPoints.length >= 6) {
-      addZone(tempPoints);
-      clearTempPoints();
-    }
+    const a = firstClickRef.current;
+    const b = lastClickRef.current;
+    if (drawMode === 'polyline' && tempPoints.length >= 6 && a && b && Math.hypot(a.x - b.x, a.y - b.y) < 8) finishRoom(tempPoints);
   };
 
   // Continuous smooth exponential cursor-anchored zooming

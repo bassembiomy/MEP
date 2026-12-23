@@ -14,6 +14,12 @@ export interface HvacDrawingInput {
   background?: DxfEntity[];
 }
 
+export interface HvacPlanLevel {
+  name: string;
+  zones: Zone[];
+  background?: DxfEntity[];
+}
+
 export interface PlanModel extends HvacDrawingInput {
   /** Model mm per canvas pixel. */
   k: number;
@@ -31,7 +37,8 @@ const SCALES = [20, 25, 50, 75, 100, 125, 150, 200, 250, 500, 1000, 2000, 5000];
 
 export const firstNumber = (s: string): number => Number(/\d+(\.\d+)?/.exec(s)?.[0] ?? 0);
 
-export function planModel(input: HvacDrawingInput): PlanModel {
+/** `all`: the rooms of the whole project, so that tags and type marks run through every level. */
+export function planModel(input: HvacDrawingInput, all: Zone[] = input.zones): PlanModel {
   const k = 304.8 / pixelsPerFoot(input.project);
   const xs: number[] = [];
   const ys: number[] = [];
@@ -50,9 +57,9 @@ export function planModel(input: HvacDrawingInput): PlanModel {
     k,
     extent: { x0: bound(xs, Math.min) - pad, y0: bound(ys, Math.min) - pad, x1: bound(xs, Math.max) + pad, y1: bound(ys, Math.max) + pad },
     metric: input.project.units === 'metric',
-    tags: unitTags(input.zones),
-    cuTags: outdoorTags(input.zones),
-    marks: terminalMarks(input.zones),
+    tags: unitTags(all),
+    cuTags: outdoorTags(all),
+    marks: terminalMarks(all),
     loads: new Map(input.zones.map((z) => [z.id, zoneLoads(z, input.project)]))
   };
 }
@@ -106,8 +113,10 @@ function drawBase(v: View): void {
   for (const e of v.m.background ?? []) {
     if (e.type === 'TEXT' || e.type === 'MTEXT') continue;
     if (e.points) {
-      for (let i = 0; i + 3 < e.points.length; i += 2) {
-        const seg = clip(v.at(e.points[i], e.points[i + 1]), v.at(e.points[i + 2], e.points[i + 3]), area);
+      // a LINE keeps its first point in x, y
+      const pts = e.type === 'LINE' ? [e.x ?? 0, e.y ?? 0, ...e.points] : e.points;
+      for (let i = 0; i + 3 < pts.length; i += 2) {
+        const seg = clip(v.at(pts[i], pts[i + 1]), v.at(pts[i + 2], pts[i + 3]), area);
         if (seg) b.line('A-BKGD', seg[0][0], seg[0][1], seg[1][0], seg[1][1]);
       }
     } else if (e.type === 'CIRCLE' && e.radius && e.x !== undefined && e.y !== undefined) {

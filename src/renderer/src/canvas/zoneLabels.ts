@@ -17,7 +17,7 @@ const SYSTEM: Record<string, string> = {
   cassette: 'Cassette split', 'high-wall': 'High wall split', packaged: 'Packaged unit', ahu: 'Air handling unit', fcu: 'Ducted fan coil', vrf: 'VRF', concealed: 'Concealed split'
 };
 
-export function zoneLabels(zones: readonly Zone[], project: ProjectMetadata, stageScale: number, show: AnnotationVisibility, selectedZoneId: string | null): { labels: LabelRequest[]; obstacles: Rect[] } {
+export function zoneLabels(zones: readonly Zone[], project: ProjectMetadata, stageScale: number, show: AnnotationVisibility, selectedZoneId: string | null, building: readonly Zone[] = zones): { labels: LabelRequest[]; obstacles: Rect[] } {
   const labels: LabelRequest[] = [];
   const obstacles: Rect[] = [];
   const fs = FONT_PX / stageScale;
@@ -25,7 +25,7 @@ export function zoneLabels(zones: readonly Zone[], project: ProjectMetadata, sta
   const flow = (cfm: number): string => `${flowForDisplay(cfm, project.units).toLocaleString()} ${flowUnit(project.units)}`;
   const px = pixelsPerFoot(project);
 
-  const tags = unitTags(zones);
+  const tags = unitTags(building);
   for (const z of zones) {
     const load = calculateZoneLoad(z, project);
     const selected = z.id === selectedZoneId;

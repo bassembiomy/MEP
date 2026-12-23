@@ -1,34 +1,43 @@
 import React, { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useProjectStore } from '../store/projectStore'
+import { allLevels, useProjectStore } from '../store/projectStore'
 import { generateHvacDrawings } from '../engine/hvacDrawing/hvacSheets'
+import { unitsOf } from '../engine/hvacDrawing/tags'
 import { buildHvacPackage } from '../engine/hvacDrawing/hvacPackage'
 import { makeZip } from '../engine/fireProtection/export/zipWriter'
 import { SheetViewer } from '../fire/SheetViewer'
 import { safeFileName } from '../fire/download'
 
 export const HvacDrawingsPanel: React.FC = () => {
-  const { project, zones, dxfEntities, dxfLayers } = useProjectStore(
+  const state = useProjectStore(
     useShallow((s) => ({
       project: s.project,
+      levels: s.levels,
+      activeLevelId: s.activeLevelId,
       zones: s.zones,
       dxfEntities: s.dxfEntities,
-      dxfLayers: s.dxfLayers
+      dxfBoundingBox: s.dxfBoundingBox,
+      dxfLayers: s.dxfLayers,
+      underlay: s.underlay
     }))
   )
+  const { project } = state
   const [activeSheet, setActiveSheet] = useState(0)
-  const hasRooms = zones.some((z) => z.points.length >= 6)
-  const undesigned = zones.filter((z) => z.diffusers.length === 0 && z.ducts.length === 0 && z.systemType !== 'high-wall')
+  const levels = useMemo(() => allLevels(state), [state])
+  const undesigned = levels.flatMap((l) => l.zones).filter((z) => unitsOf(z).length === 0)
   const drawing = useMemo(
     () =>
-      hasRooms
+      levels.some((l) => l.zones.some((z) => z.points.length >= 6))
         ? generateHvacDrawings({
             project,
-            zones,
-            background: dxfEntities.filter((e) => dxfLayers[e.layer || '0']?.visible !== false)
+            levels: levels.map((l) => ({
+              name: l.name,
+              zones: l.zones,
+              background: l.dxfEntities.filter((e) => l.dxfLayers[e.layer || '0']?.visible !== false)
+            }))
           })
         : null,
-    [project, zones, dxfEntities, dxfLayers, hasRooms]
+    [project, levels]
   )
 
   if (!drawing) {
@@ -42,8 +51,8 @@ export const HvacDrawingsPanel: React.FC = () => {
     <div className="flex flex-col gap-3">
       {undesigned.length > 0 && (
         <div className="text-[11px] rounded-lg px-3 py-2 border border-amber-800 text-amber-200 bg-amber-950/30">
-          No air distribution yet: {undesigned.map((z) => z.name).join(', ')}. Design these rooms
-          in Air Distribution, then come back.
+          No air system yet: {undesigned.map((z) => z.name).join(', ')}. Design them in
+          the Rooms tab, then come back.
         </div>
       )}
       <SheetViewer

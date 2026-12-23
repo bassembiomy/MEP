@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { Toolbar } from './components/Toolbar';
 import { FloorPlanCanvas } from './canvas/FloorPlanCanvas';
 import { ZonePropertiesPanel } from './panels/ZonePropertiesPanel';
@@ -6,6 +6,8 @@ import { OptimizerStudioPanel } from './panels/OptimizerStudioPanel';
 import { StaticPressurePanel } from './panels/StaticPressurePanel';
 import { SystemComparisonTable } from './panels/SystemComparisonTable';
 import { LoadSummaryPanel } from './panels/LoadSummaryPanel';
+import { RoomsPanel } from './panels/RoomsPanel';
+import { HvacProjectBar } from './components/HvacProjectBar';
 import { HvacDrawingsPanel } from './panels/HvacDrawingsPanel';
 import { AirDistributionSchedulePanel } from './panels/AirDistributionSchedulePanel';
 import { useProjectStore } from './store/projectStore';
@@ -14,10 +16,14 @@ import { useFireProtectionStore } from './store/fireProtectionStore';
 import { useFireProjectStore } from './store/fireProjectStore';
 import { FireWorkspace } from './fire/FireWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler } from 'lucide-react';
+import { Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler, FilePlus, LayoutList } from 'lucide-react';
 
 function App(): React.JSX.Element {
-  const { project, setProject, activeTab, setActiveTab } = useProjectStore();
+  const { project, setProject, activeTab, setActiveTab, dirty: hvacDirty, fileError: hvacError, saveProject: saveHvac, openProject, newProject } = useProjectStore();
+  const discardOk = (): boolean => !useProjectStore.getState().dirty || window.confirm('The project has unsaved changes. Continue without saving?');
+  const openHvac = useCallback(async (): Promise<void> => {
+    if (discardOk()) await openProject();
+  }, [openProject]);
   const discipline = useFireProtectionStore((s) => s.discipline);
   const setDiscipline = useFireProtectionStore((s) => s.setDiscipline);
   const isFire = discipline === 'fire';
@@ -26,27 +32,26 @@ function App(): React.JSX.Element {
   const saveFireProject = useFireProjectStore((s) => s.saveProject);
   const openFireProject = useFireProjectStore((s) => s.openProject);
 
-  // Ctrl+S / Ctrl+O (Ctrl+Shift+S = save as) while the Fire Fighting discipline is active.
+  // Ctrl+S / Ctrl+O (Ctrl+Shift+S = save as) act on the discipline that is open.
   useEffect(() => {
-    if (!isFire) return;
     const onKey = (e: KeyboardEvent): void => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 's') {
         e.preventDefault();
-        void saveFireProject(e.shiftKey);
+        void (isFire ? saveFireProject : saveHvac)(e.shiftKey);
       } else if (k === 'o') {
         e.preventDefault();
-        void openFireProject();
+        void (isFire ? openFireProject : openHvac)();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFire, saveFireProject, openFireProject]);
+  }, [isFire, saveFireProject, openFireProject, saveHvac, openHvac]);
 
   useEffect(() => {
-    document.title = isFire ? `${fireName || 'Fire project'}${fireDirty ? ' •' : ''} - MEP Fire Fighting Designer` : 'MEP HVAC Designer';
-  }, [isFire, fireName, fireDirty]);
+    document.title = isFire ? `${fireName || 'Fire project'}${fireDirty ? ' •' : ''} - MEP Fire Fighting Designer` : `${project.name || 'HVAC project'}${hvacDirty ? ' •' : ''} - MEP HVAC Designer`;
+  }, [isFire, fireName, fireDirty, project.name, hvacDirty]);
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col font-sans selection:bg-blue-600/30 selection:text-blue-200">
@@ -66,16 +71,14 @@ function App(): React.JSX.Element {
             <h1 className="text-base font-bold tracking-wider text-neutral-100 uppercase">
               {isFire ? 'MEP Fire Fighting Designer' : 'MEP HVAC Designer'}
             </h1>
-            {isFire && (
-              <div className="text-xs font-semibold text-neutral-300 flex items-center gap-1" data-testid="project-title">
-                <span>{fireName || 'Untitled project'}</span>
-                {fireDirty && (
-                  <span className="text-orange-400" title="Unsaved changes" data-testid="dirty-dot">
-                    •
-                  </span>
-                )}
-              </div>
-            )}
+            <div className="text-xs font-semibold text-neutral-300 flex items-center gap-1" data-testid="project-title">
+              <span>{(isFire ? fireName : project.name) || 'Untitled project'}</span>
+              {(isFire ? fireDirty : hvacDirty) && (
+                <span className="text-orange-400" title="Unsaved changes" data-testid="dirty-dot">
+                  •
+                </span>
+              )}
+            </div>
             <p className="text-[10px] text-neutral-500 font-medium">
               {isFire
                 ? 'NFPA 13 / 14 / 20 / 22 Fire Pump Room & Water Tank Design'
@@ -104,28 +107,36 @@ function App(): React.JSX.Element {
           </button>
         </div>
 
-        {isFire && (
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
+          {!isFire && (
             <button
               type="button"
-              data-testid="save-project"
-              title="Save project (Ctrl+S, Ctrl+Shift+S = Save as)"
-              onClick={() => void saveFireProject()}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+              data-testid="new-project"
+              onClick={() => discardOk() && newProject()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-blue-400 cursor-pointer"
             >
-              <Save size={14} /> Save
+              <FilePlus size={14} /> New
             </button>
-            <button
-              type="button"
-              data-testid="open-project"
-              title="Open project (Ctrl+O)"
-              onClick={() => void openFireProject()}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
-            >
-              <FolderOpen size={14} /> Open
-            </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            data-testid="save-project"
+            title="Save project (Ctrl+S, Ctrl+Shift+S = Save as)"
+            onClick={() => void (isFire ? saveFireProject : saveHvac)()}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+          >
+            <Save size={14} /> Save
+          </button>
+          <button
+            type="button"
+            data-testid="open-project"
+            title="Open project (Ctrl+O)"
+            onClick={() => void (isFire ? openFireProject : openHvac)()}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+          >
+            <FolderOpen size={14} /> Open
+          </button>
+        </div>
 
         {/* Global Design Conditions */}
         {!isFire && (
@@ -206,6 +217,10 @@ function App(): React.JSX.Element {
       <main className="relative z-10 flex-1 grid grid-cols-1 2xl:grid-cols-4 gap-6 p-6">
         {/* Draw Board Workspace (Left Column - Spans 3/4) */}
         <div className="2xl:col-span-3 min-w-0 flex flex-col gap-6">
+          {hvacError && (
+            <div role="alert" className="text-xs rounded-xl px-4 py-3 border border-red-800 text-red-200 bg-red-950/40">{hvacError}</div>
+          )}
+          <HvacProjectBar />
           <div className="flex gap-4 items-start">
             <Toolbar />
             <div className="flex-1 min-w-0 flex flex-col gap-4">
@@ -222,6 +237,17 @@ function App(): React.JSX.Element {
 
           {/* Lower Workspace Tab Selector */}
           <div className="flex flex-wrap items-center gap-2 border-b border-neutral-850 pb-2">
+            <button
+              onClick={() => setActiveTab('rooms')}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'rooms'
+                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-500/20'
+                  : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200 hover:bg-neutral-850'
+              }`}
+            >
+              <LayoutList size={14} />
+              Rooms
+            </button>
             <button
               onClick={() => setActiveTab('optimizer')}
               className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
@@ -295,6 +321,7 @@ function App(): React.JSX.Element {
           {activeTab === 'static-pressure' && <StaticPressurePanel />}
           {activeTab === 'comparison' && <SystemComparisonTable />}
           {activeTab === 'schedule' && <LoadSummaryPanel />}
+          {activeTab === 'rooms' && <RoomsPanel />}
           {activeTab === 'drawings' && <HvacDrawingsPanel />}
           {activeTab === 'air-distribution' && <AirDistributionSchedulePanel />}
         </div>
