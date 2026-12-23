@@ -71,7 +71,11 @@ export function routeTree(rootIn: Point, guides: readonly Point[], targets: read
   }
   const parent = new Map<string, string>([[key(root), '']]);
   const queue = [key(root)];
-  for (let i = 0; i < queue.length; i++) for (const n of next.get(queue[i]) ?? []) if (!parent.has(n)) (parent.set(n, queue[i]), queue.push(n));
+  for (let i = 0; i < queue.length; i++) for (const n of next.get(queue[i]) ?? []) {
+    if (parent.has(n)) continue;
+    parent.set(n, queue[i]);
+    queue.push(n);
+  }
   const load = new Map<string, string[]>();
   for (const [id, p] of ends) for (let k = key(p); parent.get(k); k = parent.get(k)!) load.set(k, [...(load.get(k) ?? []), id]);
   const edges = [...load].map(([k, ids]) => ({ a: points.get(parent.get(k)!)!, b: points.get(k)!, ids }));

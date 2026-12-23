@@ -9,6 +9,9 @@ const leaderFlow = (sizeIn: number): number => 27.8 * (1 / 3) ** (5 / 3) * (drai
 const pipeFull = (sizeIn: number, slope: number): number => (drainVelocity(sizeIn, slope) * Math.PI * (drainIdMm(sizeIn) / 1000) ** 2 * 1000) / 4;
 const SIZES = [2, 3, 4, 5, 6, 8, 10, 12, 15];
 
+/** Smallest drain that carries the flow running half full, L/s. */
+export const drainForFlow = (flow: number, slope: number, minIn: number): number => SIZES.find((d) => d >= minIn && pipeFull(d, slope) / 2 >= flow) ?? 15;
+
 /** Outline of all plans, or a nominal 20 x 15 m building. */
 export function buildingBox(p: PlumbingProject): { x0: number; y0: number; x1: number; y1: number } {
   const pts: Point[] = [...p.shafts, ...p.levels.flatMap((l) => l.fixtures)];
@@ -20,6 +23,16 @@ export const sewerPoint = (p: PlumbingProject): Point => {
   const b = buildingBox(p);
   return p.site.sewer ?? { x: b.x1 + 10, y: b.y1 + 6 };
 };
+
+/** Tank room, roof tank and sump pit: the place chosen by the user, or a default one. */
+export function plantPoint(p: PlumbingProject, k: 'groundTank' | 'roofTank' | 'sump'): Point {
+  const own = p.site[k];
+  if (own) return own;
+  const b = buildingBox(p);
+  const first = p.shafts[0] ?? { x: b.x0 + 3, y: b.y0 + 3 };
+  if (k === 'roofTank') return { x: Math.min(first.x + 4, b.x1), y: Math.min(first.y + 3, b.y1) };
+  return k === 'groundTank' ? { x: Math.min(b.x0 + 5, (b.x0 + b.x1) / 2), y: Math.max(b.y1 - 6, (b.y0 + b.y1) / 2) } : { x: b.x1 - 2, y: b.y1 - 2 };
+}
 
 /** Chambers along the side of the building that faces the sewer: one per shaft, no more than 15 m apart. */
 export function autoChambers(p: PlumbingProject): Point[] {
@@ -151,7 +164,7 @@ export function designDrainage(p: PlumbingProject, storeys: Storey[]): DrainageD
   const entry = run.map(() => 0);
   for (const st of stacks) entry[p.shafts.length ? near(shafts.find((q) => q.tag === st.shaftTag)!) : 0] += st.units;
   // a pumped discharge counts as 2 units for each gpm (IPC 709.3)
-  for (const q of sumps) entry[p.site.sump ? near(p.site.sump) : 0] += (2 * q.pumps.flowEach) / GPM;
+  for (const q of sumps) entry[p.shafts.length ? near(plantPoint(p, 'sump')) : 0] += (2 * q.pumps.flowEach) / GPM;
   const chambers: Chamber[] = [];
   let units = 0;
   let invert = s.siteLevel - 0.6;

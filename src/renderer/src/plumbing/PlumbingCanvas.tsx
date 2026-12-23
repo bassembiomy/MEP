@@ -1,16 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePlumbingStore } from '../store/plumbingStore'
 import { FIXTURES } from '../engine/plumbing/codes'
-import { buildingBox, chamberPoints, insertChamber, sewerPoint } from '../engine/plumbing/drainage'
+import { buildingBox, chamberPoints, insertChamber, plantPoint, sewerPoint } from '../engine/plumbing/drainage'
 import { FIXTURE_BLOCKS, placeBlock, plId } from '../engine/plumbing/plumbingFile'
 import type { Fixture, PlUnderlay, Point } from '../engine/plumbing/plTypes'
 import { snapToWall, visible, wallSegments } from '../engine/plumbing/wallSnap'
 import { FixtureGlyph } from './FixtureGlyph'
 
-const COLORS = { cold: '#38bdf8', hot: '#f87171', return: '#fb923c', drain: '#a3a34a' } as const
+const COLORS = { cold: '#38bdf8', hot: '#f87171', return: '#fb923c', drain: '#a3a34a', garage: '#a3a34a' } as const
 export const PIPE_COLORS = COLORS
 
-const Plan = React.memo<{ u: PlUnderlay }>(({ u }) => {
+const Plan = React.memo(({ u }: { u: PlUnderlay }): React.JSX.Element => {
   const { path, texts } = useMemo(() => {
     const out: string[] = []
     const texts: { x: number; y: number; t: string }[] = []
@@ -52,6 +52,8 @@ export const PlumbingCanvas: React.FC = () => {
   const isLowest = level.id === project.levels[0].id
   const isTop = level.id === project.levels[project.levels.length - 1].id
 
+  const plant = (['groundTank', 'sump', 'roofTank'] as const).filter((k) => project.shafts.length > 0 && (k === 'groundTank' ? isLowest && design.water.totalUnits > 0 : k === 'sump' ? isLowest && design.drainage.sumps.length > 0 : isTop && !!design.water.roof))
+
   const fit = useCallback(() => {
     const p = usePlumbingStore.getState().project
     const b = buildingBox(p)
@@ -70,8 +72,10 @@ export const PlumbingCanvas: React.FC = () => {
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // The view follows the measured size of the canvas.
+  // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/set-state-in-effect
   useEffect(fit, [size, s.activeLevelId, level.underlay])
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setAlignFrom(null); setTurn(0) }, [tool])
 
   useEffect(() => {
@@ -123,7 +127,7 @@ export const PlumbingCanvas: React.FC = () => {
       if (c) return c.id
       if (near(sewerPoint(project), 0.5)) return 'sewer'
     }
-    for (const [k, on] of [['groundTank', isLowest], ['sump', isLowest], ['roofTank', isTop]] as const) if (on && project.site[k] && near(project.site[k]!, 0.6)) return k
+    for (const k of plant) if (near(plantPoint(project, k), 0.6)) return k
     const g = level.guides.find((q) => near(q, 0.2))
     if (g) return g.id
     const shaft = project.shafts.find((q) => near(q, 0.35))
@@ -164,8 +168,8 @@ export const PlumbingCanvas: React.FC = () => {
       const site = { ...p.site }
       if (ids.some((id) => chamberPoints(p).some((c) => c.id === id))) site.chambers = chamberPoints(p).map(m).map((c) => ({ ...c, id: c.id.startsWith('auto-') ? plId() : c.id }))
       for (const k of ['sewer', 'groundTank', 'roofTank', 'sump'] as const) {
-        const at = k === 'sewer' ? sewerPoint(p) : p.site[k]
-        if (ids.includes(k) && at) site[k] = { x: at.x + dx, y: at.y + dy }
+        const at = k === 'sewer' ? sewerPoint(p) : plantPoint(p, k)
+        if (ids.includes(k)) site[k] = { x: at.x + dx, y: at.y + dy }
       }
       return { ...p, shafts: p.shafts.map(m), site, levels: p.levels.map((l) => (l.id === level.id ? { ...l, fixtures: l.fixtures.map(m), guides: l.guides.map(m) } : l)) }
     })
@@ -250,11 +254,16 @@ export const PlumbingCanvas: React.FC = () => {
         <g pointerEvents="none">
           {pipes.map((q, i) => (
             <g key={i}>
-              <line x1={q.a.x} y1={q.a.y} x2={q.b.x} y2={q.b.y} stroke={COLORS[q.service]} strokeWidth={q.service === 'drain' ? 3 : 2} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              <line x1={q.a.x} y1={q.a.y} x2={q.b.x} y2={q.b.y} stroke={COLORS[q.service]} strokeWidth={q.service === 'drain' || q.service === 'garage' ? 3 : 2} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
               {q.length * view.k > 60 && (
                 <text transform={`translate(${(q.a.x + q.b.x) / 2} ${(q.a.y + q.b.y) / 2}) rotate(${q.a.x === q.b.x ? -90 : 0})`} y={(q.service === 'cold' ? -4 : 12) * px} fontSize={10 * px} textAnchor="middle" fill={COLORS[q.service]}>{q.label}</text>
               )}
             </g>
+          ))}
+        </g>
+        <g pointerEvents="none">
+          {design.mains.filter((q) => q.levelId === level.id).map((q, i) => (
+            <line key={i} x1={q.a.x} y1={q.a.y} x2={q.b.x} y2={q.b.y} stroke={COLORS[q.service === 'cold' ? 'cold' : 'drain']} strokeWidth={3} strokeDasharray="10 5" vectorEffect="non-scaling-stroke"><title>{q.label}</title></line>
           ))}
         </g>
         {isGround && chambers.length > 0 && (
@@ -272,9 +281,7 @@ export const PlumbingCanvas: React.FC = () => {
         ))}
         {chambers.map((c, i) => marker(c.id, c, design.drainage.chambers[i]?.tag ?? 'IC', '#a3a34a', 'box'))}
         {isGround && marker('sewer', sewer, 'Sewer', '#f59e0b', 'circle')}
-        {isLowest && project.site.groundTank && marker('groundTank', project.site.groundTank, 'Tank and pumps', '#38bdf8', 'box')}
-        {isLowest && project.site.sump && marker('sump', project.site.sump, 'Sump', '#a3a34a', 'box')}
-        {isTop && project.site.roofTank && marker('roofTank', project.site.roofTank, 'Roof tank', '#38bdf8', 'box')}
+        {plant.map((k) => marker(k, plantPoint(project, k), k === 'groundTank' ? 'Tank and pumps' : k === 'sump' ? 'Sump' : 'Roof tank', k === 'sump' ? '#a3a34a' : '#38bdf8', 'box'))}
         {preview.map((f) => fixture(f, true))}
         {tool.kind === 'align' && alignFrom && cursor && <line x1={alignFrom.x} y1={alignFrom.y} x2={cursor.x} y2={cursor.y} stroke="#fbbf24" strokeWidth={2 * px} />}
         {drag?.mode === 'box' && cursor && <rect x={Math.min(drag.from.x, cursor.x)} y={Math.min(drag.from.y, cursor.y)} width={Math.abs(cursor.x - drag.from.x)} height={Math.abs(cursor.y - drag.from.y)} fill="rgba(251,191,36,.1)" stroke="#fbbf24" strokeWidth={px} />}

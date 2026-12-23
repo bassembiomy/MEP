@@ -4,6 +4,7 @@
  * the middle ones by gravity from the roof tank, the rest on booster sets from the ground tank.
  */
 import { FIXTURES, HOT_FACTORS, HOT_GPH, overflowIn, tankDrainIn } from './codes';
+import { plantPoint } from './drainage';
 import { type Loads, countsOf, floorLoss, levelLoads, shaftsOf } from './floors';
 import { BAR_PER_M, GPM, flowOf, pickWater, pumpSet } from './pipes';
 import type { FixtureType, FloorPipe, HeaterPlant, PipePick, PlumbingProject, Point, PressureZone, PumpSet, Riser, RiserSegment, Storey, StoreyPressure, Tank, WaterDesign } from './plTypes';
@@ -37,7 +38,10 @@ export function designWater(p: PlumbingProject, storeys: Storey[], pipes: Record
   const valve = (list: Storey[]): boolean => {
     let v = 0;
     let t = 0;
-    for (const st of list) for (const q of shafts) (v += at(st, q.id).valveUnits), (t += at(st, q.id).total);
+    for (const st of list) for (const q of shafts) {
+      v += at(st, q.id).valveUnits;
+      t += at(st, q.id).total;
+    }
     return v > t / 2;
   };
   /** Pressure needed at outlet height behind the floor pipes. */
@@ -95,7 +99,7 @@ export function designWater(p: PlumbingProject, storeys: Storey[], pipes: Record
     const list = z.list;
     const fromTop = z.kind !== 'booster';
     const sourceZ = fromTop ? roofFloor : groundFloor;
-    const source = fromTop ? (p.site.roofTank ?? p.site.groundTank) : p.site.groundTank;
+    const source = plantPoint(p, fromTop ? 'roofTank' : 'groundTank');
     const units = list.reduce((a, st) => a + unitsAt(st), 0);
     const flow = flowOf(units, valve(list));
     const main = pickWater(flow, s.pipe, s.coldVelocity, 0.75);

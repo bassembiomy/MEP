@@ -109,6 +109,9 @@ export function defaultInsertLayer(block: string): string {
   if (block === 'M-GRIL-RETN') return 'M-HVAC-RDFF';
   if (block === 'M-DAMP-VOLU') return 'M-DUCT-DAMP';
   if (block.startsWith('M-')) return 'M-HVAC-EQPM';
+  if (block.startsWith('P-FIXT')) return 'P-SANR-FIXT';
+  if (block.startsWith('P-VALV')) return 'P-DOMW-VALV';
+  if (block.startsWith('P-')) return 'P-EQPM';
   if (/^FP-EQ-AGENT/.test(block)) return 'FP-AGENT';
   if (block === 'FP-EQ-CTRL') return 'FP-ELEC';
   switch (d.category) {

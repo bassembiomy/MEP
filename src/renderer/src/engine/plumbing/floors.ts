@@ -1,5 +1,6 @@
 /** Storeys of the building, fixture counts and the pipes of each floor plan. */
 import { FIXTURES, branchDrainIn, dfuOf, minSlope, tableSet, wsfuOf } from './codes';
+import { drainForFlow, plantPoint } from './drainage';
 import { drainLabel, drainIdMm, drainVelocity, flowOf, pickWater } from './pipes';
 import type { Fixture, FixtureType, FloorPipe, PipeService, PlLevel, PlumbingProject, Point, Shaft, Storey } from './plTypes';
 import { type RouteTarget, lengthOf, routeTree } from './routing';
@@ -62,19 +63,19 @@ export function levelLoads(p: PlumbingProject, l: PlLevel): Map<string, Loads> {
   return out;
 }
 
-/** Connection points beside the back of a fixture: hot on the left, cold on the right, drain in the middle. */
+/** Connection points at the back of a fixture: cold in the wall on the right, hot before the wall on the left, so that the runs stay apart. */
 export function port(f: Fixture, service: PipeService): Point {
   const def = FIXTURES[f.type];
   const a = (f.rot * Math.PI) / 180;
-  const [u, v] = service === 'drain' ? [0, f.type === 'fd' || f.type === 'gd' || f.type === 'rd' ? 0 : 0.25 * def.d] : [service === 'hot' ? -0.1 : 0.1, -0.5 * def.d];
+  const [u, v] = service === 'drain' ? [0, f.type === 'fd' || f.type === 'gd' || f.type === 'rd' ? 0 : 0.25 * def.d] : service === 'hot' ? [-0.1, 0.08 - 0.5 * def.d] : [0.1, -0.12 - 0.5 * def.d];
   return { x: f.x + u * Math.cos(a) - v * Math.sin(a), y: f.y + u * Math.sin(a) + v * Math.cos(a) };
 }
 
-const RISER_OFFSET: Record<PipeService, number> = { cold: 0.12, hot: -0.12, return: -0.3, drain: 0 };
+const RISER_OFFSET: Record<PipeService, number> = { cold: 0.12, hot: -0.12, return: -0.3, drain: 0, garage: 0 };
 export const riserPoint = (s: Shaft, service: PipeService): Point => ({ x: s.x + RISER_OFFSET[service], y: s.y + (service === 'drain' ? 0.2 : -0.1) });
 
 export function floorPipes(p: PlumbingProject, l: PlLevel): FloorPipe[] {
-  if (l.fixtures.length === 0 || p.shafts.length === 0) return [];
+  if (l.fixtures.length === 0) return [];
   const set = tableSet(p.code, p.settings);
   const s = p.settings;
   const out: FloorPipe[] = [];
@@ -89,9 +90,10 @@ export function floorPipes(p: PlumbingProject, l: PlLevel): FloorPipe[] {
     const targets: RouteTarget[] = list.map((f) => ({ id: f.id, ...port(f, service) }));
     for (const e of routeTree(root, guides, targets)) {
       const u = load(e.ids);
+      const one = e.ids.length === 1; // a fixture connection: code minimum and velocity
       const flow = flowOf(u, service === 'cold' && valve(e.ids));
       const min = Math.max(...e.ids.map((id) => FIXTURES[by.get(id)!.type].supplyIn));
-      out.push({ service, shaftId: shaft.id, a: e.a, b: e.b, length: lengthOf(e), flow, units: u, slope: 0, ...pickWater(flow, s.pipe, service === 'hot' ? s.hotVelocity : s.coldVelocity, min) });
+      out.push({ service, shaftId: shaft.id, a: e.a, b: e.b, length: lengthOf(e), flow, units: u, slope: 0, ends: e.ids.length, fixtureId: one ? e.ids[0] : undefined, ...pickWater(flow, s.pipe, service === 'hot' ? s.hotVelocity : s.coldVelocity, min, one ? Infinity : undefined) });
     }
   };
   const nearestHeater = (f: Fixture): Fixture => heaters.reduce((b, h) => (Math.hypot(h.x - f.x, h.y - f.y) < Math.hypot(b.x - f.x, b.y - f.y) ? h : b), heaters[0]);
@@ -114,11 +116,22 @@ export function floorPipes(p: PlumbingProject, l: PlLevel): FloorPipe[] {
         const min = Math.max(...e.ids.map((id) => FIXTURES[by.get(id)!.type].trapIn), 1.5);
         const sizeIn = branchDrainIn(u, min, set) ?? 10;
         const slope = minSlope(sizeIn, set);
-        out.push({ service: 'drain', shaftId: shaft.id, a: e.a, b: e.b, length: lengthOf(e), flow: 0, units: u, slope, sizeIn, label: drainLabel(sizeIn), idMm: drainIdMm(sizeIn), velocity: drainVelocity(sizeIn, slope), lossPaPerM: 0 });
+        out.push({ service: 'drain', shaftId: shaft.id, a: e.a, b: e.b, length: lengthOf(e), flow: 0, units: u, slope, ends: e.ids.length, sizeIn, label: drainLabel(sizeIn), idMm: drainIdMm(sizeIn), velocity: drainVelocity(sizeIn, slope), lossPaPerM: 0 });
       }
     });
   }
-  if (s.hot === 'local') {
+  const gd = l.fixtures.filter((f) => f.type === 'gd');
+  if (gd.length) {
+    // every drain gets its share of the garage flow, and no less than 1 L/s
+    const all = p.levels.reduce((a, q) => a + q.count * q.fixtures.filter((f) => f.type === 'gd').length, 0);
+    const share = Math.max(1, (s.garageFlow + (s.rampArea * s.rainfall) / 3600) / all);
+    for (const e of routeTree(plantPoint(p, 'sump'), l.guides.filter((g) => g.service === 'drain'), gd.map((f) => ({ id: f.id, x: f.x, y: f.y })))) {
+      const flow = share * e.ids.length;
+      const sizeIn = drainForFlow(flow, 1, 4);
+      out.push({ service: 'garage', shaftId: '', a: e.a, b: e.b, length: lengthOf(e), flow, units: 0, slope: 1, ends: e.ids.length, sizeIn, label: drainLabel(sizeIn), idMm: drainIdMm(sizeIn), velocity: drainVelocity(sizeIn, 1), lossPaPerM: 0 });
+    }
+  }
+  if (s.hot === 'local' && p.shafts.length) {
     for (const h of heaters) {
       const list = wantsHot.filter((f) => nearestHeater(f).id === h.id);
       water('hot', shaftOf(h, p.shafts), port(h, 'hot'), list, [], (ids) => units(ids, 1));

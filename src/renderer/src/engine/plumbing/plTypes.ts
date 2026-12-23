@@ -134,8 +134,11 @@ export interface CheckItem { status: 'PASS' | 'WARN' | 'FAIL'; title: string; de
 
 export interface PipePick { sizeIn: number; label: string; idMm: number; velocity: number; lossPaPerM: number }
 
-export type PipeService = 'cold' | 'hot' | 'return' | 'drain';
-export interface FloorPipe extends PipePick { service: PipeService; shaftId: string; a: Point; b: Point; length: number; flow: number; units: number; slope: number }
+export type PipeService = 'cold' | 'hot' | 'return' | 'drain' | 'garage';
+export interface FloorPipe extends PipePick { service: PipeService; shaftId: string; a: Point; b: Point; length: number; flow: number; units: number; slope: number; /** Outlets behind the pipe. */ ends: number; fixtureId?: string }
+
+/** Pipe between plant, shafts and chambers. */
+export interface MainPipe { levelId: string; service: 'cold' | 'drain' | 'pumped'; a: Point; b: Point; label: string; to?: string }
 
 export interface PumpSet { tag: string; service: string; duty: number; standby: number; flowEach: number; headM: number; motorKw: number; vesselL: number }
 
@@ -234,6 +237,7 @@ export interface PlumbingDesign {
   drainage: DrainageDesign;
   /** Per level id. */
   floorPipes: Record<string, FloorPipe[]>;
+  mains: MainPipe[];
   checks: CheckItem[];
   calc: CalcSection[];
 }

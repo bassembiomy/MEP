@@ -38,7 +38,7 @@ export const PlansStep: React.FC = () => {
       if (file.current) file.current.value = ''
     }
   }
-  const Tool: React.FC<{ t: PlTool; children: React.ReactNode; title?: string }> = ({ t, children, title }) => (
+  const toolButton = (t: PlTool, children: React.ReactNode, title?: string): React.JSX.Element => (
     <button title={title} aria-pressed={same(tool, t)} onClick={() => setTool(same(tool, t) ? { kind: 'select' } : t)} className={`${btn} ${same(tool, t) ? '!bg-cyan-700 !text-white' : ''}`}>{children}</button>
   )
   const picked = level.fixtures.filter((f) => selection.includes(f.id))
@@ -76,7 +76,7 @@ export const PlansStep: React.FC = () => {
                 <select aria-label="Plan unit" value={level.underlay.unit} onChange={(e) => s.setUnderlayUnit(e.target.value as CadUnit)} className={`${input} flex-1`}>{CAD_UNITS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}</select>
               </label>
               {!level.underlay.sure && <span className="text-[11px] text-amber-300">The file does not give its unit. Check the size above.</span>}
-              <Tool t={{ kind: 'align' }} title="Move the plan so that it lies over the other levels">Align with other levels</Tool>
+              {toolButton({ kind: 'align' }, 'Align with other levels', 'Move the plan so that it lies over the other levels')}
               <details className="text-[11px] text-neutral-400"><summary className="cursor-pointer">Layers</summary>
                 {Object.values(level.underlay.layers).map((l) => (
                   <label key={l.name} className="flex gap-2 items-center"><input type="checkbox" checked={l.visible} onChange={(e) => s.updateLevel(level.id, { underlay: { ...level.underlay!, layers: { ...level.underlay!.layers, [l.name]: { ...l, visible: e.target.checked } } } })} /><span className="truncate">{l.name}</span></label>
@@ -85,29 +85,29 @@ export const PlansStep: React.FC = () => {
             </>
           )}
           <span className={head}>Groups</span>
-          <div className="grid grid-cols-2 gap-1.5">{FIXTURE_BLOCKS.map((b) => <Tool key={b.id} t={{ kind: 'block', id: b.id }}>{b.label}</Tool>)}</div>
+          <div className="grid grid-cols-2 gap-1.5">{FIXTURE_BLOCKS.map((b) => <React.Fragment key={b.id}>{toolButton({ kind: 'block', id: b.id }, b.label)}</React.Fragment>)}</div>
           <span className={head}>Fixtures</span>
           <div className="grid grid-cols-4 gap-1.5">
             {SINGLE.map((t) => (
-              <Tool key={t} t={{ kind: 'fixture', type: t }} title={FIXTURES[t].label}>
+              <React.Fragment key={t}>{toolButton({ kind: 'fixture', type: t }, <>
                 <span className="flex flex-col items-center w-full gap-0.5">
                   <svg width={26} height={26} viewBox={`${-Math.max(FIXTURES[t].w, FIXTURES[t].d) * 0.62} ${-Math.max(FIXTURES[t].w, FIXTURES[t].d) * 0.62} ${Math.max(FIXTURES[t].w, FIXTURES[t].d) * 1.24} ${Math.max(FIXTURES[t].w, FIXTURES[t].d) * 1.24}`} stroke="currentColor" fill="none" strokeWidth={Math.max(FIXTURES[t].w, FIXTURES[t].d) * 0.05}><FixtureGlyph type={t} /></svg>
                   <span className="text-[10px]">{FIXTURES[t].tag}</span>
                 </span>
-              </Tool>
+              </>, FIXTURES[t].label)}</React.Fragment>
             ))}
           </div>
           <span className={head}>Pipes</span>
-          <Tool t={{ kind: 'shaft' }}>Shaft</Tool>
+          {toolButton({ kind: 'shaft' }, 'Shaft')}
           <div className="grid grid-cols-2 gap-1.5">
-            <Tool t={{ kind: 'guide-water' }} title="Point that the water pipes must pass">Water route</Tool>
-            <Tool t={{ kind: 'guide-drain' }} title="Point that the drains must pass">Drain route</Tool>
+            {toolButton({ kind: 'guide-water' }, 'Water route', 'Point that the water pipes must pass')}
+            {toolButton({ kind: 'guide-drain' }, 'Drain route', 'Point that the drains must pass')}
           </div>
           <span className={head}>Site and plant</span>
           <div className="grid grid-cols-2 gap-1.5">
-            {level.id === ground.id && <><Tool t={{ kind: 'chamber' }}>Chamber</Tool><Tool t={{ kind: 'sewer' }}>Sewer</Tool></>}
-            {level.id === project.levels[0].id && <><Tool t={{ kind: 'groundTank' }}>Tank room</Tool><Tool t={{ kind: 'sump' }}>Sump pit</Tool></>}
-            {level.id === top.id && <Tool t={{ kind: 'roofTank' }}>Roof tank</Tool>}
+            {level.id === ground.id && <>{toolButton({ kind: 'chamber' }, 'Chamber')}{toolButton({ kind: 'sewer' }, 'Sewer')}</>}
+            {level.id === project.levels[0].id && <>{toolButton({ kind: 'groundTank' }, 'Tank room')}{toolButton({ kind: 'sump' }, 'Sump pit')}</>}
+            {level.id === top.id && toolButton({ kind: 'roofTank' }, 'Roof tank')}
           </div>
           {project.site.chambers.length > 0 && level.id === ground.id && <button className={btn} onClick={() => s.setSite({ chambers: [] })}>Arrange chambers automatically</button>}
         </div>

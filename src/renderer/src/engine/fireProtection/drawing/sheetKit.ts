@@ -521,8 +521,8 @@ export function notesHeight(xP: number, widthP: number, notes: string[], th = 2.
 /** Scale at which a block fits a legend cell: true sheet size, or smaller for large equipment symbols. */
 export function legendScale(block: string, sheetScale: number, maxW = 18, maxH = 9): number {
   const bb = entitiesBBox([{ kind: 'insert', layer: 'FP-ANNO', block, x: 0, y: 0, rotationDeg: 0, scale: 1, attrs: {} }]);
-  // HVAC blocks are drawn 1 mm wide and inserted at their real width: in a legend they fill the box
-  if (block.startsWith('M-')) return sheetScale * 0.75 * Math.min(maxW / (bb.maxX - bb.minX), maxH / (bb.maxY - bb.minY));
+  // HVAC and plumbing blocks are drawn about 1 mm wide and inserted at their real width: in a legend they fill the box
+  if (/^[MP]-/.test(block)) return sheetScale * 0.75 * Math.min(maxW / (bb.maxX - bb.minX), maxH / (bb.maxY - bb.minY));
   return sheetScale * Math.min(1, maxW / Math.max(bb.maxX - bb.minX, 1e-6), maxH / Math.max(bb.maxY - bb.minY, 1e-6));
 }
 

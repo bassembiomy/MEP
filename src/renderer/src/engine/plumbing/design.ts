@@ -1,9 +1,10 @@
 /** Complete plumbing design of a project: results, checks and the calculation report rows. */
 import { CODES, FIXTURES, LITRES, branchDrainIn, clause, codeBasis, minSlope, tableSet } from './codes';
-import { designDrainage } from './drainage';
+import { designDrainage, plantPoint } from './drainage';
 import { countsOf, floorPipes, storeysOf } from './floors';
 import { BAR_PER_M, PIPE_NAMES, drainLabel } from './pipes';
-import type { CalcSection, CheckItem, DrainageDesign, FixtureType, FloorPipe, PlumbingDesign, PlumbingProject, PumpSet, Storey, WaterDesign } from './plTypes';
+import type { CalcSection, Chamber, CheckItem, DrainageDesign, FixtureType, FloorPipe, MainPipe, PlumbingDesign, PlumbingProject, Point, PumpSet, Storey, WaterDesign } from './plTypes';
+import { routeTree } from './routing';
 import { designWater } from './water';
 
 export function designPlumbing(p: PlumbingProject): PlumbingDesign {
@@ -11,7 +12,51 @@ export function designPlumbing(p: PlumbingProject): PlumbingDesign {
   const pipes: Record<string, FloorPipe[]> = Object.fromEntries(p.levels.map((l) => [l.id, floorPipes(p, l)]));
   const water = designWater(p, storeys, pipes);
   const drainage = designDrainage(p, storeys);
-  return { storeys, water, drainage, floorPipes: pipes, checks: checksOf(p, storeys, pipes, water, drainage), calc: calcOf(p, storeys, water, drainage) };
+  return { storeys, water, drainage, floorPipes: pipes, mains: mainsOf(p, water, drainage), checks: checksOf(p, storeys, pipes, water, drainage), calc: calcOf(p, storeys, water, drainage) };
+}
+
+/** Header pipes: tank room to shafts, roof tank to shafts, stacks and sump to the chambers. */
+function mainsOf(p: PlumbingProject, w: WaterDesign, d: DrainageDesign): MainPipe[] {
+  if (p.shafts.length === 0) return [];
+  const out: MainPipe[] = [];
+  const low = p.levels[0].id;
+  const top = p.levels[p.levels.length - 1].id;
+  const ground = (p.levels.find((l) => !l.below) ?? p.levels[0]).id;
+  const run = (levelId: string, from: Point, tags: Set<string>, label: string): void => {
+    // parallel headers, 0.4 m apart, each with its own entry into the shaft
+    const k = shift - 1;
+    const list = p.shafts.filter((q) => tags.has(q.tag));
+    const targets = list.map((q) => ({ id: q.id, x: q.x - 0.25 + 0.25 * (k % 3), y: from.y > q.y ? q.y + 0.5 + 0.4 * k : q.y - 0.5 - 0.4 * k }));
+    targets.forEach((t, i) => out.push({ levelId, service: 'cold', a: { x: t.x, y: t.y }, b: { x: t.x, y: list[i].y + (from.y > list[i].y ? 0.3 : -0.3) }, label }));
+    for (const e of routeTree(from, [], targets)) out.push({ levelId, service: 'cold', a: e.a, b: e.b, label });
+  };
+  let shift = 0;
+  const next = (q: Point): Point => ({ x: q.x + 0.4 * shift, y: q.y - 0.4 * shift++ });
+  const tags = (z: WaterDesign['zones'][number]): Set<string> => new Set(z.risers.map((r) => r.shaftTag));
+  if (w.transfer) run(low, next(plantPoint(p, 'groundTank')), new Set([p.shafts[0].tag]), `TP ${w.transferMain!.label}`);
+  for (const z of w.zones) run(z.kind === 'booster' ? low : top, next(plantPoint(p, z.kind === 'booster' ? 'groundTank' : 'roofTank')), tags(z), `${z.tag} ${z.main.label}`);
+  const near = (q: Point): Chamber => d.chambers.reduce((b, c) => (Math.hypot(c.x - q.x, c.y - q.y) < Math.hypot(b.x - q.x, b.y - q.y) ? c : b));
+  // beside the drain between the chambers, then into the chamber
+  const enter = (service: 'drain' | 'pumped', from: Point, to: Chamber, label: string): void => {
+    const y = Math.abs(from.x - to.x) < 0.05 ? to.y : to.y + Math.sign(from.y - to.y || -1) * 1;
+    const x = y === to.y ? from.x : to.x;
+    for (const [a, b] of [[from, { x: from.x, y }], [{ x: from.x, y }, { x, y }], [{ x, y }, { x, y: to.y }]]) if (a.x !== b.x || a.y !== b.y) out.push({ levelId: ground, service, a, b, label, to: to.tag });
+  };
+  if (d.chambers.length) {
+    d.stacks.forEach((st) => {
+      const shaft = p.shafts.find((q) => q.tag === st.shaftTag)!;
+      const from = { x: shaft.x + (st.kind === 'waste' ? 0.25 : 0), y: shaft.y + 0.2 };
+      const to = near(shaft);
+      enter('drain', from, to, drainLabel(st.baseIn));
+    });
+    d.sumps.forEach((q, i) => {
+      const from = plantPoint(p, 'sump');
+      const a = { x: from.x + 0.3 * i, y: from.y };
+      const to = near(from);
+      enter('pumped', a, to, `${q.tag} ${drainLabel(q.dischargeIn)}`);
+    });
+  }
+  return out;
 }
 
 export const range = (d: Pick<PlumbingDesign, 'storeys'>, list: readonly number[]): string => {
@@ -46,7 +91,7 @@ function checksOf(p: PlumbingProject, storeys: Storey[], pipes: Record<string, F
     else add('PASS', 'Flow pressure', `Lowest margin at ${storeys[worst.storey].label}: ${worst.residualBar.toFixed(2)} bar, ${worst.needBar.toFixed(2)} bar needed.`, ref('flowPressure'));
   }
   if (s.maxStaticBar > 5.52) add('FAIL', 'Static pressure limit', `The limit is set to ${s.maxStaticBar} bar. The code limit is 5.5 bar (80 psi).`, ref('pressure'));
-  const water = [...Object.values(pipes).flat().filter((q) => q.service !== 'drain').map((q) => ({ v: q.velocity, max: q.service === 'hot' ? s.hotVelocity : s.coldVelocity })), ...w.zones.flatMap((z) => z.risers.flatMap((r) => r.segments.map((q) => ({ v: q.velocity, max: r.service === 'hot' ? s.hotVelocity : s.coldVelocity }))))];
+  const water = [...Object.values(pipes).flat().filter((q) => q.service === 'cold' || q.service === 'hot').map((q) => ({ v: q.velocity, max: q.service === 'hot' ? s.hotVelocity : s.coldVelocity })), ...w.zones.flatMap((z) => z.risers.flatMap((r) => r.segments.map((q) => ({ v: q.velocity, max: r.service === 'hot' ? s.hotVelocity : s.coldVelocity }))))];
   if (water.length) {
     const fast = water.filter((q) => q.v > q.max + 1e-6);
     if (fast.length) add('FAIL', 'Water velocity', `${fast.length} pipe(s) above the design velocity, up to ${Math.max(...fast.map((q) => q.v)).toFixed(1)} m/s. Choose a pipe material with larger sizes or add a shaft.`);

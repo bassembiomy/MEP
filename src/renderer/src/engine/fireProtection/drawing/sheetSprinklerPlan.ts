@@ -337,7 +337,7 @@ export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData, detailSheet
 }
 
 /** Grid lines through the plan, bubbles on the top and left, distances between axes and overall. */
-function drawGrid(c: Ctx, a: ArchBackground, P: (x: number, y: number) => Pt, placer: Placer): void {
+export function drawGrid(c: Ctx, a: ArchBackground, P: (x: number, y: number) => Pt, placer: Placer): void {
   const { b } = c;
   const s = c.sheet.scale;
   const [x0, y0] = P(a.area.x0, a.area.y0);
