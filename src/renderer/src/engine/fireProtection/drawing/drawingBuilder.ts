@@ -3,7 +3,11 @@
  * Annotation sizes are passed in PAPER millimetres and multiplied by `scale`.
  */
 import type { BBox, DrawEntity, Drawing, LayerDef, Linetype, SheetInfo, SymbolDef, TextAlign, TextVAlign } from './drawingTypes';
-import { expandInsert, symbolDef } from './symbolLibrary';
+import { separateTexts } from './separateTexts';
+import { explodeEntity } from './explode';
+import { symbolDef } from './symbolLibrary';
+import { fitTextHeight } from './textMetrics';
+import { textCorners } from './textBox';
 
 const L = (name: string, color: number, linetype: Linetype, lineweightMm: number, description: string): LayerDef => ({
   name,
@@ -61,12 +65,13 @@ export function entitiesBBox(entities: readonly DrawEntity[]): BBox {
   };
   const flat: DrawEntity[] = [];
   for (const e of entities) {
-    if (e.kind === 'insert') for (const q of expandInsert(e)) flat.push(q);
-    else flat.push(e);
+    // the extent of a hatch is its boundary: no need to draw the lines
+    if (e.kind === 'hatch') flat.push({ kind: 'polyline', layer: e.layer, points: e.points, closed: true });
+    else for (const q of explodeEntity(e)) flat.push(q);
   }
   for (const e of flat) {
     switch (e.kind) {
-      case 'insert':
+      default:
         break;
       case 'line':
         add(e.x1, e.y1);
@@ -82,15 +87,7 @@ export function entitiesBBox(entities: readonly DrawEntity[]): BBox {
         add(e.cx + e.r, e.cy + e.r);
         break;
       case 'text': {
-        const w = e.height * 0.6 * e.text.length;
-        const x0 = e.align === 'left' ? 0 : e.align === 'center' ? -w / 2 : -w;
-        const y0 = e.vAlign === 'middle' ? -e.height / 2 : e.vAlign === 'top' ? -e.height : 0;
-        const a = (e.rotationDeg * Math.PI) / 180;
-        const c = Math.cos(a);
-        const s = Math.sin(a);
-        for (const [px, py] of [[x0, y0], [x0 + w, y0], [x0 + w, y0 + e.height], [x0, y0 + e.height]]) {
-          add(e.x + px * c - py * s, e.y + px * s + py * c);
-        }
+        for (const [x, y] of textCorners(e)) add(x, y);
         break;
       }
     }
@@ -216,50 +213,8 @@ export class DrawingBuilder {
 
   /** Linear dimension with architectural ticks (layer FP-DIMS). Positive offset = left of p1→p2. */
   dimLinear(x1: number, y1: number, x2: number, y2: number, offsetPaperMm: number, override?: string): void {
-    const s = this.scale;
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.hypot(dx, dy);
-    if (len < 1e-9) return;
-    const ux = dx / len;
-    const uy = dy / len;
-    const nx = -uy;
-    const ny = ux;
-    const off = offsetPaperMm * s;
-    const sg = off < 0 ? -1 : 1;
-    const layer = 'FP-DIMS';
-    // extension lines: 1 mm gap from the object, 2 mm overshoot past the dimension line
-    for (const [px, py] of [[x1, y1], [x2, y2]]) {
-      this.line(layer, px + nx * sg * 1 * s, py + ny * sg * 1 * s, px + nx * (off + sg * 2 * s), py + ny * (off + sg * 2 * s));
-    }
-    const ax = x1 + nx * off;
-    const ay = y1 + ny * off;
-    const bx = x2 + nx * off;
-    const by = y2 + ny * off;
-    const ext = 1 * s;
-    this.line(layer, ax - ux * ext, ay - uy * ext, bx + ux * ext, by + uy * ext);
-    // 45° architectural ticks, 3 mm paper long
-    const k = Math.SQRT1_2;
-    const tx = (ux + nx) * k;
-    const ty = (uy + ny) * k;
-    const th = 1.5 * s;
-    for (const [px, py] of [[ax, ay], [bx, by]]) {
-      this.line(layer, px - tx * th, py - ty * th, px + tx * th, py + ty * th);
-    }
-    // text: rotated with the line, kept readable, centred above the dim line
-    let ang = (Math.atan2(dy, dx) * 180) / Math.PI;
-    let flipped = false;
-    if (ang > 90 + 1e-9) {
-      ang -= 180;
-      flipped = true;
-    } else if (ang <= -90 + 1e-9) {
-      ang += 180;
-      flipped = true;
-    }
-    const f = flipped ? -1 : 1;
-    const mx = (ax + bx) / 2 + nx * f * 0.75 * s;
-    const my = (ay + by) / 2 + ny * f * 0.75 * s;
-    this.text(layer, mx, my, 2.5, override ?? String(Math.round(len)), { rotationDeg: ang, align: 'center', vAlign: 'bottom' });
+    if (Math.hypot(x2 - x1, y2 - y1) < 1e-9) return;
+    this.add({ kind: 'dimension', layer: 'FP-DIMS', x1, y1, x2, y2, offset: offsetPaperMm * this.scale, scale: this.scale, ...(override === undefined ? {} : { text: override }) });
   }
 
   /** Leader with a closed arrowhead at the first point and text at the last point. */
@@ -401,19 +356,13 @@ export class DrawingBuilder {
     }
   }
 
-  /** 45° hatch clipped analytically to the rectangle; lines lie on a global grid so adjacent hatches align. */
-  hatchRect(x: number, y: number, w: number, h: number, spacingPaperMm = 2): void {
-    const step = spacingPaperMm * this.scale * Math.SQRT2; // spacing along the y-intercept for 45° lines
-    if (!(step > 0) || !(w > 0) || !(h > 0)) return;
-    // lines y = x + c ; c ranges over (y - (x+w), (y+h) - x)
-    const k0 = Math.ceil((y - (x + w)) / step);
-    const k1 = Math.floor((y + h - x) / step);
-    for (let k = k0; k <= k1; k++) {
-      const c = k * step;
-      const xa = Math.max(x, y - c);
-      const xb = Math.min(x + w, y + h - c);
-      if (xb - xa > 1e-6) this.line('FP-WALL-HTCH', xa, xa + c, xb, xb + c);
-    }
+  /** 45° hatch of a rectangle, lines on a global grid so that adjacent hatches align. */
+  hatchRect(x: number, y: number, w: number, h: number, spacingPaperMm = 2, layer = 'FP-WALL-HTCH'): void {
+    if (w > 0 && h > 0) this.hatch(layer, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], spacingPaperMm * this.scale);
+  }
+
+  hatch(layer: string, points: Pt[], spacing: number): void {
+    if (spacing > 0 && points.length >= 3) this.add({ kind: 'hatch', layer, points: points.map((p) => [p[0], p[1]] as Pt), spacing });
   }
 
   /** Table at top-left (x, yTop). Widths/heights in paper mm. Returns total height in model mm. */
@@ -455,8 +404,7 @@ export class DrawingBuilder {
       row.forEach((cell, c) => {
         if (c >= cw.length) return;
         if (cell) {
-          const fit = (colWidthsPaperMm[c] - 3) / (0.6 * cell.length);
-          const hh = Math.max(1.2, Math.min(th, fit));
+          const hh = fitTextHeight(cell, th, colWidthsPaperMm[c] - 3);
           this.text(layer, colX + 1.5 * s, yRows - r * rh - rh / 2, hh, cell, { align: 'left', vAlign: 'middle' });
         }
         colX += cw[c];
@@ -473,7 +421,7 @@ export class DrawingBuilder {
     return {
       title: this.title,
       layers: this.layers.map((l) => ({ ...l })),
-      entities: this.entities.slice(),
+      entities: separateTexts(this.entities),
       sheets: sheets.map((s) => ({ ...s })),
       blocks: usedBlocks(this.entities)
     };

@@ -5,7 +5,8 @@
  *   - TABLES: VPORT, LTYPE, LAYER (colour, linetype, 370 lineweight), STYLE, VIEW, UCS, APPID, DIMSTYLE,
  *     BLOCK_RECORD — every record with a handle (5), owner (330) and subclass markers (100);
  *   - BLOCKS: *Model_Space, *Paper_Space, *Paper_Space0..n and one BLOCK per used symbol with an ATTDEF per attribute;
- *   - ENTITIES: INSERT + ATTRIB + SEQEND, LWPOLYLINE, LINE, CIRCLE, ARC, TEXT, SOLID;
+ *   - one anonymous *D block per DIMENSION, one DIMSTYLE per sheet scale;
+ *   - ENTITIES: DIMENSION, HATCH (ANSI31), INSERT + ATTRIB + SEQEND, LWPOLYLINE, LINE, CIRCLE, ARC, TEXT, SOLID;
  *   - one paper-space layout per sheet (named by the sheet number) with the mandatory overall VIEWPORT (id 1) and a
  *     VIEWPORT showing the sheet's model-space frame at 1:scale;
  *   - OBJECTS: root DICTIONARY, ACAD_GROUP, ACAD_LAYOUT (LAYOUT objects), ACAD_MLINESTYLE, ACAD_PLOTSETTINGS,
@@ -13,7 +14,10 @@
  * Plain 7-bit ASCII text (AutoCAD control codes %%c %%d %%p kept), CRLF line endings, strings <= 255 characters.
  */
 import { entitiesBBox } from './drawingBuilder';
+import { DIM, dimensionLabel, dimensionText, explodeEntity, type DimensionEntity } from './explode';
+import { CTB_NAME } from './plotStyle';
 import { attribPlacement, symbolDef } from './symbolLibrary';
+import { TEXT_WIDTH_FACTOR, cleanText } from './textMetrics';
 import type { BBox, Drawing, DrawEntity, LayerDef, Linetype, SymbolDef } from './drawingTypes';
 
 type Ins = Extract<DrawEntity, { kind: 'insert' }>;
@@ -41,33 +45,6 @@ export function cleanName(n: string): string {
   return c.length > 0 ? c.slice(0, 31) : '_';
 }
 
-/** Transliteration of the non-ASCII symbols used by the drawing generators. */
-const TRANSLIT: Record<string, string> = {
-  'Ø': '%%c', 'ø': '%%c', '⌀': '%%c', '°': '%%d', '±': '%%p',
-  '½': '1/2', '¼': '1/4', '¾': '3/4', '⅛': '1/8', '²': '2', '³': '3',
-  '×': 'x', '·': '.', '•': '*', '—': '-', '–': '-', '−': '-', '‐': '-',
-  '‘': "'", '’': "'", '“': '"', '”': '"', '…': '...', '§': 'SEC.', '≥': '>=', '≤': '<=', '≈': '~',
-  '→': '->', '←': '<-', '↑': '^', '↓': 'v', 'µ': 'u', 'Δ': 'D', 'é': 'e', 'è': 'e', 'ü': 'u', 'ö': 'o', 'ä': 'a'
-};
-
-/** 7-bit ASCII text for TEXT group 1 (≤ 250 chars). AutoCAD %%-codes are kept. */
-function cleanText(t: string): string {
-  let out = '';
-  for (const ch of t) {
-    const cp = ch.codePointAt(0) ?? 0x20;
-    if (cp < 0x20) out += ' ';
-    else if (cp <= 0x7e) out += ch;
-    else {
-      const tr = TRANSLIT[ch] ?? '?';
-      // Mixed number: 2½ → 2-1/2 (not 21/2)
-      out += /^\d\/\d$/.test(tr) && /\d$/.test(out) ? '-' + tr : tr;
-    }
-  }
-  out = out.replace(/\s+$/, '');
-  if (out.length === 0) out = ' ';
-  return out.length > 250 ? out.slice(0, 250) : out;
-}
-
 function normDeg(a: number): number {
   return ((a % 360) + 360) % 360;
 }
@@ -86,9 +63,9 @@ function cleanTag(t: string): string {
 }
 
 const PAPER_NAMES: Record<string, string> = {
-  A1: 'ISO_A1_(841.00_x_594.00_MM)',
-  A2: 'ISO_A2_(594.00_x_420.00_MM)',
-  A3: 'ISO_A3_(420.00_x_297.00_MM)'
+  A1: 'ISO_full_bleed_A1_(841.00_x_594.00_MM)',
+  A2: 'ISO_full_bleed_A2_(594.00_x_420.00_MM)',
+  A3: 'ISO_full_bleed_A3_(420.00_x_297.00_MM)'
 };
 
 interface Ctx {
@@ -229,6 +206,11 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
   });
   const symRecords = new Map<string, string>(used.map((d) => [cleanName(d.name), nextHandle()]));
 
+  const dims = drawing.entities.filter((e): e is DimensionEntity => e.kind === 'dimension');
+  const dimRecords = new Map(dims.map((d, i) => [d, { name: `*D${i + 1}`, record: nextHandle() }]));
+  const dimScales = [...new Set(dims.map((d) => d.scale))].sort((a, b) => a - b);
+  const dimStyle = (scale: number): string => `FP-MEP-${num(scale).replace(/\.0$/, '').replace('.', '_')}`;
+
   // ── entity writers
   const head = (type: string, layer: string, ctx: Ctx, ltype?: string): void => {
     g(0, type);
@@ -274,6 +256,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
       pt(10, p.x, p.y);
       gr(40, p.height);
       g(1, p.text ? cleanText(p.text) : '');
+      gr(41, TEXT_WIDTH_FACTOR);
       if (p.rotationDeg) gr(50, normDeg(p.rotationDeg));
       if (hj !== 0) gi(72, hj);
       pt(11, p.x, p.y);
@@ -283,6 +266,34 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
       gi(74, 2);
     }
     head('SEQEND', layer, ctx);
+  };
+
+  const writeDimension = (e: DimensionEntity, ctx: Ctx): void => {
+    const len = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+    const label = dimensionLabel(e);
+    // a detail drawn at its own scale: a length factor keeps the dimension live, instead of typed text
+    const shown = Number(dimensionText(e));
+    const factor = e.text !== undefined && shown > 0 ? shown / len : 1;
+    head('DIMENSION', cleanName(e.layer), ctx);
+    g(100, 'AcDbDimension');
+    g(2, dimRecords.get(e)!.name);
+    pt(10, e.x2 - ((e.y2 - e.y1) / len) * e.offset, e.y2 + ((e.x2 - e.x1) / len) * e.offset);
+    pt(11, label.x, label.y);
+    gi(70, 1 + 32 + (e.textShift || e.textBelow ? 128 : 0));
+    gi(71, 5);
+    gr(42, len * factor);
+    g(1, e.text === undefined || shown > 0 ? '' : cleanText(e.text));
+    g(3, dimStyle(e.scale));
+    g(100, 'AcDbAlignedDimension');
+    pt(13, e.x1, e.y1);
+    pt(14, e.x2, e.y2);
+    if (Math.abs(factor - 1) * len < 0.5) return;
+    g(1001, 'ACAD');
+    g(1000, 'DSTYLE');
+    g(1002, '{');
+    gi(1070, 144);
+    gr(1040, factor);
+    g(1002, '}');
   };
 
   const writeEntity = (e: DrawEntity, ctx: Ctx): void => {
@@ -320,6 +331,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
         pt(10, e.x, e.y);
         gr(40, e.height);
         g(1, cleanText(e.text));
+        gr(41, TEXT_WIDTH_FACTOR);
         if (e.rotationDeg) gr(50, normDeg(e.rotationDeg));
         if (hj !== 0) gi(72, hj);
         if (hj !== 0 || vj !== 0) pt(11, e.x, e.y);
@@ -354,6 +366,44 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
       case 'insert':
         writeInsert(e, ctx);
         break;
+      case 'dimension':
+        writeDimension(e, ctx);
+        break;
+      case 'hatch': {
+        head('HATCH', layer, ctx);
+        g(100, 'AcDbHatch');
+        pt(10, 0, 0);
+        pt(210, 0, 0, 1);
+        g(2, 'ANSI31');
+        gi(70, 0);
+        gi(71, 0);
+        gi(91, 1);
+        gi(92, 3);
+        gi(72, 0);
+        gi(73, 1);
+        gi(93, e.points.length);
+        for (const [x, y] of e.points) {
+          gr(10, x);
+          gr(20, y);
+        }
+        gi(97, 0);
+        gi(75, 0);
+        gi(76, 1);
+        gr(52, 0);
+        gr(41, e.spacing / 3.175);
+        gi(77, 0);
+        gi(78, 1);
+        gr(53, 45);
+        gr(43, 0);
+        gr(44, 0);
+        gr(45, -e.spacing * Math.SQRT1_2);
+        gr(46, e.spacing * Math.SQRT1_2);
+        gi(79, 0);
+        gi(98, 1);
+        gr(10, e.points[0][0]);
+        gr(20, e.points[0][1]);
+        break;
+      }
     }
   };
 
@@ -418,7 +468,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
     return vp(2, cx, cy, s.paperHeightMm * s.scale);
   };
 
-  const blockHeader = (name: string, recordHandle: string, paper: boolean): void => {
+  const blockHeader = (name: string, recordHandle: string, paper: boolean, anonymous = false): void => {
     g(0, 'BLOCK');
     g(5, nextHandle());
     g(330, recordHandle);
@@ -427,7 +477,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
     g(8, '0');
     g(100, 'AcDbBlockBegin');
     g(2, name);
-    gi(70, 0);
+    gi(70, anonymous ? 1 : 0);
     pt(10, 0, 0, 0);
     g(3, name);
     g(1, '');
@@ -473,6 +523,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
         pt(10, a.x, a.y);
         gr(40, a.height);
         g(1, '');
+        gr(41, TEXT_WIDTH_FACTOR);
         if (hj !== 0) gi(72, hj);
         pt(11, a.x, a.y);
         g(100, 'AcDbAttributeDefinition');
@@ -482,6 +533,11 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
         gi(74, 2);
       }
       blockFooter(rec, false);
+    }
+    for (const [d, { name, record }] of dimRecords) {
+      blockHeader(name, record, false, true);
+      for (const q of explodeEntity(d)) writeEntity(q, { owner: record, block: true });
+      blockFooter(record, false);
     }
     g(0, 'ENDSEC');
   });
@@ -610,17 +666,17 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
       g(2, 'STANDARD');
       gi(70, 0);
       g(40, '0.0');
-      g(41, '1.0');
+      gr(41, TEXT_WIDTH_FACTOR);
       g(50, '0.0');
       gi(71, 0);
       g(42, '2.5');
-      g(3, 'txt');
+      g(3, 'arial.ttf');
       g(4, '');
       rec('STYLE', nextHandle(), H.tStyle, 'AcDbTextStyleTableRecord');
       g(2, 'ARIAL');
       gi(70, 0);
       g(40, '0.0');
-      g(41, '1.0');
+      gr(41, TEXT_WIDTH_FACTOR);
       g(50, '0.0');
       gi(71, 0);
       g(42, '2.5');
@@ -640,34 +696,39 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
     table(
       'DIMSTYLE',
       H.tDim,
-      1,
+      1 + dimScales.length,
       () => {
-        g(0, 'DIMSTYLE');
-        g(105, nextHandle());
-        g(330, H.tDim);
-        g(100, 'AcDbSymbolTableRecord');
-        g(100, 'AcDbDimStyleTableRecord');
-        g(2, 'STANDARD');
-        gi(70, 0);
-        for (const c of [3, 4, 5, 6, 7]) g(c, '');
-        const dimReals: [number, number][] = [
-          [40, ltScale], [41, 2.5], [42, 0.625], [43, 3.75], [44, 1.25], [45, 0], [46, 0], [47, 0], [48, 0],
-          [140, 2.5], [141, 2.5], [142, 0], [143, 0.03937007874], [144, 1], [145, 0], [146, 1], [147, 0.625]
-        ];
-        for (const [c, v] of dimReals) gr(c, v);
-        const dimInts: [number, number][] = [
-          [71, 0], [72, 0], [73, 0], [74, 0], [75, 0], [76, 0], [77, 1], [78, 8],
-          [170, 0], [171, 3], [172, 1], [173, 0], [174, 0], [175, 0], [176, 0], [177, 0], [178, 0]
-        ];
-        for (const [c, v] of dimInts) gi(c, v);
-        g(340, H.styleStd);
+        for (const [name, scale] of [['STANDARD', ltScale], ...dimScales.map((v) => [dimStyle(v), v])] as [string, number][]) {
+          g(0, 'DIMSTYLE');
+          g(105, nextHandle());
+          g(330, H.tDim);
+          g(100, 'AcDbSymbolTableRecord');
+          g(100, 'AcDbDimStyleTableRecord');
+          g(2, name);
+          gi(70, 0);
+          g(3, '');
+          g(4, '');
+          // sizes in paper mm; 40 = overall scale; ticks instead of arrows (142); 147 = text gap
+          const reals: [number, number][] = [
+            [40, scale], [41, 2.5], [42, DIM.extensionOffset], [43, 7], [44, DIM.extensionBeyond], [45, 0], [46, DIM.lineBeyond], [47, 0], [48, 0],
+            [140, DIM.textHeight], [141, 0], [142, DIM.tick], [143, 0.03937007874], [144, 1], [145, 0], [146, 1], [147, DIM.textGap]
+          ];
+          for (const [c, v] of reals) gr(c, v);
+          // text above the line (77) and along it (73, 74), always between the extension lines (172, 174), no decimals (271)
+          const ints: [number, number][] = [
+            [71, 0], [72, 0], [73, 0], [74, 0], [75, 0], [76, 0], [77, 1], [78, 8],
+            [170, 0], [171, 0], [172, 1], [173, 0], [174, 1], [175, 0], [176, 0], [177, 0], [178, 0], [271, 0], [277, 2], [278, 46], [279, 2]
+          ];
+          for (const [c, v] of ints) gi(c, v);
+          g(340, H.styleStd);
+        }
       },
       () => {
-        gi(71, 1);
+        gi(71, 1 + dimScales.length);
       }
     );
 
-    table('BLOCK_RECORD', H.tBlockRec, 1 + layouts.length + used.length, () => {
+    table('BLOCK_RECORD', H.tBlockRec, 1 + layouts.length + used.length + dims.length, () => {
       const brec = (name: string, h: string, layoutH: string | null): void => {
         rec('BLOCK_RECORD', h, H.tBlockRec, 'AcDbBlockTableRecord');
         g(2, name);
@@ -682,6 +743,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
         const name = cleanName(d.name);
         brec(name, symRecords.get(name) as string, null);
       }
+      for (const { name, record } of dimRecords.values()) brec(name, record, null);
     });
 
     g(0, 'ENDSEC');
@@ -755,7 +817,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
       g(330, H.layoutDict);
       g(100, 'AcDbPlotSettings');
       g(1, '');
-      g(2, 'none_device');
+      g(2, model ? 'none_device' : 'DWG To PDF.pc3');
       g(4, model ? '' : (PAPER_NAMES[paperKey] ?? ''));
       g(6, '');
       for (const c of [40, 41, 42, 43]) g(c, '0.0');
@@ -773,7 +835,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
       gi(72, 1);
       gi(73, 0);
       gi(74, model ? 0 : 5);
-      g(7, '');
+      g(7, CTB_NAME);
       gi(75, 16);
       g(147, '1.0');
       g(148, '0.0');

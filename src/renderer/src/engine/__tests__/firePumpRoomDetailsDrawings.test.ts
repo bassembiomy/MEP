@@ -2,6 +2,7 @@
  * Acceptance tests — customer-ready pump room / tank drawings: dimensions, puddle flanges, sleeves, sensing lines,
  * drains, drainage sump, tank access and the FP-110 pump room details sheet, for default and custom pump sets.
  */
+import { explodeEntity } from '../fireProtection/drawing/explode';
 import { designFireProtectionSystem } from '../fireProtection/fireProtectionEngine';
 import { DEFAULT_FIRE_INPUT } from '../fireProtection/defaults';
 import { generateFireDrawings } from '../fireProtection/drawing/sheets';
@@ -20,7 +21,7 @@ function sheetTexts(d: Drawing, num: string): T[] {
   const s = d.sheets.find((x) => x.number === num);
   assert(!!s, `sheet ${num} exists`);
   const f = frame(s!);
-  return d.entities.filter((e): e is T => e.kind === 'text' && e.x >= f.x0 && e.x <= f.x1 && e.y >= f.y0 && e.y <= f.y1);
+  return d.entities.flatMap((e) => (e.kind === 'dimension' ? explodeEntity(e) : [e])).filter((e): e is T => e.kind === 'text' && e.x >= f.x0 && e.x <= f.x1 && e.y >= f.y0 && e.y <= f.y1);
 }
 const has = (ts: T[], s: string): boolean => ts.some((t) => t.text.toUpperCase().includes(s.toUpperCase()));
 const dims = (ts: T[]): string[] => ts.filter((t) => t.layer === 'FP-DIMS').map((t) => t.text);
@@ -80,7 +81,7 @@ function check(input: FireDesignInput, label: string): void {
   // containment + DXF
   const frames = d.sheets.map(frame);
   for (const e of d.entities) {
-    const pts: [number, number][] = e.kind === 'line' ? [[e.x1, e.y1], [e.x2, e.y2]] : e.kind === 'circle' || e.kind === 'arc' ? [[e.cx - e.r, e.cy - e.r], [e.cx + e.r, e.cy + e.r]] : e.kind === 'text' ? [[e.x, e.y]] : e.kind === 'insert' ? (([bb]) => [[bb.minX, bb.minY], [bb.maxX, bb.maxY]] as [number, number][])([entitiesBBox([e])]) : e.points;
+    const pts: [number, number][] = e.kind === 'line' ? [[e.x1, e.y1], [e.x2, e.y2]] : e.kind === 'circle' || e.kind === 'arc' ? [[e.cx - e.r, e.cy - e.r], [e.cx + e.r, e.cy + e.r]] : e.kind === 'text' ? [[e.x, e.y]] : e.kind === 'insert' || e.kind === 'dimension' || e.kind === 'hatch' ? (([bb]) => [[bb.minX, bb.minY], [bb.maxX, bb.maxY]] as [number, number][])([entitiesBBox([e])]) : e.points;
     assert(frames.some((f) => pts.every(([x, y]) => x >= f.x0 - 1 && x <= f.x1 + 1 && y >= f.y0 - 1 && y <= f.y1 + 1)), `${label}: entity inside a frame`);
   }
   assert(writeDxf(d).includes('AC1015'), `${label}: DXF`);

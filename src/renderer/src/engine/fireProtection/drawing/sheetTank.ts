@@ -4,7 +4,7 @@
  */
 import { ballValve, northArrow } from './symbols';
 import { formatPipeSize } from '../standards/pipeData';
-import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, autoCols, dimBoxes, drawNotes, drawTable, drawTag, sheetTitle, tableMinX, wrapText } from './sheetKit';
+import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, autoCols, dimBoxes, drawNotes, drawTable, drawTag, sheetTitle, wrapText } from './sheetKit';
 import { odOf, tankLayout, westWallMm } from './sheetGeom';
 
 /** 1:50, or 1:75 / 1:100 for large tanks, so that plan and Section B-B stay inside their zones. */
@@ -436,7 +436,7 @@ export function drawTankSheet(c: Ctx): void {
       ['Wall / floor / roof', `${tank.wallThicknessMm} / ${tank.floorThicknessMm} / ${tank.roofThicknessMm} mm`],
       ['Refill time', `${tank.refillHours.toFixed(1)} h (<= 8 h, NFPA 22)`]
     ];
-    const xT = Math.max(30, tableMinX(autoCols(tankRows, th, [46, 46]), tankRows, th));
+    const xT = 30;
     const t1 = drawTable(c, xT, y0, autoCols(tankRows, th, [46, 46]), tankRows, { title: 'TANK SCHEDULE', th });
     const x2 = xT + autoCols(tankRows, th, [46, 46]).reduce((a, v) => a + v, 0) + 8;
     const connRows: string[][] = [['CONNECTION', 'SIZE', 'NOTE']];

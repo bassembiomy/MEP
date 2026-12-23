@@ -4,7 +4,7 @@
  */
 import { formatPipeSize, gateValveLengthMm } from '../standards/pipeData';
 import { checkValve, concentricReducer, eccentricReducer, flexibleCoupling, gateValve, pressureGauge } from './symbols';
-import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, autoCols, dimBoxes, drawNotes, drawTable, sheetTitle, wrapText } from './sheetKit';
+import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, autoCols, dimBoxes, drawNotes, drawTable, sheetTitle, textWidth, wrapText } from './sheetKit';
 import { odOf, westWallMm } from './sheetGeom';
 
 /** Smallest of 1:20 / 1:25 / 1:50 at which the section fits its zone. */
@@ -314,7 +314,7 @@ export function drawSectionSheet(c: Ctx): void {
       { zz: zLWL + 700, ax: xPlate, az: zPit + 52, t: ['ANTI-VORTEX PLATE', `${sp.vortexPlateMm} x ${sp.vortexPlateMm} x 10 (GRP / SS 316)`] }
     ];
     for (const it of items) {
-      const wTxt = Math.max(...it.t.map((q) => 0.6 * 2.2 * s * q.length));
+      const wTxt = Math.max(...it.t.map((q) => textWidth(2.2 * s, q)));
       it.t.forEach((q, k) => P.text('FP-ANNO', X(xT), Z(it.zz) - k * 3.4 * s, 2.2, q, { align: 'left', vAlign: 'middle' }));
       arrowLine(b, [X(it.ax), Z(it.az)], [X(xT) + wTxt + 1.5 * s, Z(it.zz) - 1.7 * s], s);
     }

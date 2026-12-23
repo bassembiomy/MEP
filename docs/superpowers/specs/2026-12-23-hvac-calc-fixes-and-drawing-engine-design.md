@@ -30,7 +30,7 @@ converted once, at the boundary, by `engine/units.ts`. Stored `cfm` fields are a
 
 * New entity kinds `dimension` and `hatch`, drawn by the DXF writer as AutoCAD `DIMENSION` (with its `*D` block, style `FP-MEP`) and `HATCH`, and expanded to simple lines for the on-screen preview.
 * `ctb` module writes `MEP-MONO.ctb`; every paper layout names it. All colours plot black; lineweight comes from the layer.
-* Text widths come from one estimate; table cells, title-block text and dimension text are fitted so that they do not overlap.
+* Text widths come from the Arial width table (`textMetrics.ts`); table cells, title-block text and dimension text are fitted so that they do not overlap.
 
 ## Limits stated to the user
 The load is a preliminary peak estimate, not an hourly simulation. A licensed engineer has to check results before issue. Files have to be opened in AutoCAD once before sale.

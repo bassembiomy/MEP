@@ -46,7 +46,14 @@ export type DrawEntity =
    * 1 unit = 1 paper mm, x along the pipe, origin on the pipe centreline. `scale` is uniform; `attrs` maps attribute tags
    * (TAG, SIZE, MODEL, REMARKS, ...) to their values; rotation is counter-clockwise in degrees.
    */
-  | { kind: 'insert'; layer: string; block: string; x: number; y: number; rotationDeg: number; scale: number; attrs: Record<string, string> };
+  | { kind: 'insert'; layer: string; block: string; x: number; y: number; rotationDeg: number; scale: number; attrs: Record<string, string>; /** Moves the attribute texts, model mm. */ textShift?: [number, number] }
+  /**
+   * Aligned dimension of p1-p2 (AutoCAD DIMENSION). `offset` is the signed distance of the dimension line, model mm, positive
+   * to the left of p1->p2; `scale` is the sheet scale. `text` replaces the measured length (details not drawn to sheet scale).
+   */
+  | { kind: 'dimension'; layer: string; x1: number; y1: number; x2: number; y2: number; offset: number; scale: number; text?: string; /** Paper mm along the line. */ textShift?: number; textBelow?: boolean }
+  /** 45 degree line hatch of a closed polygon (AutoCAD HATCH, ANSI31). `spacing` = distance between lines, model mm. */
+  | { kind: 'hatch'; layer: string; points: [number, number][]; spacing: number };
 
 /** Connection point of a symbol, in block units. `dirDeg` points from the symbol outwards, towards the connecting pipe. */
 export interface SymbolPort {

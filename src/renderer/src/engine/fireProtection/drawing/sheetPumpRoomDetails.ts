@@ -5,7 +5,7 @@
  */
 import { formatPipeSize } from '../standards/pipeData';
 import { ballValve, checkValve, gateValve, pressureGauge } from './symbols';
-import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, dimBoxes, drawNotes, drawTag, textWidth } from './sheetKit';
+import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, dimBoxes, drawNotes, drawTag } from './sheetKit';
 import { odOf, westWallMm } from './sheetGeom';
 
 type Pt = [number, number];
@@ -121,7 +121,6 @@ export function pumpRoomDetailNotes(c: Ctx): string[] {
 
 export function drawPumpRoomDetailsSheet(c: Ctx): void {
   const { b, sheet, r } = c;
-  const firstEntity = b.entities.length;
   const s = sheet.scale;
   const room = r.room;
   const tank = r.tank;
@@ -548,17 +547,6 @@ export function drawPumpRoomDetailsSheet(c: Ctx): void {
     const w = 265;
     panel(c, x0, ROW2.y0, w, ROW2.h, 7, 'PUMP ROOM DETAIL NOTES', 'NFPA 20 / 22, IPC, IBC');
     drawNotes(c, x0 + 3, ROW2.y0 + ROW2.h - 12, w - 6, 'GENERAL NOTES', pumpRoomDetailNotes(c), th);
-  }
-  void textWidth;
-  // keep every text's symmetric box (+/- 0.6 h per character) inside the drawing frame
-  const fx0 = PX(c, FRAME.x0) + 1;
-  const fx1 = PX(c, FRAME.x1) - 1;
-  for (let i = firstEntity; i < b.entities.length; i++) {
-    const e = b.entities[i];
-    if (e.kind !== 'text' || e.rotationDeg % 180 !== 0) continue;
-    const w = e.height * 0.6 * e.text.length;
-    if (e.x - w < fx0) e.x = fx0 + w;
-    if (e.x + w > fx1) e.x = fx1 - w;
   }
 }
 

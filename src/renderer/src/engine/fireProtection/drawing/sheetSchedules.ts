@@ -6,7 +6,7 @@
 import { formatPipeSize } from '../standards/pipeData';
 import { CODE_NOTE, PLUMBING_REQUIREMENTS } from '../standards/codeReferences';
 import { HAZARD_DESIGN } from '../standards/nfpa13';
-import { type Ctx, autoCols, drawNotes, drawTable, measureTable, notesHeight, tableMinX, wrapText } from './sheetKit';
+import { type Ctx, TBLK, autoCols, drawNotes, drawTable, measureTable, notesHeight, wrapText } from './sheetKit';
 import { valveKindName } from './sheetPlan';
 
 const f = (v: number, d = 1): string => v.toFixed(d);
@@ -33,7 +33,8 @@ export function generalNotes(c: Ctx): string[] {
   ];
 }
 
-export function drawScheduleSheet(c: Ctx): void {
+/** `nextPage` starts a continuation sheet; it is called when the tables or the notes do not fit any more. */
+export function drawScheduleSheet(c: Ctx, nextPage: () => Ctx): void {
   const { r } = c;
   const d = r.demand;
   const hz = HAZARD_DESIGN[r.input.hazard];
@@ -143,16 +144,12 @@ export function drawScheduleSheet(c: Ctx): void {
   const zoneChecks = new Set(r.extinguishers ? [...r.extinguishers.zones.flatMap((z) => z.checks), ...r.extinguishers.checks] : []);
   const chkAll = r.checks.filter((k) => !zoneChecks.has(k)).map((k) => [k.status.toUpperCase(), k.title, wrapText(k.reference, 46).join('\n'), wrapText(k.detail, 52).join('\n')]);
   const ch = ['STATUS', 'CHECK', 'REFERENCE', 'DETAIL'];
-  const n3 = Math.ceil(chkAll.length / 4);
-  const chkTbl = (k: number): Tbl | null => {
-    const part = chkAll.slice(k * n3, (k + 1) * n3);
-    if (!part.length) return null;
+  const perTable = Math.min(18, Math.max(1, Math.ceil(chkAll.length / 4)));
+  const chkTbl = (k: number): Tbl => {
+    const part = chkAll.slice(k * perTable, (k + 1) * perTable);
     return mk(`COMPLIANCE CHECKS (${k + 1})`, [ch, ...part.map((row) => [row[0], wrapText(row[1], 30).join('\n'), wrapText(row[2].replace(/\n/g, ' '), 40).join('\n'), wrapText(row[3].replace(/\n/g, ' '), 52).join('\n')])], 2.2);
   };
-  const tC1 = chkTbl(0)!;
-  const tC2 = chkTbl(1);
-  const tC3 = chkTbl(2);
-  const tC4 = chkTbl(3);
+  const tChecks = Array.from({ length: Math.ceil(chkAll.length / perTable) }, (_, k) => chkTbl(k));
 
   // ───────── standards references ─────────
   const refRows: string[][] = [['CODE', 'ED.', 'SCOPE USED IN THIS DESIGN']];
@@ -166,39 +163,34 @@ export function drawScheduleSheet(c: Ctx): void {
   const X0 = 28;
   const X1 = 829;
   const gap = 6;
-  const all: Tbl[] = [tHyd, tPump, tSet, ...tBoost, tBasis, tV1, ...(tV2 ? [tV2] : []), tTank, tRoom, tC1, ...(tC2 ? [tC2] : []), ...(tC3 ? [tC3] : []), ...(tC4 ? [tC4] : []), tRef, tPl];
-  const info = all.map((t) => ({ t, m: measureTable(t.cols, t.rows, { title: t.title, th: t.th }), xMin: Math.max(X0, tableMinX(t.cols, t.rows, t.th)) }));
+  const all: Tbl[] = [tHyd, tPump, tSet, ...tBoost, tBasis, tV1, ...(tV2 ? [tV2] : []), tTank, tRoom, ...tChecks, tRef, tPl];
+  const info = all.map((t) => ({ t, m: measureTable(t.cols, t.rows, { title: t.title, th: t.th }), xMin: X0 }));
+  const BOTTOM = 14;
+  const fits = (x: number, top: number, w: number, h: number): boolean =>
+    x + w <= X1 && top - h >= BOTTOM && (x + w <= TBLK.x0 - 3 || top - h >= TBLK.y1 + 3);
+  let page = c;
   let y = 574;
-  const placed: { t: Tbl; x: number; y: number }[] = [];
   let remaining = info.slice().sort((p, q) => q.m.h - p.m.h);
-  let lastBottom = y;
   while (remaining.length) {
     let x = X0;
     let shelfH = 0;
-    let progress = false;
-    for (;;) {
-      const idx = remaining.findIndex((q) => Math.max(x, q.xMin) + q.m.w <= X1);
-      if (idx < 0) break;
-      const q = remaining[idx];
-      const px = Math.max(x, q.xMin);
-      placed.push({ t: q.t, x: px, y });
-      x = px + q.m.w + gap;
+    const put = (q: (typeof info)[number], px: number): void => {
+      drawTable(page, px, y, q.t.cols, q.t.rows, { title: q.t.title, th: q.t.th, alignRight: q.t.align });
       shelfH = Math.max(shelfH, q.m.h);
-      remaining = remaining.filter((_, i) => i !== idx);
-      progress = true;
+      x = px + q.m.w + gap;
+      remaining = remaining.filter((o) => o !== q);
+    };
+    for (;;) {
+      const q = remaining.find((o) => fits(Math.max(x, o.xMin), y, o.m.w, o.m.h));
+      if (!q) break;
+      put(q, Math.max(x, q.xMin));
     }
-    if (!progress) {
-      // table too wide for any position: place at the left edge anyway
-      const q = remaining.shift();
-      if (q) {
-        placed.push({ t: q.t, x: X0, y });
-        shelfH = q.m.h;
-      }
-    }
-    lastBottom = y - shelfH;
-    y = lastBottom - gap;
+    if (shelfH > 0) y -= shelfH + gap;
+    else if (y < 574) {
+      page = nextPage();
+      y = 574;
+    } else put(remaining[0], X0); // larger than a whole sheet
   }
-  for (const p of placed) drawTable(c, p.x, p.y, p.t.cols, p.t.rows, { title: p.t.title, th: p.t.th, alignRight: p.t.align });
 
   // general notes: three columns below the tables
   const notes = generalNotes(c);
@@ -219,11 +211,15 @@ export function drawScheduleSheet(c: Ctx): void {
     });
   }
   const groups = [notes.slice(0, cuts[0] ?? notes.length), notes.slice(cuts[0] ?? notes.length, cuts[1] ?? notes.length), notes.slice(cuts[1] ?? notes.length)];
-  const colX = [128, 350, 572];
+  const colX = [28, 234, 440];
+  if (groups.some((g, i) => g.length > 0 && !fits(colX[i], y, 200, notesHeight(colX[i], 200, g, nth)))) {
+    page = nextPage();
+    y = 574;
+  }
   let num = 0;
   groups.forEach((g, gi) => {
     if (!g.length) return;
-    drawNotes(c, colX[gi], lastBottom - gap, 205, gi === 0 ? 'GENERAL NOTES' : 'GENERAL NOTES (CONT.)', g, nth, num);
+    drawNotes(page, colX[gi], y, 200, gi === 0 ? 'GENERAL NOTES' : 'GENERAL NOTES (CONT.)', g, nth, num);
     num += g.length;
   });
 }

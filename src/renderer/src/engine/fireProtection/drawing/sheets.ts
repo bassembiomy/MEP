@@ -56,7 +56,7 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
       scaleText,
       date: DATE,
       drawnBy: result.input.designer,
-      checkedBy: 'CHECKER',
+      checkedBy: '',
       standards: stds
     });
     return { b, sheet: sh, r: result };
@@ -74,7 +74,11 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
   const s4 = add('FP-104', 'FIRE PUMP SCHEMATIC', 10, schematicExtraWidth(result.boosters.length));
   drawSchematicSheet(frame(s4, 'NTS'));
   const s5 = add('FP-105', 'SCHEDULES & HYDRAULIC CALCULATIONS', 10);
-  drawScheduleSheet(frame(s5, 'NTS'));
+  let schedulePages = 1;
+  drawScheduleSheet(frame(s5, 'NTS'), () => {
+    schedulePages++;
+    return frame(add(`FP-105${String.fromCharCode(63 + schedulePages)}`, `SCHEDULES & HYDRAULIC CALCULATIONS (${schedulePages})`, 10), 'NTS');
+  });
   if (result.standpipe) {
     const spScale = pickStandpipeScale({ r: result });
     const s6 = add('FP-106', 'STANDPIPE RISER DIAGRAM - ELEVATION', spScale);

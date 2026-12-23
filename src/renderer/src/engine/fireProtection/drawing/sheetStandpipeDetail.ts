@@ -20,7 +20,6 @@ import {
   measureTable,
   sheetTitle,
   splitInterval,
-  tableMinX,
   textWidth,
   wrapText
 } from './sheetKit';
@@ -315,8 +314,8 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   const vt = (xc: number, y: number, title: string, sub: string): void => {
     const hT = 4.5;
     const hS = 2.8;
-    const cT = Math.max(xc, FRAME.x0 + 2 + 0.6 * hT * title.length);
-    const cS = Math.max(xc, FRAME.x0 + 2 + 0.6 * hS * sub.length);
+    const cT = Math.max(xc, FRAME.x0 + 2 + textWidth(hT, title) / 2);
+    const cS = Math.max(xc, FRAME.x0 + 2 + textWidth(hS, sub) / 2);
     b.text('FP-ANNO', PX(c, cT), PY(c, y), hT, title, { align: 'center', vAlign: 'middle' });
     b.text('FP-ANNO', PX(c, cS), PY(c, y - 6.5), hS, sub, { align: 'center', vAlign: 'middle' });
     const wT = 0.78 * hT * title.length;
@@ -486,7 +485,7 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   }
   const schCols = autoCols(sch, th, [16, 30, 14, 18, 9, 20, 16, 18, 20]);
   const schAlign = [false, false, true, true, false, false, true, true, false];
-  const schX = Math.max(498, tableMinX(schCols, sch, th));
+  const schX = 498;
   const schM = measureTable(schCols, sch, { title: 'FLOOR SCHEDULE - STANDPIPE OUTLETS', th });
   drawTable(c, schX, 576, schCols, sch, { title: 'FLOOR SCHEDULE - STANDPIPE OUTLETS', th, alignRight: schAlign });
 
@@ -515,7 +514,7 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   const hAlign = hCols.map((_, i) => i >= 3);
   const hTitle = `STANDPIPE HYDRAULIC CALCULATION - GOVERNING RISER ${sp.governingRiserTag}`;
   const hM = measureTable(hCols, hyd, { title: hTitle, th: 2.0 });
-  const hX = Math.max(26, tableMinX(hCols, hyd, 2.0));
+  const hX = 26;
   const hTop = 244;
   drawTable(c, hX, hTop, hCols, hyd, { title: hTitle, th: 2.0, alignRight: hAlign });
 

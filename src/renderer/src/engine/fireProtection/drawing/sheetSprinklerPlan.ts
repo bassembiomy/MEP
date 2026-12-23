@@ -118,37 +118,6 @@ export function pickSprinklerPlanScale(d: SprinklerPlanData): number {
   return SCALES[SCALES.length - 1];
 }
 
-/** 45° hatch of a polygon (even-odd clip), model mm. */
-function hatch(c: Ctx, poly: Pt[], spacing: number, layer: string): void {
-  const { b } = c;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const [x, y] of poly) {
-    minX = Math.min(minX, x);
-    maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y);
-    maxY = Math.max(maxY, y);
-  }
-  // lines x - y = k, k from (minX - maxY) to (maxX - minY)
-  for (let k = minX - maxY + spacing; k < maxX - minY; k += spacing) {
-    const xs: number[] = []; // parameter along the line: x (y = x - k)
-    for (let i = 0; i < poly.length; i++) {
-      const [x1, y1] = poly[i];
-      const [x2, y2] = poly[(i + 1) % poly.length];
-      const f1 = x1 - y1 - k;
-      const f2 = x2 - y2 - k;
-      if ((f1 < 0 && f2 >= 0) || (f1 >= 0 && f2 < 0)) {
-        const t = f1 / (f1 - f2);
-        xs.push(x1 + t * (x2 - x1));
-      }
-    }
-    xs.sort((a, bb) => a - bb);
-    for (let i = 0; i + 1 < xs.length; i += 2) b.line(layer, xs[i], xs[i] - k, xs[i + 1], xs[i + 1] - k);
-  }
-}
-
 /** Sheet layer of an overlay layer (symbols and drain lines). */
 const SHEET_LAYER: Record<string, string> = { 'FP-SPKR': 'FP-SPKR', 'FP-VALVE': 'FP-VALV', 'FP-AGENT': 'FP-AGENT', 'FP-PIPE-DRAIN': 'FP-PIPE-DRAN', 'FP-STANDPIPE': 'FP-VALV' };
 
@@ -189,7 +158,7 @@ export function drawSprinklerPlanSheet(c: Ctx, d: SprinklerPlanData): void {
     if (o.layer !== 'FP-REMOTE' || !o.points || o.points.length < 6) continue;
     const poly = flatPts(o.points);
     b.polyline('FP-REMOTE', poly, true);
-    hatch(c, poly, 4 * s, 'FP-REMOTE');
+    c.b.hatch('FP-REMOTE', poly, (4 * s) / Math.SQRT2);
   }
 
   // pipes
@@ -301,7 +270,7 @@ function drawLegendAndNotes(c: Ctx, d: SprinklerPlanData): void {
       draw: (x, y) => {
         const poly: Pt[] = [[x - 8 * s, y - 3 * s], [x + 8 * s, y - 3 * s], [x + 8 * s, y + 3 * s], [x - 8 * s, y + 3 * s]];
         b.polyline('FP-REMOTE', poly, true);
-        hatch(c, poly, 3 * s, 'FP-REMOTE');
+        c.b.hatch('FP-REMOTE', poly, (3 * s) / Math.SQRT2);
       }
     },
     { label: 'PIPE SIZE, NOMINAL (INCHES)', draw: (x, y) => b.text('FP-ANNO', x, y, 1.8, '1-1/2"', { align: 'center', vAlign: 'middle' }) },

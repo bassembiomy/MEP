@@ -4,6 +4,7 @@
  * Spec: docs/superpowers/specs/2026-12-05-fire-cad-bim-export-design.md
  */
 import { writeDxf } from '../drawing/dxfWriter';
+import { CTB_NAME, monochromeCtb } from '../drawing/plotStyle';
 import { generateFireDrawings } from '../drawing/sheets';
 import type { DrawingExtras } from '../drawing/sheets';
 import type { FireDesignResult } from '../fpTypes';
@@ -22,9 +23,9 @@ export function buildExportPackage(
   p: FireProject,
   fireResult: FireDesignResult | null,
   extras: DrawingExtras
-): { name: string; data: string }[] {
+): { name: string; data: string | Uint8Array }[] {
   const number = cleanFileName(p.info.number || p.info.name || 'PROJECT');
-  const files: { name: string; data: string }[] = [];
+  const files: { name: string; data: string | Uint8Array }[] = [{ name: `plot/${CTB_NAME}`, data: monochromeCtb() }];
 
   if (fireResult) {
     files.push({ name: `sheets/${number}_FIRE_SHEETS.dxf`, data: writeDxf(generateFireDrawings(fireResult, extras)) });
@@ -68,6 +69,7 @@ export function buildExportPackage(
       : []),
     `  ${ifcName}                  IFC4 (Reference View) model: storeys, pipes, sprinklers, standpipes, hose valves, agent nozzles`,
     '                                    and cylinders, pump room equipment and the fire water tank, with property sets.',
+    `  plot/${CTB_NAME}                 Plot style table: all colours black, layer lineweights, grey background at 50 %.`,
     '  README.txt                        This file.',
     '',
     'UNITS AND COORDINATES',
@@ -76,7 +78,12 @@ export function buildExportPackage(
     '  All levels are assumed to share ONE ORIGIN (the same drawing origin), as in architectural practice.',
     '  The IFC model is in metres; x, y = drawing units x metres per unit, z relative to each storey (storey elevation in metres).',
     '',
+    'PLOTTING',
+    `  Copy plot/${CTB_NAME} once into the AutoCAD "Plot Styles" folder (command STYLESMANAGER opens it), then open the drawing.`,
+    '  Every layout already names this plot style, the "DWG To PDF.pc3" plotter and its full-bleed ISO paper size, scale 1:1.',
+    '',
     'AUTOCAD (AUTOCAD 2000 / AC1015 DXF)',
+    '  Dimensions are DIMENSION objects (dimension style FP-MEP-<scale>) and hatches are HATCH objects (ANSI31): both can be edited.',
     '  Every symbol is a BLOCK named FP-<category>-<name> (see sheet FP-001 for the list) with the attributes TAG, SIZE, MODEL and',
     '  REMARKS; sprinkler heads add K, TEMP and ORIENT. The block takes the layer it is inserted on.',
     '  The sheet set DXF has one paper-space LAYOUT per sheet (FP-001, FP-101 ... FP-3xx), each with a viewport on its sheet frame;',
