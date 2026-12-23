@@ -22,7 +22,7 @@ for (const zoom of [0.3, 0.6, 1, 2, 4]) {
     assert(!obstacles.some((o) => rectsOverlap(a, o)), `zoom ${zoom}: ${a.request.id} covers a symbol`);
   });
   assert(placed.some((p) => p.request.id === 'zone-z1'), `zoom ${zoom}: room name shown`);
-  if (zoom === 4) for (const d of z1.diffusers) if (d.type === 'supply') assert(placed.some((p) => p.request.id === `dif-${d.id}`), `zoomed in: ${d.id} is labelled`);
+  if (zoom === 4) for (const d of z1.diffusers) if (d.type === 'supply') assert(placed.some((p) => p.request.id === `dif-${z1.id}-${d.id}`), `zoomed in: ${d.id} is labelled`);
   counts.push(placed.length / labels.length);
 }
 // two zones on the same spot still do not collide

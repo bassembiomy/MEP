@@ -101,6 +101,10 @@ type Pt = [number, number];
 /** Layer an insert goes on when the caller gives none (the block takes this layer in AutoCAD). */
 export function defaultInsertLayer(block: string): string {
   const d = symbolDef(block);
+  if (block === 'M-DIFF-SUPL') return 'M-HVAC-SDFF';
+  if (block === 'M-GRIL-RETN') return 'M-HVAC-RDFF';
+  if (block === 'M-DAMP-VOLU') return 'M-DUCT-DAMP';
+  if (block.startsWith('M-')) return 'M-HVAC-EQPM';
   if (/^FP-EQ-AGENT/.test(block)) return 'FP-AGENT';
   if (block === 'FP-EQ-CTRL') return 'FP-ELEC';
   switch (d.category) {

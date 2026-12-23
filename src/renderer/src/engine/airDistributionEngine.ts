@@ -1,6 +1,7 @@
 import { StandardsProfile, getStandardsProfile } from './standards/designStandards';
 import { optimizeMultiUnitCandidates, MultiUnitCandidate } from './systemArchitecture/equipmentOptimizer';
 import { generateDesignDecisionLog } from './systemArchitecture/designDecisionLogger';
+import { clampPointInsidePolygon, isPointInPolygon } from './geometry';
 import { partitionRoomIntoServiceZones, EquipmentServiceZone } from './zoning/zonePartitioner';
 import { placeSupplyDiffusersForZone, CoordinatedAirTerminal } from './terminals/terminalPlacer';
 import { placeReturnGrillesForZone } from './terminals/returnPlacer';
@@ -115,9 +116,13 @@ export function executeAirDistributionDesign(input: AirDistributionDesignInput):
   const allSupplyDucts: SteppedDuctSection[] = [];
   const allReturnDucts: SteppedDuctSection[] = [];
 
+  // A service zone is a rectangle and can reach past an L-shaped room: terminals go back into the room.
+  const inRoom = (t: CoordinatedAirTerminal): CoordinatedAirTerminal =>
+    isPointInPolygon(t.position.x, t.position.y, roomPolygon) ? t : { ...t, position: clampPointInsidePolygon(t.position.x, t.position.y, roomPolygon, 1.5) };
+
   for (const zone of serviceZones) {
-    const supplyInZone = placeSupplyDiffusersForZone(zone, { targetCfmPerDiffuser: 350 });
-    const returnInZone = placeReturnGrillesForZone(zone, supplyInZone);
+    const supplyInZone = placeSupplyDiffusersForZone(zone, { targetCfmPerDiffuser: 350 }).map(inRoom);
+    const returnInZone = placeReturnGrillesForZone(zone, supplyInZone).map(inRoom);
 
     allSupplyTerminals.push(...supplyInZone);
     allReturnTerminals.push(...returnInZone);

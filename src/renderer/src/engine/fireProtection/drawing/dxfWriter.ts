@@ -209,7 +209,7 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
   const dims = drawing.entities.filter((e): e is DimensionEntity => e.kind === 'dimension');
   const dimRecords = new Map(dims.map((d, i) => [d, { name: `*D${i + 1}`, record: nextHandle() }]));
   const dimScales = [...new Set(dims.map((d) => d.scale))].sort((a, b) => a - b);
-  const dimStyle = (scale: number): string => `FP-MEP-${num(scale).replace(/\.0$/, '').replace('.', '_')}`;
+  const dimStyle = (scale: number): string => `MEP-${num(scale).replace(/\.0$/, '').replace('.', '_')}`;
 
   // ── entity writers
   const head = (type: string, layer: string, ctx: Ctx, ltype?: string): void => {

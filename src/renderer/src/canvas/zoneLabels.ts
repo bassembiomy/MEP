@@ -3,6 +3,7 @@ import type { AnnotationVisibility, ProjectMetadata, Zone } from '../store/proje
 import { calculateZoneLoad } from '../engine/loadCalc';
 import { getPolygonCentroid } from '../engine/geometry';
 import { flowForDisplay, flowUnit, pixelsPerFoot } from '../engine/units';
+import { unitTags, unitsOf } from '../engine/hvacDrawing/tags';
 import { labelSize, type LabelRequest, type Rect } from './labelLayout';
 
 const FONT_PX = 11;
@@ -16,9 +17,6 @@ const SYSTEM: Record<string, string> = {
   cassette: 'Cassette split', 'high-wall': 'High wall split', packaged: 'Packaged unit', ahu: 'Air handling unit', fcu: 'Ducted fan coil', vrf: 'VRF', concealed: 'Concealed split'
 };
 
-export const unitsOf = (z: Zone): { x: number; y: number }[] => (z.unitPositions?.length ? z.unitPositions : z.unitPos ? [z.unitPos] : []);
-export const unitTag = (z: Zone, i: number): string => `${z.systemType === 'packaged' ? 'RTU' : z.systemType === 'ahu' ? 'AHU' : 'FCU'}-${String(i + 1).padStart(2, '0')}`;
-
 export function zoneLabels(zones: readonly Zone[], project: ProjectMetadata, stageScale: number, show: AnnotationVisibility, selectedZoneId: string | null): { labels: LabelRequest[]; obstacles: Rect[] } {
   const labels: LabelRequest[] = [];
   const obstacles: Rect[] = [];
@@ -27,6 +25,7 @@ export function zoneLabels(zones: readonly Zone[], project: ProjectMetadata, sta
   const flow = (cfm: number): string => `${flowForDisplay(cfm, project.units).toLocaleString()} ${flowUnit(project.units)}`;
   const px = pixelsPerFoot(project);
 
+  const tags = unitTags(zones);
   for (const z of zones) {
     const load = calculateZoneLoad(z, project);
     const selected = z.id === selectedZoneId;
@@ -50,7 +49,7 @@ export function zoneLabels(zones: readonly Zone[], project: ProjectMetadata, sta
     }
     if (show.indoorUnits) units.forEach((u, i) => {
       const up = 18 * k + fs;
-      labels.push({ id: `unit-${z.id}-${i}`, lines: [unitTag(z, i)], color: '#fecaca', fontSize: fs, priority: 2, anchors: [{ x: u.x, y: u.y - up }, { x: u.x, y: u.y + up }, { x: u.x - 32 * k - 3 * fs, y: u.y }, { x: u.x + 32 * k + 3 * fs, y: u.y }] });
+      labels.push({ id: `unit-${z.id}-${i}`, lines: [tags.get(z.id)![i]], color: '#fecaca', fontSize: fs, priority: 2, anchors: [{ x: u.x, y: u.y - up }, { x: u.x, y: u.y + up }, { x: u.x - 32 * k - 3 * fs, y: u.y }, { x: u.x + 32 * k + 3 * fs, y: u.y }] });
     });
     if (show.leaderCallout && selected && units.length > 0) {
       const lines = [
@@ -75,7 +74,7 @@ export function zoneLabels(zones: readonly Zone[], project: ProjectMetadata, sta
       const { w, h } = labelSize(lines, fs);
       const r = 14 * k;
       labels.push({
-        id: `dif-${d.id}`, lines, color: ret ? '#e9d5ff' : '#a7f3d0', fontSize: fs, priority: 4,
+        id: `dif-${z.id}-${d.id}`, lines, color: ret ? '#e9d5ff' : '#a7f3d0', fontSize: fs, priority: 4,
         anchors: [{ x: d.x, y: d.y + r + h / 2 }, { x: d.x + r + w / 2, y: d.y }, { x: d.x - r - w / 2, y: d.y }, { x: d.x, y: d.y - r - h / 2 }]
       });
     }
@@ -90,7 +89,7 @@ export function zoneLabels(zones: readonly Zone[], project: ProjectMetadata, sta
       const horizontal = Math.abs(x2 - x1) >= Math.abs(y2 - y1);
       const side = horizontal ? { x: 0, y: off } : { x: off + w / 2, y: 0 };
       labels.push({
-        id: `duct-${d.id}`, lines: [text], color: d.type === 'return' ? '#cbd5e1' : '#a5f3fc', fontSize: fs, priority: d.type === 'trunk' ? 5 : 6,
+        id: `duct-${z.id}-${d.id}`, lines: [text], color: d.type === 'return' ? '#cbd5e1' : '#a5f3fc', fontSize: fs, priority: d.type === 'trunk' ? 5 : 6,
         anchors: [0.5, 0.3, 0.7].flatMap((t) => [-1, 1].map((s) => ({ x: x1 + (x2 - x1) * t + s * side.x, y: y1 + (y2 - y1) * t + s * side.y })))
       });
     }

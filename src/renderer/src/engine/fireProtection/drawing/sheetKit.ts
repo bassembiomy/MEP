@@ -18,9 +18,13 @@ export interface Box {
   y1: number;
 }
 
-export interface Ctx {
+export interface SheetCtx {
   b: DrawingBuilder;
   sheet: SheetInfo;
+}
+
+/** Sheet of the fire set: with the design it documents. */
+export interface Ctx extends SheetCtx {
   r: FireDesignResult;
 }
 
@@ -29,8 +33,8 @@ export const FRAME = { x0: 20, y0: 10, x1: 831, y1: 584 };
 export const TBLK = { x0: 651, y0: 10, x1: 831, y1: 70 };
 
 /** Paper → model conversion for one sheet. */
-export const PX = (c: Ctx, v: number): number => c.sheet.originX + v * c.sheet.scale;
-export const PY = (c: Ctx, v: number): number => c.sheet.originY + v * c.sheet.scale;
+export const PX = (c: SheetCtx, v: number): number => c.sheet.originX + v * c.sheet.scale;
+export const PY = (c: SheetCtx, v: number): number => c.sheet.originY + v * c.sheet.scale;
 
 /** Approximate text width, identical to the estimate used by the bounding-box tests. */
 /** Layout width estimate (upper-case CAD text renders ~0.8 h per character in the SVG preview). */
@@ -62,7 +66,7 @@ export class Placer {
   readonly soft: Box[] = [];
   readonly fallbacks: string[] = [];
   constructor(
-    private readonly c: Ctx,
+    private readonly c: SheetCtx,
     private bounds: Box
   ) {}
 
@@ -364,7 +368,7 @@ export function measureTable(cols: number[], rows: string[][], o: TableOpts = {}
  * Table at paper position (xP, yTopP) with multi-line cells. Returns the paper size.
  * Layer FP-TABL, text height `th` paper mm (≥ 2.0).
  */
-export function drawTable(c: Ctx, xP: number, yTopP: number, cols: number[], rows: string[][], o: TableOpts = {}): { w: number; h: number } {
+export function drawTable(c: SheetCtx, xP: number, yTopP: number, cols: number[], rows: string[][], o: TableOpts = {}): { w: number; h: number } {
   const { b, sheet } = c;
   const s = sheet.scale;
   const th = o.th ?? 2.5;
@@ -415,8 +419,51 @@ export function drawTable(c: Ctx, xP: number, yTopP: number, cols: number[], row
   return { w: totalW, h: totalH };
 }
 
+export interface Tbl {
+  title: string;
+  cols: number[];
+  rows: string[][];
+  th: number;
+  align?: boolean[];
+}
+
+/** Does a block (paper mm, x left, top edge) stay in the frame and clear of the title block? */
+export const fitsSheet = (x: number, top: number, w: number, h: number): boolean =>
+  x + w <= FRAME.x1 - 2 && top - h >= 14 && (x + w <= TBLK.x0 - 3 || top - h >= TBLK.y1 + 3);
+
+/** Draws tables in shelves, tallest first; `nextPage` starts a continuation sheet. Returns the last sheet and the free height on it. */
+export function packTables<C extends SheetCtx>(c: C, tables: Tbl[], nextPage: () => C, top = 574): { page: C; y: number } {
+  const X0 = 28;
+  const TOP = 574;
+  const gap = 6;
+  let page = c;
+  let y = top;
+  let remaining = tables.map((t) => ({ t, m: measureTable(t.cols, t.rows, { title: t.title, th: t.th }) })).sort((p, q) => q.m.h - p.m.h);
+  while (remaining.length) {
+    let x = X0;
+    let shelfH = 0;
+    const put = (q: (typeof remaining)[number]): void => {
+      drawTable(page, x, y, q.t.cols, q.t.rows, { title: q.t.title, th: q.t.th, alignRight: q.t.align });
+      shelfH = Math.max(shelfH, q.m.h);
+      x += q.m.w + gap;
+      remaining = remaining.filter((o) => o !== q);
+    };
+    for (;;) {
+      const q = remaining.find((o) => fitsSheet(x, y, o.m.w, o.m.h));
+      if (!q) break;
+      put(q);
+    }
+    if (shelfH > 0) y -= shelfH + gap;
+    else if (y < TOP) {
+      page = nextPage();
+      y = TOP;
+    } else put(remaining[0]); // larger than a whole sheet
+  }
+  return { page, y };
+}
+
 /** Numbered, wrapped notes block (paper coordinates). Returns paper height. */
-export function drawNotes(c: Ctx, xP: number, yTopP: number, widthP: number, title: string, notes: string[], th = 2.5, startNo = 0): number {
+export function drawNotes(c: SheetCtx, xP: number, yTopP: number, widthP: number, title: string, notes: string[], th = 2.5, startNo = 0): number {
   const { b } = c;
   const wrap = (n: string): string[] => wrapToWidth(n, Math.min(widthP, FRAME.x1 - 1.5 - xP) - 8, th);
   const X = (v: number): number => PX(c, v);
@@ -437,7 +484,7 @@ export function drawNotes(c: Ctx, xP: number, yTopP: number, widthP: number, tit
 }
 
 /** Sheet / view title with a sub-title and an underline, left aligned at xLeft. */
-export function sheetTitle(c: Ctx, xLeft: number, yP: number, title: string, sub: string): void {
+export function sheetTitle(c: SheetCtx, xLeft: number, yP: number, title: string, sub: string): void {
   const { b } = c;
   const hT = 7;
   const hS = 3.5;
@@ -459,6 +506,8 @@ export function notesHeight(xP: number, widthP: number, notes: string[], th = 2.
 /** Scale at which a block fits a legend cell: true sheet size, or smaller for large equipment symbols. */
 export function legendScale(block: string, sheetScale: number, maxW = 18, maxH = 9): number {
   const bb = entitiesBBox([{ kind: 'insert', layer: 'FP-ANNO', block, x: 0, y: 0, rotationDeg: 0, scale: 1, attrs: {} }]);
+  // HVAC blocks are drawn 1 mm wide and inserted at their real width: in a legend they fill the box
+  if (block.startsWith('M-')) return sheetScale * 0.75 * Math.min(maxW / (bb.maxX - bb.minX), maxH / (bb.maxY - bb.minY));
   return sheetScale * Math.min(1, maxW / Math.max(bb.maxX - bb.minX, 1e-6), maxH / Math.max(bb.maxY - bb.minY, 1e-6));
 }
 
@@ -467,7 +516,7 @@ const LEGEND_ORDER: SymbolCategory[] = ['head', 'valve', 'device', 'fitting', 'e
 const LEGEND_ALWAYS = ['FP-FIT-RED-ECC', 'FP-FIT-RED-CON'];
 
 /** Non-annotation library blocks inserted on a sheet so far, in legend order (category, then name). */
-export function sheetBlocks(c: Ctx): string[] {
+export function sheetBlocks(c: SheetCtx): string[] {
   const sh = c.sheet;
   const x1 = sh.originX + sh.paperWidthMm * sh.scale;
   const y1 = sh.originY + sh.paperHeightMm * sh.scale;
@@ -517,7 +566,7 @@ const PUMP_LEGEND_LINES: [string, string][] = [
  * Symbol legend in a framed box: the library blocks the sheet itself uses (drawn as inserts, label from the library),
  * then its line types. Call it after the sheet's symbols are drawn. Returns paper size.
  */
-export function drawSymbolLegend(c: Ctx, xP: number, yTopP: number, colW = 100, o: LegendOpts = {}): { w: number; h: number } {
+export function drawSymbolLegend(c: SheetCtx, xP: number, yTopP: number, colW = 100, o: LegendOpts = {}): { w: number; h: number } {
   const { b, sheet } = c;
   const s = sheet.scale;
   const X = (v: number): number => PX(c, v);

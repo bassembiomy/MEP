@@ -18,6 +18,7 @@ import {
   buildDeploymentManifest,
   executeDeploymentTransaction
 } from '../engine/deploymentManager';
+import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 
 export interface Diffuser {
   id: string;
@@ -184,7 +185,7 @@ interface ProjectState {
   } | null;
   selectedSystemTypes: string[];
   optimizationWeights: OptimizationWeights;
-  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution';
+  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings';
   activePreview: DeploymentPreview | null;
   undoStack: WorkspaceSnapshot[];
   redoStack: WorkspaceSnapshot[];
@@ -210,7 +211,7 @@ interface ProjectState {
   setLoadedCatalogs: (catalogs: { decorative: { highWall: any[]; cassette: any[] } | null; ducted: any[] | null; errors?: string[] } | null) => void;
   setSelectedSystemTypes: (types: string[]) => void;
   setOptimizationWeights: (weights: Partial<OptimizationWeights>) => void;
-  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution') => void;
+  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings') => void;
   setPreview: (preview: DeploymentPreview | null) => void;
   applyCandidateTransaction: (candidate: SystemDesignCandidate) => { success: boolean; error?: string };
   undo: () => void;
@@ -397,25 +398,6 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const z3Id = `zone-demo-packaged`;
     const z4Id = `zone-demo-cassette`;
 
-    const diffusers1 = [
-      { id: 'dif-z1-1', x: 130, y: 120, cfm: 200, size: '9"x9"', actualNc: 22, throwT50Ft: 9, deltaPInWg: 0.032 },
-      { id: 'dif-z1-2', x: 190, y: 120, cfm: 200, size: '9"x9"', actualNc: 22, throwT50Ft: 9, deltaPInWg: 0.032 }
-    ];
-    const ducts1 = [
-      { id: 'duct-z1-t1', type: 'trunk' as const, points: [95, 120, 130, 120], widthIn: 10, heightIn: 8, cfm: 400, sizeLabel: '10"x8"', velocityFpm: 720 },
-      { id: 'duct-z1-b1', type: 'branch' as const, points: [130, 120, 190, 120], widthIn: 8, heightIn: 6, cfm: 200, sizeLabel: '8"x6"', velocityFpm: 600 }
-    ];
-
-    const diffusers3 = [
-      { id: 'dif-z3-1', x: 130, y: 330, cfm: 250, size: '9"x9"', actualNc: 24, throwT50Ft: 10, deltaPInWg: 0.038 },
-      { id: 'dif-z3-2', x: 190, y: 330, cfm: 250, size: '9"x9"', actualNc: 24, throwT50Ft: 10, deltaPInWg: 0.038 }
-    ];
-    const ducts3 = [
-      { id: 'duct-z3-s1', type: 'trunk' as const, points: [20, 310, 130, 310], widthIn: 12, heightIn: 8, cfm: 500, sizeLabel: '12"x8"', velocityFpm: 750 },
-      { id: 'duct-z3-s2', type: 'branch' as const, points: [130, 310, 190, 310], widthIn: 8, heightIn: 8, cfm: 250, sizeLabel: '8"x8"', velocityFpm: 562 },
-      { id: 'duct-z3-r1', type: 'return' as const, points: [20, 350, 110, 350], widthIn: 12, heightIn: 8, cfm: 500, sizeLabel: '12"x8" (R)', velocityFpm: 750 }
-    ];
-
     const demoZones: Zone[] = [
       {
         id: z1Id,
@@ -425,13 +407,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         ceilingHeight: 9,
         occupants: 3,
         systemType: 'concealed',
-        unitPos: { x: 95, y: 120 },
-        outdoorUnitPos: { x: 20, y: 120 },
-        diffusers: diffusers1,
-        ducts: ducts1,
-        catalogQty: 1,
-        catalogModel: '42QSS024-D',
-        catalogEsp: '0.45 in.wg'
+        diffusers: [],
+        ducts: []
       },
       {
         id: z2Id,
@@ -456,13 +433,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         ceilingHeight: 10,
         occupants: 8,
         systemType: 'packaged',
-        unitPos: { x: 95, y: 330 },
-        outdoorUnitPos: { x: 20, y: 330 },
-        diffusers: diffusers3,
-        ducts: ducts3,
-        catalogQty: 1,
-        catalogModel: 'WeatherMaster 48HC-08',
-        catalogEsp: '1.20 in.wg'
+        diffusers: [],
+        ducts: []
       },
       {
         id: z4Id,
@@ -483,8 +455,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       }
     ];
 
+    // the ducted systems come from the design engine, like a room the user designs
+    const inUnits = state.project.units === 'metric' ? demoZones.map((z) => convertZoneToUnits(z, 'metric')) : demoZones;
     return {
-      zones: state.project.units === 'metric' ? demoZones.map((z) => convertZoneToUnits(z, 'metric')) : demoZones,
+      zones: inUnits.map((z) => (z.id === z1Id || z.id === z3Id ? { ...z, ...designAirDistributionForZone(z, state.project).payload } : z)),
       selectedZoneId: z1Id,
       drawMode: 'select',
       activePreview: null

@@ -6,6 +6,7 @@ import { OptimizerStudioPanel } from './panels/OptimizerStudioPanel';
 import { StaticPressurePanel } from './panels/StaticPressurePanel';
 import { SystemComparisonTable } from './panels/SystemComparisonTable';
 import { LoadSummaryPanel } from './panels/LoadSummaryPanel';
+import { HvacDrawingsPanel } from './panels/HvacDrawingsPanel';
 import { AirDistributionSchedulePanel } from './panels/AirDistributionSchedulePanel';
 import { useProjectStore } from './store/projectStore';
 import Versions from './components/Versions';
@@ -13,7 +14,7 @@ import { useFireProtectionStore } from './store/fireProtectionStore';
 import { useFireProjectStore } from './store/fireProjectStore';
 import { FireWorkspace } from './fire/FireWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen } from 'lucide-react';
+import { Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler } from 'lucide-react';
 
 function App(): React.JSX.Element {
   const { project, setProject, activeTab, setActiveTab } = useProjectStore();
@@ -276,6 +277,17 @@ function App(): React.JSX.Element {
               <FileSpreadsheet size={14} />
               Air Distribution & 9-Point Validation
             </button>
+            <button
+              onClick={() => setActiveTab('drawings')}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'drawings'
+                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-500/20'
+                  : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200 hover:bg-neutral-850'
+              }`}
+            >
+              <Ruler size={14} />
+              Drawing Sheets (DXF / DWG)
+            </button>
           </div>
 
           {/* Lower Workspace Content Panels */}
@@ -283,6 +295,7 @@ function App(): React.JSX.Element {
           {activeTab === 'static-pressure' && <StaticPressurePanel />}
           {activeTab === 'comparison' && <SystemComparisonTable />}
           {activeTab === 'schedule' && <LoadSummaryPanel />}
+          {activeTab === 'drawings' && <HvacDrawingsPanel />}
           {activeTab === 'air-distribution' && <AirDistributionSchedulePanel />}
         </div>
 

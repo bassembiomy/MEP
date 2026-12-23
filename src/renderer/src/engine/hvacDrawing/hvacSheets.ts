@@ -1,0 +1,161 @@
+/** HVAC drawing set: M-001 legend and criteria, M-101..103 plans, M-501 details, M-601 schedules. */
+import { DrawingBuilder } from '../fireProtection/drawing/drawingBuilder';
+import type { Drawing, SheetInfo } from '../fireProtection/drawing/drawingTypes';
+import { type SheetCtx, type Tbl, autoCols, drawNotes, drawSymbolLegend, drawTable, fitsSheet, notesHeight, packTables, wrapText } from '../fireProtection/drawing/sheetKit';
+import { titleBlock } from '../fireProtection/drawing/symbols';
+import { catalogOf, ductQuantities, flowForDisplay, flowUnit, heatText, pressureText, requiredEsp, supplyFlow } from './hvacData';
+import { drawHvacDetails } from './hvacDetails';
+import { HVAC_SYMBOLS, M_LAYERS, layerName, renameLayers } from './hvacKit';
+import { type HvacDrawingInput, type PlanModel, drawDuctPlan, drawEquipmentPlan, drawSettingOutPlan, pickHvacScale, planModel } from './hvacPlan';
+import { outdoorUnitsOf, sizeText, terminalKey, terminalsOf, unitsOf } from './tags';
+
+export type { HvacDrawingInput } from './hvacPlan';
+
+const GAP = 5000;
+const STANDARDS = 'ASHRAE 62.1 / ASHRAE HANDBOOK FUNDAMENTALS / SMACNA / IMC';
+
+export function generateHvacDrawings(input: HvacDrawingInput, date = new Date().toISOString().slice(0, 10)): Drawing {
+  const zones = input.zones.filter((z) => z.points.length >= 6);
+  if (zones.length === 0) throw new Error('Draw at least one room before making HVAC sheets.');
+  const m = planModel({ ...input, zones });
+  const b = new DrawingBuilder(`HVAC - ${input.project.name}`, M_LAYERS);
+  const sheets: SheetInfo[] = [];
+  let ox = 0;
+  const open = (number: string, title: string, scale: number, scaleText = `1:${scale}`): SheetCtx => {
+    const sheet: SheetInfo = { number, title, scale, paper: 'A1', paperWidthMm: 841, paperHeightMm: 594, originX: ox, originY: 0 };
+    ox += 841 * scale + GAP;
+    sheets.push(sheet);
+    titleBlock(b, sheet, { project: input.project.name, projectNumber: '', drawingTitle: title, sheetNumber: number, scaleText, date, drawnBy: '', checkedBy: '', standards: STANDARDS });
+    return { b, sheet };
+  };
+  drawFrontSheet(open('M-001', 'HVAC LEGEND, DESIGN CRITERIA & GENERAL NOTES', 10, 'NTS'), m);
+  const scale = pickHvacScale(m);
+  if (zones.some((z) => z.ducts.length > 0 || terminalsOf(z).length > 0)) drawDuctPlan(open('M-101', 'DUCTWORK LAYOUT PLAN', scale), m);
+  if (zones.some((z) => terminalsOf(z).length > 0 || z.systemType === 'cassette')) drawSettingOutPlan(open('M-102', 'AIR TERMINAL SETTING-OUT PLAN', scale), m);
+  if (zones.some((z) => unitsOf(z).length > 0)) drawEquipmentPlan(open('M-103', 'EQUIPMENT & REFRIGERANT PIPING PLAN', scale), m);
+  drawHvacDetails(open('M-501', 'HVAC INSTALLATION DETAILS', 10, '1:10'), m);
+  let page = 1;
+  drawSchedules(open('M-601', 'HVAC SCHEDULES', 10, 'NTS'), m, () => open(`M-601${String.fromCharCode(64 + page++)}`, `HVAC SCHEDULES (${page})`, 10, 'NTS'));
+  return renameLayers(b.build(sheets));
+}
+
+const mk = (title: string, rows: string[][], th = 3): Tbl => ({ title, rows, th, cols: autoCols(rows, th) });
+
+function drawFrontSheet(c: SheetCtx, m: PlanModel): void {
+  const { project: p, metric } = m;
+  const t = metric ? 'deg C' : 'deg F';
+  const lg = drawSymbolLegend(c, 28, 574, 92, { blocks: HVAC_SYMBOLS.map((s) => s.name).filter((n) => n !== 'M-NORTH'), lines: [['M-DUCT-SUPL', 'SUPPLY AIR DUCT'], ['M-DUCT-RETN', 'RETURN AIR DUCT'], ['FP-CNTR', 'DUCT CENTRE LINE'], ['M-REFG-PIPE', 'REFRIGERANT LINE SET'], ['M-CNDS-PIPE', 'CONDENSATE DRAIN']] });
+  const layers = mk('LAYERS', [['LAYER', 'DESCRIPTION', 'LINEWEIGHT'], ...M_LAYERS.map((l) => [layerName(l.name), l.description.toUpperCase(), `${l.lineweightMm.toFixed(2)} mm`])], 2.5);
+  drawTable(c, 28, 574 - lg.h - 8, layers.cols, layers.rows, { title: layers.title, th: layers.th });
+  const row = (k: string, v: string | number | undefined, unit = ''): string[] => [k, v === undefined ? 'ASSUMED, SEE M-601' : `${v} ${unit}`.trim()];
+  const criteria = mk('DESIGN CRITERIA', [
+    ['ITEM', 'VALUE'],
+    row('LOCATION', p.location || 'NOT ENTERED'),
+    row('OUTDOOR DRY BULB', p.outdoorDb, t),
+    row('OUTDOOR WET BULB', p.outdoorWb, t),
+    row('INDOOR DRY BULB', p.indoorDb, t),
+    row('INDOOR RELATIVE HUMIDITY', p.indoorRh, '%'),
+    row('OUTDOOR AIR', 'ASHRAE 62.1 VENTILATION RATE PROCEDURE'),
+    row('DUCT FRICTION', metric ? '0.8 Pa/m MAX. (SUPPLY)' : '0.10 in.w.g./100 ft MAX. (SUPPLY)')
+  ]);
+  const cr = drawTable(c, 240, 574, criteria.cols, criteria.rows, { title: criteria.title, th: criteria.th });
+  const abbr = mk('ABBREVIATIONS', [['ABBR.', 'MEANING'], ['AHU', 'AIR HANDLING UNIT'], ['CU', 'CONDENSING UNIT'], ['ESP', 'EXTERNAL STATIC PRESSURE'], ['FCU', 'FAN COIL / INDOOR UNIT'], ['NC', 'NOISE CRITERION'], ['OA', 'OUTDOOR AIR'], ['RG', 'RETURN GRILLE'], ['RTU', 'PACKAGED ROOFTOP UNIT'], ['SA', 'SUPPLY AIR'], ['SD', 'SUPPLY DIFFUSER'], ['VD', 'VOLUME DAMPER']]);
+  drawTable(c, 240, 574 - cr.h - 8, abbr.cols, abbr.rows, { title: abbr.title, th: abbr.th });
+  drawNotes(c, 460, 574, 362, 'GENERAL NOTES', [
+    'Read these drawings with the architectural, structural, electrical and fire protection drawings. Report conflicts before work starts.',
+    'Check all dimensions on site. Do not scale from the drawings.',
+    'Submit equipment, air terminals, dampers and insulation for approval before ordering.',
+    'Construct, seal and support ductwork to SMACNA HVAC Duct Construction Standards.',
+    'Insulate supply ducts, and return ducts in unconditioned space. Insulation needs a continuous vapour barrier.',
+    'Provide access doors at fire dampers, control dampers and duct mounted devices.',
+    'Install fire dampers where ducts cross fire rated walls and floors, and smoke dampers where the building code requires them (IMC 607).',
+    'Connect ducts to fans and units with flexible connectors.',
+    'Provide a trap and an accessible cleanout on every condensate drain (IMC 307.2).',
+    'Test, adjust and balance air systems and submit a report. Design airflows are on the plans and schedules.',
+    'Pressure test refrigerant piping with dry nitrogen, evacuate it and charge it to the manufacturer\'s instructions.',
+    'Provide power supply, isolator and controls to each unit to the manufacturer\'s data.',
+    'Issued for review. A licensed engineer must check and approve these drawings before construction.'
+  ], 3);
+}
+
+export function scheduleTables(m: PlanModel): Tbl[] {
+  const { project, metric, zones } = m;
+  const u = flowUnit(project.units).toUpperCase();
+  const heat = metric ? 'kW' : 'MBH';
+  const pa = metric ? 'Pa' : 'IN.WG';
+  const flow = (cfm: number): string => String(flowForDisplay(cfm, project.units));
+  const area = (ft2: number): string => (metric ? (ft2 * 0.092903).toFixed(1) : ft2.toFixed(0));
+  const out: Tbl[] = [];
+
+  const units: string[][] = [];
+  for (const z of zones) {
+    const e = catalogOf(z);
+    const esp = requiredEsp(z, project);
+    const supply = supplyFlow(z, m.loads.get(z.id)!);
+    const tags = m.tags.get(z.id)!;
+    tags.forEach((tag) => units.push([tag, z.name.toUpperCase(), (z.systemType ?? 'concealed').toUpperCase(), e ? `${e.manufacturer} ${e.model}`.toUpperCase() : z.catalogModel?.toUpperCase() ?? 'TO BE SELECTED', flow(supply / tags.length), e ? heatText(e.totalCapacityBtuPerHour, metric) : '-', e ? heatText(e.sensibleCapacityBtuPerHour, metric) : '-', esp === null ? '-' : pressureText(esp, metric), e && e.maxRatedEspInWg > 0 ? pressureText(e.maxRatedEspInWg, metric) : '-', e ? e.electricalKw.toFixed(2) : '-', e ? [e.dimensionsIn.width, e.dimensionsIn.depth, e.dimensionsIn.height].map((v) => Math.round(v * 25.4)).join('x') : '-']));
+  }
+  if (units.length) out.push(...chunk('INDOOR / PACKAGED UNIT SCHEDULE', ['TAG', 'ROOM', 'TYPE', 'MODEL (BASIS OF DESIGN)', `SUPPLY\n${u}`, `TOTAL\n${heat}`, `SENSIBLE\n${heat}`, `ESP REQ.\n${pa}`, `ESP MAX.\n${pa}`, 'POWER\nkW', 'W x D x H\nmm'], units));
+
+  const cus = zones.flatMap((z) => m.cuTags.get(z.id)!.map((tag, i) => [tag, z.name.toUpperCase(), outdoorUnitsOf(z).length === unitsOf(z).length ? m.tags.get(z.id)![i] : m.tags.get(z.id)!.join(', ')]));
+  if (cus.length) out.push(...chunk('CONDENSING UNIT SCHEDULE', ['TAG', 'ROOM', 'SERVES'], cus.map((r) => [r[0], r[1], wrapText(r[2], 30).join('\n')])));
+
+  const terminals = zones.flatMap((z) => terminalsOf(z));
+  const rows = [...m.marks].map(([key, mark]) => {
+    const list = terminals.filter((d) => terminalKey(d) === key);
+    const flows = list.map((d) => flowForDisplay(d.cfm, project.units));
+    const lo = Math.min(...flows);
+    const hi = Math.max(...flows);
+    const nc = Math.max(...list.map((d) => d.actualNc ?? 0));
+    const dp = Math.max(...list.map((d) => d.deltaPInWg ?? 0));
+    return [mark, key[0] === 'R' ? 'RETURN GRILLE' : 'SUPPLY DIFFUSER', sizeText(list[0].size, metric), lo === hi ? String(lo) : `${lo} - ${hi}`, nc ? String(nc) : '-', dp ? pressureText(dp, metric) : '-', String(list.length)];
+  });
+  if (rows.length) out.push(...chunk('AIR TERMINAL SCHEDULE', ['MARK', 'TYPE', 'FACE SIZE', `AIRFLOW\n${u}`, 'MAX. NC', `MAX. DP\n${pa}`, 'QTY'], rows));
+
+  const ducts = ductQuantities(zones, project).map((d) => [d.service, sizeText(d.sizeLabel, metric), `${d.thicknessMm.toFixed(2)} mm / ${d.gauge} GA`, d.lengthM.toFixed(1), d.areaM2.toFixed(1)]);
+  if (ducts.length) out.push(...chunk('DUCT QUANTITIES', ['SERVICE', 'SIZE', 'SHEET THICKNESS', 'LENGTH\nm', 'SURFACE\nm2'], ducts));
+
+  const load = zones.map((z) => {
+    const l = m.loads.get(z.id)!;
+    return [z.name.toUpperCase(), area(l.area), String(l.occupants), heatText(l.sensibleLoad, metric), heatText(l.latentLoad, metric), heatText(l.totalLoad, metric), flow(l.supplyCfm), flow(l.vozCfm), flow(l.exhaustCfm)];
+  });
+  out.push(...chunk('COOLING LOAD & VENTILATION SUMMARY', ['ROOM', `AREA\n${metric ? 'm2' : 'ft2'}`, 'PEOPLE', `SENSIBLE\n${heat}`, `LATENT\n${heat}`, `TOTAL\n${heat}`, `REQ. SUPPLY\n${u}`, `OUTDOOR AIR\n${u}`, `EXHAUST\n${u}`], load));
+  return out;
+}
+
+/** Long schedules are cut into parts of 30 rows, so that each part fits a sheet. */
+function chunk(title: string, head: string[], rows: string[][]): Tbl[] {
+  const n = Math.ceil(rows.length / 30);
+  return Array.from({ length: n }, (_, i) => mk(n > 1 ? `${title} (${i + 1} OF ${n})` : title, [head, ...rows.slice(i * 30, (i + 1) * 30)]));
+}
+
+function drawSchedules(c: SheetCtx, m: PlanModel, nextPage: () => SheetCtx): void {
+  let { page, y } = packTables(c, scheduleTables(m), nextPage);
+  const byText = new Map<string, string[]>();
+  for (const z of m.zones) for (const a of m.loads.get(z.id)!.assumptions) byText.set(a, [...(byText.get(a) ?? []), z.name]);
+  // selections the engineer has to look at
+  const warnings = m.zones.flatMap((z) => {
+    const e = catalogOf(z);
+    const need = m.loads.get(z.id)!.totalLoad;
+    const n = unitsOf(z).length;
+    if (!e || !n || need <= 0) return [];
+    const ratio = (e.totalCapacityBtuPerHour * n) / need;
+    const esp = requiredEsp(z, m.project);
+    return [
+      ...(ratio > 1.5 || ratio < 1 ? [`CHECK SELECTION - ${z.name}: installed capacity is ${ratio.toFixed(1)} times the calculated load.`] : []),
+      ...(esp !== null && esp > e.maxRatedEspInWg ? [`CHECK SELECTION - ${z.name}: required external static pressure is above the unit's rated maximum.`] : [])
+    ];
+  });
+  const notes = [
+    ...warnings,
+    'Duct quantities are straight duct on the centre line, without fittings, insulation or waste.',
+    'Loads are a preliminary peak estimate, not an hourly simulation. Verify them before equipment is ordered.',
+    'Unit models are the basis of design. Capacity and fan data come from the application catalogue; confirm them with the manufacturer at the design conditions.',
+    ...[...byText].map(([a, names]) => `Assumed (${names.length === m.zones.length ? 'all rooms' : names.join(', ')}): ${a}`)
+  ];
+  if (!fitsSheet(28, y, 600, notesHeight(28, 600, notes, 3))) {
+    page = nextPage();
+    y = 574;
+  }
+  drawNotes(page, 28, y, 600, 'NOTES AND ASSUMPTIONS', notes, 3);
+}

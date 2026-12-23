@@ -12,9 +12,11 @@ const ODU_SPACING_FT = 5;
 
 export function designAirDistributionForZone(zone: Zone, project: ProjectMetadata): {
   design: AirDistributionDesignResult;
-  payload: ReturnType<typeof convertDesignResultToZonePayload>;
+  payload: ReturnType<typeof convertDesignResultToZonePayload> & { systemType: NonNullable<Zone['systemType']> };
 } {
   const px = pixelsPerFoot(project);
+  // this engine always designs ductwork: a cassette or wall unit cannot carry it
+  const systemType = zone.systemType === 'cassette' || zone.systemType === 'high-wall' ? 'concealed' : zone.systemType || 'concealed';
   const load = zoneLoadInIp(calculateZoneLoad(zone, project), project.units);
   let minX = Infinity;
   let maxY = -Infinity;
@@ -31,7 +33,7 @@ export function designAirDistributionForZone(zone: Zone, project: ProjectMetadat
     requiredCfm: load.supplyCfm,
     requiredOaCfm: load.vozCfm,
     occupancyCount: load.occupants,
-    systemType: zone.systemType || 'concealed',
+    systemType,
     mountingWallSide: 'east',
     maxAvailableCeilingDepthIn: 14,
     ...(zone.exteriorSides ? { exteriorWalls: zone.exteriorSides.map((side) => ({ side, glassRatio: zone.glazingRatio ?? 0 })) } : {})
@@ -39,7 +41,8 @@ export function designAirDistributionForZone(zone: Zone, project: ProjectMetadat
 
   const ft = convertDesignResultToZonePayload(design);
   const p = <T extends { x: number; y: number }>(q: T): T => ({ ...q, x: Math.round(q.x * px), y: Math.round(q.y * px) });
-  const outdoorUnitPositions = design.serviceZones.map((_, i) => ({
+  // a packaged unit has its condenser on board
+  const outdoorUnitPositions = (systemType === 'packaged' ? [] : design.serviceZones).map((_, i) => ({
     x: Math.round(minX + (ODU_SPACING_FT / 2 + i * ODU_SPACING_FT) * px),
     y: Math.round(maxY + ODU_CLEARANCE_FT * px)
   }));
@@ -47,6 +50,7 @@ export function designAirDistributionForZone(zone: Zone, project: ProjectMetadat
     design,
     payload: {
       ...ft,
+      systemType,
       diffusers: ft.diffusers.map((d) => ({ ...d, ...p(d) })),
       ducts: ft.ducts.map((d) => ({ ...d, points: d.points.map((v) => Math.round(v * px)) })) as typeof ft.ducts,
       unitPos: p(ft.unitPos),

@@ -32,7 +32,7 @@ const sheet: SheetInfo = { number: 'T-1', title: 'T', scale: 50, paper: 'A3', pa
   assert(d.entities.length === 4 && d.entities.filter((e) => e.kind === 'dimension').length === 3, 'dimensions stay single objects');
   const dxf = writeDxf(d);
   assert(count(dxf, 'DIMENSION') === 3 && count(dxf, 'HATCH') === 1, 'DIMENSION and HATCH written');
-  for (const s of ['FP-MEP-50', 'FP-MEP-20', '*D1', '*D3', 'ANSI31', CTB_NAME]) assert(dxf.includes(`\r\n${s}\r\n`), `${s} in the DXF`);
+  for (const s of ['MEP-50', 'MEP-20', '*D1', '*D3', 'ANSI31', CTB_NAME]) assert(dxf.includes(`\r\n${s}\r\n`), `${s} in the DXF`);
   assert(/1070\r\n +144\r\n1040\r\n0\.25\r\n/.test(dxf), 'detail dimension carries its length factor');
   assert(!/\r\n +1\r\n250\r\n +3\r\nFP-MEP/.test(dxf) && dxf.includes('\r\nVARIES\r\n'), 'only a non-numeric text is typed over the measurement');
 }

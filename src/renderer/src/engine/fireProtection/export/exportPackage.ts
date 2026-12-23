@@ -83,7 +83,7 @@ export function buildExportPackage(
     '  Every layout already names this plot style, the "DWG To PDF.pc3" plotter and its full-bleed ISO paper size, scale 1:1.',
     '',
     'AUTOCAD (AUTOCAD 2000 / AC1015 DXF)',
-    '  Dimensions are DIMENSION objects (dimension style FP-MEP-<scale>) and hatches are HATCH objects (ANSI31): both can be edited.',
+    '  Dimensions are DIMENSION objects (dimension style MEP-<scale>) and hatches are HATCH objects (ANSI31): both can be edited.',
     '  Every symbol is a BLOCK named FP-<category>-<name> (see sheet FP-001 for the list) with the attributes TAG, SIZE, MODEL and',
     '  REMARKS; sprinkler heads add K, TEMP and ORIENT. The block takes the layer it is inserted on.',
     '  The sheet set DXF has one paper-space LAYOUT per sheet (FP-001, FP-101 ... FP-3xx), each with a viewport on its sheet frame;',

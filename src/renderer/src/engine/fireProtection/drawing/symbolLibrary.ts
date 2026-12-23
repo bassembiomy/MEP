@@ -759,6 +759,11 @@ export const SYMBOLS: SymbolDef[] = [...HEADS, ...VALVES, ...DEVICES, ...FITTING
 const BY_NAME = new Map(SYMBOLS.map((s) => [s.name, s]));
 
 /** Block definition by name; throws on an unknown block. */
+/** Adds the blocks of another discipline (HVAC) so that the shared drawing engine can draw them. */
+export function registerSymbols(defs: readonly SymbolDef[]): void {
+  for (const d of defs) BY_NAME.set(d.name, d);
+}
+
 export function symbolDef(name: string): SymbolDef {
   const d = BY_NAME.get(name);
   if (!d) throw new Error(`Unknown symbol block "${name}"`);

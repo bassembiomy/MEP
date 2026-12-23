@@ -6,7 +6,7 @@
 import { formatPipeSize } from '../standards/pipeData';
 import { CODE_NOTE, PLUMBING_REQUIREMENTS } from '../standards/codeReferences';
 import { HAZARD_DESIGN } from '../standards/nfpa13';
-import { type Ctx, TBLK, autoCols, drawNotes, drawTable, measureTable, notesHeight, wrapText } from './sheetKit';
+import { type Ctx, type Tbl, autoCols, drawNotes, fitsSheet, notesHeight, packTables, wrapText } from './sheetKit';
 import { valveKindName } from './sheetPlan';
 
 const f = (v: number, d = 1): string => v.toFixed(d);
@@ -39,7 +39,6 @@ export function drawScheduleSheet(c: Ctx, nextPage: () => Ctx): void {
   const d = r.demand;
   const hz = HAZARD_DESIGN[r.input.hazard];
   const th = 2.8;
-  type Tbl = { title: string; cols: number[]; rows: string[][]; th: number; align?: boolean[] };
   const mk = (title: string, rows: string[][], t = th, min: number[] = [], align?: boolean[]): Tbl => ({ title, rows, th: t, cols: autoCols(rows, t, min), align });
 
   // ───────── hydraulic node table ─────────
@@ -159,38 +158,8 @@ export function drawScheduleSheet(c: Ctx, nextPage: () => Ctx): void {
   for (const q of PLUMBING_REQUIREMENTS) plRows.push([q.code, q.clause, wrapText(q.requirement, 80).join('\n')]);
   const tPl = mk('PLUMBING / BUILDING CODE REQUIREMENTS', plRows, 2.5);
 
-  // ───────── shelf packing (tables keep their symmetric text boxes inside the frame) ─────────
-  const X0 = 28;
-  const X1 = 829;
-  const gap = 6;
   const all: Tbl[] = [tHyd, tPump, tSet, ...tBoost, tBasis, tV1, ...(tV2 ? [tV2] : []), tTank, tRoom, ...tChecks, tRef, tPl];
-  const info = all.map((t) => ({ t, m: measureTable(t.cols, t.rows, { title: t.title, th: t.th }), xMin: X0 }));
-  const BOTTOM = 14;
-  const fits = (x: number, top: number, w: number, h: number): boolean =>
-    x + w <= X1 && top - h >= BOTTOM && (x + w <= TBLK.x0 - 3 || top - h >= TBLK.y1 + 3);
-  let page = c;
-  let y = 574;
-  let remaining = info.slice().sort((p, q) => q.m.h - p.m.h);
-  while (remaining.length) {
-    let x = X0;
-    let shelfH = 0;
-    const put = (q: (typeof info)[number], px: number): void => {
-      drawTable(page, px, y, q.t.cols, q.t.rows, { title: q.t.title, th: q.t.th, alignRight: q.t.align });
-      shelfH = Math.max(shelfH, q.m.h);
-      x = px + q.m.w + gap;
-      remaining = remaining.filter((o) => o !== q);
-    };
-    for (;;) {
-      const q = remaining.find((o) => fits(Math.max(x, o.xMin), y, o.m.w, o.m.h));
-      if (!q) break;
-      put(q, Math.max(x, q.xMin));
-    }
-    if (shelfH > 0) y -= shelfH + gap;
-    else if (y < 574) {
-      page = nextPage();
-      y = 574;
-    } else put(remaining[0], X0); // larger than a whole sheet
-  }
+  let { page, y } = packTables(c, all, nextPage);
 
   // general notes: three columns below the tables
   const notes = generalNotes(c);
@@ -212,7 +181,7 @@ export function drawScheduleSheet(c: Ctx, nextPage: () => Ctx): void {
   }
   const groups = [notes.slice(0, cuts[0] ?? notes.length), notes.slice(cuts[0] ?? notes.length, cuts[1] ?? notes.length), notes.slice(cuts[1] ?? notes.length)];
   const colX = [28, 234, 440];
-  if (groups.some((g, i) => g.length > 0 && !fits(colX[i], y, 200, notesHeight(colX[i], 200, g, nth)))) {
+  if (groups.some((g, i) => g.length > 0 && !fitsSheet(colX[i], y, 200, notesHeight(colX[i], 200, g, nth)))) {
     page = nextPage();
     y = 574;
   }
