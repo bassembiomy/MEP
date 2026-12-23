@@ -1,11 +1,12 @@
-import React, { useRef, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import { Redo2, Undo2 } from 'lucide-react'
 import { CAD_UNITS, type CadUnit } from '../engine/hvacProject/underlay'
 import { parseDwgBuffer } from '../engine/dwgParser'
 import { parseDxfText } from '../engine/dxfParser'
 import { FIXTURES } from '../engine/plumbing/codes'
 import { FIXTURE_BLOCKS } from '../engine/plumbing/plumbingFile'
-import type { FixtureType } from '../engine/plumbing/plTypes'
+import type { FixtureType, PlUnderlay } from '../engine/plumbing/plTypes'
+import { RecognizeDialog } from '../recognition/RecognizeDialog'
 import { type PlTool, usePlumbingStore } from '../store/plumbingStore'
 import { FixtureGlyph } from './FixtureGlyph'
 import { PIPE_COLORS, PlumbingCanvas } from './PlumbingCanvas'
@@ -14,12 +15,18 @@ import { btn, card, input } from './plUi'
 const SINGLE: FixtureType[] = ['wc', 'wcv', 'urinal', 'lav', 'shower', 'bath', 'bidet', 'sink', 'dw', 'wm', 'mop', 'hose', 'df', 'fd', 'heater', 'gd', 'rd']
 const same = (a: PlTool, b: PlTool): boolean => JSON.stringify(a) === JSON.stringify(b)
 
+const FixtureFinder = ({ u, onFound, onClose }: { u: PlUnderlay; onFound: ReturnType<typeof usePlumbingStore.getState>['addFound']; onClose: () => void }): React.JSX.Element => {
+  const plan = useMemo(() => ({ entities: u.entities, blocks: u.blocks, metresPerUnit: 1, hidden: new Set(Object.values(u.layers).filter((l) => !l.visible).map((l) => l.name)) }), [u])
+  return <RecognizeDialog plan={plan} mode="plumbing" existing={[]} onClose={onClose} onFixtures={onFound} />
+}
+
 export const PlansStep: React.FC = () => {
   const s = usePlumbingStore()
   const { project, activeLevelId, tool, setTool, selection } = s
   const level = project.levels.find((l) => l.id === activeLevelId)!
   const file = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
+  const [reading, setReading] = useState(false)
   const [busy, setBusy] = useState(false)
   const ground = project.levels.find((l) => !l.below) ?? project.levels[0]
   const top = project.levels[project.levels.length - 1]
@@ -76,6 +83,8 @@ export const PlansStep: React.FC = () => {
                 <select aria-label="Plan unit" value={level.underlay.unit} onChange={(e) => s.setUnderlayUnit(e.target.value as CadUnit)} className={`${input} flex-1`}>{CAD_UNITS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}</select>
               </label>
               {!level.underlay.sure && <span className="text-[11px] text-amber-300">The file does not give its unit. Check the size above.</span>}
+              <button data-testid="find-fixtures" className={`${btn} !bg-emerald-700 !text-white`} onClick={() => setReading(true)}>Find the fixtures</button>
+              {reading && <FixtureFinder u={level.underlay} onFound={s.addFound} onClose={() => setReading(false)} />}
               {toolButton({ kind: 'align' }, 'Align with other levels', 'Move the plan so that it lies over the other levels')}
               <details className="text-[11px] text-neutral-400"><summary className="cursor-pointer">Layers</summary>
                 {Object.values(level.underlay.layers).map((l) => (

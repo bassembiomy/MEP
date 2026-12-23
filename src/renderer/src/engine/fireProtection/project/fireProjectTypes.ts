@@ -58,6 +58,8 @@ export interface LevelDrawing {
   sourceFormat: 'dxf' | 'dwg';
   /** Parsed entities only (the raw file is not stored). */
   entities: DxfEntity[];
+  /** Boxes of the inserted blocks with their names; absent in older files. */
+  blocks?: DxfEntity[];
   layers: DxfLayerInfo[];
   /** $INSUNITS from the file header, null when absent. */
   insUnits: number | null;

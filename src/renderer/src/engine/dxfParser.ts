@@ -15,6 +15,8 @@ export { aciToHexColor };
 
 export interface ParsedDxf {
   entities: DxfEntity[];
+  /** Box around every inserted block, see cadExplode. */
+  blocks: DxfEntity[];
   bbox: BoundingBox;
   /** $INSUNITS from the HEADER section (1 in, 2 ft, 4 mm, 5 cm, 6 m …), null when absent. */
   insUnits: number | null;
@@ -309,6 +311,6 @@ export function parseDxfText(dxfText: string): ParsedDxf {
 
   const entities = buildAll(structure(toRecords(sections.get('ENTITIES') ?? [])), true);
   const doc: CadDoc = { insUnits, layers, blocks, entities };
-  const { entities: out, bbox } = explodeCad(doc);
-  return { entities: out, bbox, insUnits };
+  const { entities: out, blocks: boxes, bbox } = explodeCad(doc);
+  return { entities: out, blocks: boxes, bbox, insUnits };
 }

@@ -27,6 +27,8 @@ export interface PlUnderlay {
   unit: CadUnit;
   sure: boolean;
   entities: DxfEntity[];
+  /** Boxes of the inserted blocks with their names; absent in older files. */
+  blocks?: DxfEntity[];
   bbox: BoundingBox;
   layers: Record<string, DxfLayerInfo>;
 }

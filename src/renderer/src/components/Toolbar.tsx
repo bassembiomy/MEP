@@ -1,9 +1,12 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useProjectStore } from '../store/projectStore';
 import { CAD_UNITS, type CadUnit } from '../engine/hvacProject/underlay';
+import { FT_PER_M, pixelsPerFoot } from '../engine/units';
+import { toHvac } from '../engine/recognition/apply';
+import { RecognizeDialog } from '../recognition/RecognizeDialog';
 import { parseDxfText } from '../engine/dxfParser';
 import { parseDwgBuffer } from '../engine/dwgParser';
-import { MousePointer, PenTool, Hand, RefreshCw, Trash2, ShieldAlert, Upload, X, CheckCircle, LayoutGrid } from 'lucide-react';
+import { MousePointer, PenTool, Hand, RefreshCw, Trash2, ShieldAlert, Upload, X, CheckCircle, LayoutGrid, ScanSearch } from 'lucide-react';
 
 export const Toolbar: React.FC = () => {
   const {
@@ -26,6 +29,10 @@ export const Toolbar: React.FC = () => {
   } = useProjectStore();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [reading, setReading] = useState(false);
+  const dxfLayers = useProjectStore((s) => s.dxfLayers);
+  const addFoundRooms = useProjectStore((s) => s.addFoundRooms);
+  const plan = useMemo(() => ({ entities: dxfEntities, blocks: underlay?.blocks, metresPerUnit: 1 / (pixelsPerFoot(project) * FT_PER_M), hidden: new Set(Object.values(dxfLayers).filter((l) => !l.visible).map((l) => l.name)) }), [dxfEntities, underlay, project, dxfLayers]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -199,6 +206,14 @@ export const Toolbar: React.FC = () => {
               )}
               CAD Elements: <strong className="text-neutral-400 font-mono font-medium">{dxfEntities.length}</strong>
             </p>
+            <button
+              data-testid="find-rooms"
+              onClick={() => setReading(true)}
+              className="flex items-center justify-center gap-2 w-full px-4 py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold cursor-pointer"
+            >
+              <ScanSearch size={14} /> Find the rooms
+            </button>
+            {reading && <RecognizeDialog plan={plan} mode="hvac" existing={zones.map((z) => z.points)} onClose={() => setReading(false)} onRooms={(rooms) => addFoundRooms(toHvac(rooms))} />}
             {underlay && (
               <label className="text-[10px] text-neutral-400 flex flex-col gap-1">
                 <span>Drawing unit of the file</span>

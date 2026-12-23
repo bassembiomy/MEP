@@ -209,6 +209,8 @@ interface ProjectState {
   setUnits: (units: 'imperial' | 'metric') => void;
   setDrawMode: (mode: 'select' | 'polyline' | 'pan') => void;
   addZone: (points: number[]) => void;
+  /** Rooms read from the floor plan, each with a first design. */
+  addFoundRooms: (rooms: { points: number[]; name: string; spaceTypeId: string }[]) => void;
   updateZone: (id: string, updates: Partial<Zone>) => void;
   deleteZone: (id: string) => void;
   selectZone: (id: string | null) => void;
@@ -216,7 +218,7 @@ interface ProjectState {
   clearTempPoints: () => void;
   setDxfData: (entities: DxfEntity[], bbox: BoundingBox) => void;
   /** Put a parsed CAD file under the active level at its real size. */
-  importUnderlay: (parsed: { entities: DxfEntity[]; bbox: BoundingBox; insUnits: number | null }, fileName: string) => void;
+  importUnderlay: (parsed: { entities: DxfEntity[]; blocks?: DxfEntity[]; bbox: BoundingBox; insUnits: number | null }, fileName: string) => void;
   setUnderlayUnit: (unit: CadUnit) => void;
   setActiveLevel: (id: string) => void;
   addLevel: () => void;
@@ -273,6 +275,62 @@ const GROUND = emptyLevel('level-ground', 'Ground Floor', 0);
 /** Same outside plan, new system: what a room keeps when its air system is cleared. */
 export const withoutDesign = (z: Zone): Zone => ({ ...z, diffusers: [], ducts: [], unitPos: undefined, unitPositions: undefined, outdoorUnitPos: undefined, outdoorUnitPositions: undefined, catalogModel: undefined, catalogQty: undefined, catalogEsp: undefined });
 
+/** The project with one more room and its first design. */
+function withZone(state: ProjectState, from: { points: number[]; name?: string; spaceTypeId?: string }): Pick<ProjectState, 'zones' | 'selectedZoneId'> {
+  const id = newId('zone');
+
+  const draftZone: Zone = {
+    id,
+    name: from.name ?? `Zone ${state.zones.length + 1}`,
+    points: from.points,
+    spaceTypeId: from.spaceTypeId ?? 'office',
+    ceilingHeight: state.project.units === 'metric' ? 3 : 10,
+    occupants: 0, // 0 = from the space type's density
+    systemType: 'concealed',
+    diffusers: [],
+    ducts: [],
+    maxVelocityLimitFpm: 1200,
+    maxSpaceNcLimit: 32
+  };
+
+  const load = calculateZoneLoad(draftZone, state.project);
+  const recommendations = generateSystemCandidates(
+    load.totalLoad,
+    load.sensibleLoad,
+    load.supplyCfm,
+    draftZone.spaceTypeId,
+    load.area,
+    state.project.units === 'imperial',
+    state.optimizationWeights,
+    state.selectedSystemTypes,
+    state.loadedCatalogs,
+    [],
+    [],
+    pixelsPerFoot(state.project)
+  );
+
+  const bestCandidate = recommendations.candidates[0];
+  let newZone = draftZone;
+
+  if (bestCandidate) {
+    const manifest = buildDeploymentManifest(
+      bestCandidate,
+      draftZone,
+      state.zones,
+      state.project,
+      state.dxfEntities,
+      state.dxfBoundingBox
+    );
+    const txResult = executeDeploymentTransaction(manifest, [draftZone]);
+    newZone = txResult.updatedZones[0];
+  }
+
+  return {
+    zones: [...state.zones, newZone],
+    selectedZoneId: id
+  };
+}
+
 export const useProjectStore = create<ProjectState>((set, get) => ({
   project: {
     name: 'Cairo Commercial Office',
@@ -315,61 +373,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   setDrawMode: (mode) => set({ drawMode: mode, tempPoints: [] }),
   
-  addZone: (points) => set((state) => {
-    const id = newId('zone');
+  addZone: (points) => set((state) => withZone(state, { points })),
 
-    const draftZone: Zone = {
-      id,
-      name: `Zone ${state.zones.length + 1}`,
-      points,
-      spaceTypeId: 'office',
-      ceilingHeight: state.project.units === 'metric' ? 3 : 10,
-      occupants: 0, // 0 = from the space type's density
-      systemType: 'concealed',
-      diffusers: [],
-      ducts: [],
-      maxVelocityLimitFpm: 1200,
-      maxSpaceNcLimit: 32
-    };
-
-    const load = calculateZoneLoad(draftZone, state.project);
-    const recommendations = generateSystemCandidates(
-      load.totalLoad,
-      load.sensibleLoad,
-      load.supplyCfm,
-      draftZone.spaceTypeId,
-      load.area,
-      state.project.units === 'imperial',
-      state.optimizationWeights,
-      state.selectedSystemTypes,
-      state.loadedCatalogs,
-      [],
-      [],
-      pixelsPerFoot(state.project)
-    );
-
-    const bestCandidate = recommendations.candidates[0];
-    let newZone = draftZone;
-
-    if (bestCandidate) {
-      const manifest = buildDeploymentManifest(
-        bestCandidate,
-        draftZone,
-        state.zones,
-        state.project,
-        state.dxfEntities,
-        state.dxfBoundingBox
-      );
-      const txResult = executeDeploymentTransaction(manifest, [draftZone]);
-      newZone = txResult.updatedZones[0];
-    }
-
-    return {
-      zones: [...state.zones, newZone],
-      selectedZoneId: id
-    };
+  addFoundRooms: (rooms) => set((state) => {
+    let next = state;
+    for (const r of rooms) next = { ...next, ...withZone(next, r) };
+    return { zones: next.zones, selectedZoneId: next.selectedZoneId };
   }),
-  
+
   updateZone: (id, updates) => set((state) => ({
     zones: state.zones.map((z) => (z.id === id ? { ...z, ...updates } : z))
   })),
@@ -417,16 +428,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   importUnderlay: (parsed, fileName) => {
     if (parsed.entities.length === 0) throw new Error('The file has no lines to show.');
     const { unit, sure } = guessCadUnit(parsed.insUnits, parsed.bbox);
-    const placed = placeUnderlay(parsed.entities, parsed.bbox, unit, pixelsPerFoot(get().project) * FT_PER_M);
+    const pxPerMetre = pixelsPerFoot(get().project) * FT_PER_M;
+    const placed = placeUnderlay(parsed.entities, parsed.bbox, unit, pxPerMetre);
     get().setDxfData(placed.entities, placed.bbox);
-    set({ underlay: { fileName, unit, sure } });
+    set({ underlay: { fileName, unit, sure, blocks: parsed.blocks && placeUnderlay(parsed.blocks, parsed.bbox, unit, pxPerMetre).entities } });
   },
 
   setUnderlayUnit: (unit) => {
     const { underlay, dxfEntities, dxfBoundingBox } = get();
     if (!underlay || !dxfBoundingBox) return;
     const r = rescaleUnderlay(dxfEntities, dxfBoundingBox, underlay.unit, unit);
-    set({ dxfEntities: r.entities, dxfBoundingBox: r.bbox, underlay: { ...underlay, unit, sure: true } });
+    set({ dxfEntities: r.entities, dxfBoundingBox: r.bbox, underlay: { ...underlay, unit, sure: true, blocks: underlay.blocks && rescaleUnderlay(underlay.blocks, dxfBoundingBox, underlay.unit, unit).entities } });
   },
 
   setActiveLevel: (id) => set((state) => (id === state.activeLevelId || !state.levels.some((l) => l.id === id) ? {} : enter(allLevels(state), id))),

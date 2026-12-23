@@ -5,7 +5,7 @@ import { guessCadUnit, placeUnderlay, rescaleUnderlay, type CadUnit } from '../e
 import { designPlumbing } from '../engine/plumbing/design'
 import { chamberPoints } from '../engine/plumbing/drainage'
 import { newLevel, newProject, parsePlumbing, plId, serializePlumbing } from '../engine/plumbing/plumbingFile'
-import type { FixtureType, PlLevel, PlSettings, PlSite, PlumbingDesign, PlumbingProject } from '../engine/plumbing/plTypes'
+import type { Fixture, FixtureType, PlLevel, PlSettings, PlSite, PlumbingDesign, PlumbingProject } from '../engine/plumbing/plTypes'
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO'
 
 export type PlStep = 'project' | 'plans' | 'design' | 'drawings'
@@ -42,9 +42,11 @@ interface PlumbingState {
   /** Copy fixtures, guide points and plan of a level to another one. */
   copyLayout: (from: string, to: string) => void
   deleteLevel: (id: string) => void
-  importUnderlay: (parsed: { entities: DxfEntity[]; bbox: BoundingBox; insUnits: number | null }, fileName: string) => void
+  importUnderlay: (parsed: { entities: DxfEntity[]; blocks?: DxfEntity[]; bbox: BoundingBox; insUnits: number | null }, fileName: string) => void
   setUnderlayUnit: (unit: CadUnit) => void
   moveUnderlay: (dx: number, dy: number) => void
+  /** Fixtures and shafts read from the floor plan. Those already there stay as they are. */
+  addFound: (fixtures: Omit<Fixture, 'id'>[], shafts: { x: number; y: number }[]) => void
   removeSelected: () => void
   undo: () => void
   redo: () => void
@@ -124,20 +126,29 @@ export const usePlumbingStore = create<PlumbingState>((set, get) => {
       const { unit, sure } = guessCadUnit(parsed.insUnits, parsed.bbox)
       const placed = placeUnderlay(parsed.entities, parsed.bbox, unit, 1)
       const layers = Object.fromEntries([...new Set(placed.entities.map((e) => e.layer || '0'))].map((name) => [name, { name, visible: true, count: placed.entities.filter((e) => (e.layer || '0') === name).length }]))
-      level(active().id, { underlay: { fileName, unit, sure, entities: placed.entities, bbox: placed.bbox, layers } })
+      level(active().id, { underlay: { fileName, unit, sure, entities: placed.entities, blocks: parsed.blocks && placeUnderlay(parsed.blocks, parsed.bbox, unit, 1).entities, bbox: placed.bbox, layers } })
     },
     setUnderlayUnit: (unit) => {
       const u = active().underlay
       if (!u) return
       const r = rescaleUnderlay(u.entities, u.bbox, u.unit, unit)
-      level(active().id, { underlay: { ...u, unit, sure: true, entities: r.entities, bbox: r.bbox } })
+      level(active().id, { underlay: { ...u, unit, sure: true, entities: r.entities, blocks: u.blocks && rescaleUnderlay(u.blocks, u.bbox, u.unit, unit).entities, bbox: r.bbox } })
     },
     moveUnderlay: (dx, dy) => {
       const u = active().underlay
       if (!u) return
-      const entities = u.entities.map((e) => ({ ...e, ...(e.x === undefined ? {} : { x: e.x + dx }), ...(e.y === undefined ? {} : { y: e.y + dy }), ...(e.points ? { points: e.points.map((v, i) => v + (i % 2 ? dy : dx)) } : {}) }))
-      level(active().id, { underlay: { ...u, entities, bbox: { minX: u.bbox.minX + dx, maxX: u.bbox.maxX + dx, minY: u.bbox.minY + dy, maxY: u.bbox.maxY + dy } } })
+      const move = (list: DxfEntity[]): DxfEntity[] => list.map((e) => ({ ...e, ...(e.x === undefined ? {} : { x: e.x + dx }), ...(e.y === undefined ? {} : { y: e.y + dy }), ...(e.points ? { points: e.points.map((v, i) => v + (i % 2 ? dy : dx)) } : {}) }))
+      level(active().id, { underlay: { ...u, entities: move(u.entities), blocks: u.blocks && move(u.blocks), bbox: { minX: u.bbox.minX + dx, maxX: u.bbox.maxX + dx, minY: u.bbox.minY + dy, maxY: u.bbox.maxY + dy } } })
     },
+    addFound: (fixtures, shafts) => change((p) => {
+      const l = active()
+      const near = (a: { x: number; y: number }, b: { x: number; y: number }, d: number): boolean => Math.hypot(a.x - b.x, a.y - b.y) < d
+      const items = fixtures.filter((q) => !l.fixtures.some((f) => f.type === q.type && near(f, q, 0.3))).map((q) => ({ ...q, id: plId() }))
+      let n = Math.max(0, ...p.shafts.map((q) => parseInt(q.tag.replace(/\D/g, '')) || 0))
+      const more = shafts.filter((q) => !p.shafts.some((t) => near(t, q, 1))).map((q) => ({ id: plId(), tag: `SH-${++n}`, x: q.x, y: q.y }))
+      if (items.length + more.length === 0) return p
+      return { ...p, shafts: [...p.shafts, ...more], levels: p.levels.map((q) => (q.id === l.id ? { ...q, fixtures: [...q.fixtures, ...items] } : q)) }
+    }),
     removeSelected: () => {
       const gone = new Set(get().selection)
       if (gone.size === 0) return

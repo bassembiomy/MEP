@@ -138,6 +138,30 @@ export const ASHRAE_SPACE_TYPES: SpaceType[] = [
     sensibleGain: 250,
     latentGain: 200,
     exhaustPerFixture: 25
+  },
+  {
+    // ASHRAE 62.1 Table 6-1, bedroom/living room
+    id: 'dwelling',
+    name: 'Bedroom / Living Room',
+    rp: 5,
+    ra: 0.06,
+    density: 10,
+    lightingDensity: 0.60, // design assumption
+    equipmentDensity: 0.50, // design assumption
+    sensibleGain: 250,
+    latentGain: 200
+  },
+  {
+    // ASHRAE 62.1 Table 6-1, corridors
+    id: 'corridor',
+    name: 'Corridor',
+    rp: 0,
+    ra: 0.06,
+    density: 0,
+    lightingDensity: 0.41, // design assumption
+    equipmentDensity: 0,
+    sensibleGain: 250,
+    latentGain: 200
   }
 ];
 

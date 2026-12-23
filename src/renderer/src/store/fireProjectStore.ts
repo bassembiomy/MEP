@@ -178,6 +178,8 @@ interface FireProjectState {
     levelId: Id,
     spec: { polygon: number[]; name?: string; roomTypeId?: string }
   ) => Id | null
+  /** Rooms and stairs read from the drawing, in one step. */
+  addFoundRooms: (levelId: Id, rooms: { polygon: number[]; name: string; roomTypeId?: string }[], stairs: number[][]) => void
   updateRoom: (levelId: Id, roomId: Id, patch: M.RoomPatch) => void
   removeRoom: (levelId: Id, roomId: Id) => void
   addStairArea: (
@@ -554,6 +556,7 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
             fileName: file.name,
             sourceFormat: isDwg ? 'dwg' : 'dxf',
             entities: parsed.entities,
+            blocks: parsed.blocks,
             layers: buildLayers(parsed.entities),
             insUnits: parsed.insUnits ?? null
           })
@@ -580,6 +583,9 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
     removeRoom: (levelId, roomId) => {
       if (apply((p) => M.removeRoom(p, levelId, roomId)))
         set({ selection: { kind: 'level', levelId } })
+    },
+    addFoundRooms: (levelId, rooms, stairs) => {
+      apply((p) => M.addFoundRooms(p, levelId, rooms, stairs))
     },
     addStairArea: (levelId, spec) => {
       const id = applyWithId((p) => M.addStairArea(p, levelId, spec))

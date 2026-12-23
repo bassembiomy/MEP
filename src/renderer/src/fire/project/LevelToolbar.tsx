@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import {
   Container,
   Crosshair,
@@ -18,9 +18,12 @@ import {
   FireExtinguisher,
   Warehouse,
   Upload,
-  Download
+  Download,
+  ScanSearch
 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
+import { RecognizeDialog } from '../../recognition/RecognizeDialog'
+import { toFire } from '../../engine/recognition/apply'
 import { useFireProjectStore, type FireTool } from '../../store/fireProjectStore'
 import type { Id } from '../../engine/fireProtection/project/fireProjectTypes'
 import { useFireProtectionStore } from '../../store/fireProtectionStore'
@@ -148,6 +151,9 @@ export const LevelToolbar: React.FC<{
     return ''
   }
   const layers = edit.resolved?.drawing?.layers ?? []
+  const [reading, setReading] = useState(false)
+  const source = edit.resolved?.drawing
+  const plan = useMemo(() => (source ? { entities: source.entities, blocks: source.blocks, metresPerUnit: source.metresPerUnit, hidden: hiddenLayers, yUp: true } : null), [source, hiddenLayers])
   const anyReason = edit.locked
     ? edit.lockReason
     : !edit.hasDrawing
@@ -181,6 +187,28 @@ export const LevelToolbar: React.FC<{
             e.target.value = ''
           }}
         />
+        <button
+          type="button"
+          data-testid="find-rooms"
+          disabled={edit.locked || !edit.hasDrawing}
+          title={edit.locked ? edit.lockReason : edit.hasDrawing ? 'Read the rooms and stairs from the drawing' : noDrawingReason}
+          onClick={() => setReading(true)}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 text-xs font-bold text-white cursor-pointer disabled:opacity-40 disabled:cursor-default"
+        >
+          <ScanSearch size={13} /> Find the rooms
+        </button>
+        {reading && plan && (
+          <RecognizeDialog
+            plan={plan}
+            mode="fire"
+            existing={[...(edit.resolved?.rooms ?? []), ...(edit.resolved?.stairAreas ?? [])].map((r) => r.polygon)}
+            onClose={() => setReading(false)}
+            onRooms={(found) => {
+              const f = toFire(found)
+              useFireProjectStore.getState().addFoundRooms(levelId, f.rooms, f.stairs)
+            }}
+          />
+        )}
         <span className="w-px h-5 bg-neutral-800" />
         {TOOLS.map((t) => {
           const reason = reasonFor(t.needsEdit, t.placement, t.fdc)

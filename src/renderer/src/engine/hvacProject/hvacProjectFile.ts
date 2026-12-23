@@ -12,7 +12,7 @@ export interface HvacLevel {
   dxfBoundingBox: BoundingBox | null;
   dxfLayers: Record<string, DxfLayerInfo>;
   /** Floor plan file and its drawing unit; `sure` is false when the unit was guessed. */
-  underlay: { fileName: string; unit: CadUnit; sure: boolean } | null;
+  underlay: { fileName: string; unit: CadUnit; sure: boolean; /** Boxes of the inserted blocks; absent in older files. */ blocks?: DxfEntity[] } | null;
 }
 
 export interface HvacProjectFile {
