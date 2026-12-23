@@ -27,7 +27,7 @@ export const HAZARD_DESIGN: Record<HazardClass, HazardDesignData> = {
   'extra-2': { label: 'Extra Hazard Group 2', densityGpmFt2: 0.4, areaFt2: 2500, maxCoverageFt2: 100, maxSpacingFt: 12, hoseInsideGpm: 100, hoseTotalGpm: 500, durationMin: [90, 120], reference: REF }
 };
 
-/** Minimum operating pressure at any sprinkler, psi (NFPA 13-2019 §28.2.4.8.1 minimum operating pressure 7 psi). */
+/** Minimum operating pressure at any sprinkler, psi (NFPA 13-2019 §27.2.4.8.1 minimum operating pressure 7 psi). */
 export const MIN_END_HEAD_PRESSURE_PSI = 7;
 
 /** Hazen-Williams C-factors by pipe material (NFPA 13-2019 Table 28.2.4.8.1). */

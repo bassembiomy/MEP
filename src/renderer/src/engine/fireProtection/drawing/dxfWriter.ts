@@ -909,7 +909,10 @@ export function writeDxf(drawing: Drawing, opts?: { ltScale?: number }): string 
     g(9, '$MIRRTEXT');
     gi(70, 0);
     g(9, '$LTSCALE');
-    gr(40, opts?.ltScale !== undefined && opts.ltScale > 0 ? opts.ltScale : ltScale);
+    // sheets: patterns are measured on the paper of every viewport ($PSLTSCALE 1), at half size like the SVG preview
+    gr(40, opts?.ltScale !== undefined && opts.ltScale > 0 ? opts.ltScale : drawing.sheets.length > 0 ? 0.5 : ltScale);
+    g(9, '$PSLTSCALE');
+    gi(70, 1);
     g(9, '$ATTMODE');
     gi(70, 1);
     g(9, '$TEXTSIZE');

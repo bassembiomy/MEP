@@ -60,6 +60,21 @@ export function textBox(x: number, y: number, h: number, s: string, align: TextA
 const contains = (a: Box, p: Pt): boolean => p[0] >= a.x0 && p[0] <= a.x1 && p[1] >= a.y0 && p[1] <= a.y1;
 const overlap = (a: Box, b: Box, pad = 0): boolean => a.x0 < b.x1 + pad && a.x1 > b.x0 - pad && a.y0 < b.y1 + pad && a.y1 > b.y0 - pad;
 
+/** Clip a line to a box (Liang-Barsky). */
+export function clipLine(p: Pt, q: Pt, b: Box): [Pt, Pt] | null {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = q[0] - p[0];
+  const dy = q[1] - p[1];
+  for (const [d, r] of [[-dx, p[0] - b.x0], [dx, b.x1 - p[0]], [-dy, p[1] - b.y0], [dy, b.y1 - p[1]]]) {
+    if (d === 0) {
+      if (r < 0) return null;
+    } else if (d < 0) t0 = Math.max(t0, r / d);
+    else t1 = Math.min(t1, r / d);
+  }
+  return t1 > t0 ? [[p[0] + t0 * dx, p[1] + t0 * dy], [p[0] + t1 * dx, p[1] + t1 * dy]] : null;
+}
+
 /** Collision registry: hard obstacles (equipment, text, tags) and soft ones (pipes, which leaders may cross). */
 export class Placer {
   readonly hard: Box[] = [];
@@ -577,7 +592,13 @@ export function drawSymbolLegend(c: SheetCtx, xP: number, yTopP: number, colW = 
   const maxChars = Math.max(12, Math.floor((colW - 22) / (CW * th)));
   type Row = { label: string[]; draw: (x: number, y: number) => void };
   const all: Row[] = [];
-  for (const blk of blocks) all.push({ label: legendLabel(blk, maxChars), draw: (x, y) => b.insert(blk, x, y, 0, { TAG: '', SIZE: '', MODEL: '', REMARKS: '' }, legendScale(blk, s)) });
+  for (const blk of blocks) all.push({ label: legendLabel(blk, maxChars), draw: (x, y) => {
+    // centred on its row whatever its insertion point
+    const attrs = { TAG: '', SIZE: '', MODEL: '', REMARKS: '' };
+    const scale = legendScale(blk, s, 18, 7.5);
+    const bb = entitiesBBox([{ kind: 'insert', layer: 'FP-VALV', block: blk, x: 0, y: 0, rotationDeg: 0, scale, attrs }]);
+    b.insert(blk, x - (bb.minX + bb.maxX) / 2, y - (bb.minY + bb.maxY) / 2, 0, attrs, scale);
+  } });
   for (const x of o.extra ?? []) all.push({ label: wrapText(x.label, maxChars), draw: x.draw });
   for (const [layer, label] of lines) {
     all.push({

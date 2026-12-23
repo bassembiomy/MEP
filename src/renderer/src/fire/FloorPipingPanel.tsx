@@ -1,7 +1,7 @@
 /**
  * Floor Piping result tab (sub-project 3): the generated sprinkler piping of a finished level — demand at the
  * floor valve against the target, the Elite-style node table and the remote-area heads — and the floor checks
- * grouped by level for the Checks tab. NFPA 13-2019 §28.2 (hydraulic calculation), §19.3.3 (density / area).
+ * grouped by level for the Checks tab. NFPA 13-2019 §27.2 (hydraulic calculation), §19.3.3 (density / area).
  */
 import React, { useMemo, useState } from 'react'
 import { useFireProjectStore } from '../store/fireProjectStore'
@@ -245,7 +245,7 @@ export const FloorChecksSection: React.FC = () => {
             key: `${level.id}-stale`,
             id: 'floor-piping-stale',
             title: 'Floor piping is stale',
-            reference: 'NFPA 13-2019 §28.2',
+            reference: 'NFPA 13-2019 §27.2',
             status: 'warn',
             detail:
               'The level was reopened after Floor finished. Finish the floor again to regenerate the piping.'

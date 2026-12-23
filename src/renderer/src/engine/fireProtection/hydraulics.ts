@@ -17,27 +17,27 @@ import { HAZARD_DESIGN, MIN_END_HEAD_PRESSURE_PSI, equivalentLengthFt } from './
 import { STANDPIPE_DURATION_MIN, standpipeFlowGpm, standpipeResidualPsi } from './standards/nfpa14';
 import { internalDiameterIn } from './standards/pipeData';
 
-/** Hazen-Williams friction loss, psi/ft (NFPA 13-2019 §28.2.2.1). */
+/** Hazen-Williams friction loss, psi/ft (NFPA 13-2019 §27.2.2.1). */
 export function hazenWilliamsPsiPerFt(qGpm: number, idIn: number, c: number): number {
   return (4.52 * Math.pow(qGpm, 1.85)) / (Math.pow(c, 1.85) * Math.pow(idIn, 4.87));
 }
 
-/** Sprinkler discharge q = K sqrt(P), gpm (NFPA 13-2019 §28.2.4.8). */
+/** Sprinkler discharge q = K sqrt(P), gpm (NFPA 13-2019 §27.2.4.8). */
 export function sprinklerFlow(k: number, pPsi: number): number {
   return k * Math.sqrt(pPsi);
 }
 
-/** Pressure required for a given sprinkler flow P = (q/K)^2, psi (NFPA 13-2019 §28.2.4.8). */
+/** Pressure required for a given sprinkler flow P = (q/K)^2, psi (NFPA 13-2019 §27.2.4.8). */
 export function sprinklerPressure(k: number, qGpm: number): number {
   return Math.pow(qGpm / k, 2);
 }
 
-/** Elevation (static) pressure, psi = 0.433 x ft (NFPA 13-2019 §28.2.5). */
+/** Elevation (static) pressure, psi = 0.433 x ft (NFPA 13-2019 §27.2.5). */
 export function elevationPsi(ft: number): number {
   return 0.433 * ft;
 }
 
-/** Water velocity in a pipe, ft/s = 0.4085 Q / d^2 (NFPA 13-2019 §28.2.4.2 velocity pressure note). */
+/** Water velocity in a pipe, ft/s = 0.4085 Q / d^2 (NFPA 13-2019 §27.2.4.2 velocity pressure note). */
 export function velocityFps(qGpm: number, idIn: number): number {
   return (0.4085 * qGpm) / (idIn * idIn);
 }
@@ -92,7 +92,7 @@ export function fittingsEquivalentFt(
 
 /**
  * One node-to-node Hazen-Williams segment: Pf = pf/ft x (L + Leq), Pe = 0.433 x rise,
- * Pt(end) = Pt(start) + Pf + Pe (NFPA 13-2019 §28.2).
+ * Pt(end) = Pt(start) + Pf + Pe (NFPA 13-2019 §27.2).
  */
 export function calculatePipeSegment(args: {
   fromNode: string;
@@ -136,7 +136,7 @@ export function calculatePipeSegment(args: {
 }
 
 /**
- * Branch line calculated from the remote head toward the cross-main (NFPA 13-2019 §28.2.4.8).
+ * Branch line calculated from the remote head toward the cross-main (NFPA 13-2019 §27.2.4.8).
  * Heads are numbered from the remote end; nodes `${prefix}1..n`, inlet `${prefix}0`.
  * The final segment (head n to inlet) is S/2 long with one tee-branch fitting.
  */
@@ -191,7 +191,7 @@ export function calculateBranchLine(args: {
 
 /**
  * Density/area remote-area calculation from the remote head to the pump discharge
- * (NFPA 13-2019 §19.3.3, §28.2). Branch line 1 is calculated in full; the other branch
+ * (NFPA 13-2019 §19.3.3, §27.2). Branch line 1 is calculated in full; the other branch
  * lines are assumed identical (same equivalent K) and flow according to cross-main pressure.
  */
 export function calculateSprinklerDemand(input: FireDesignInput): SprinklerDemandResult {

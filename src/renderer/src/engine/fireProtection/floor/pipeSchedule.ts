@@ -1,5 +1,5 @@
 /**
- * NFPA 13-2019 §28.5 pipe schedule starting sizes (steel pipe).
+ * NFPA 13-2019 §27.5 pipe schedule starting sizes (steel pipe).
  * Light hazard: Table 28.5.2.2.1; ordinary hazard (and the starting point for extra hazard): Table 28.5.3.4.
  * The hydraulic calculation governs; these are only the initial sizes.
  */

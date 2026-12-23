@@ -2,7 +2,7 @@
 import type { DuctSegment, DxfEntity, ProjectMetadata, Zone } from '../../store/projectStore';
 import { STANDARD_EQUIPMENT_CATALOG } from '../hvacCatalogs';
 import { entitiesBBox } from '../fireProtection/drawing/drawingBuilder';
-import { type Box, FRAME, PX, PY, Placer, type SheetCtx, TBLK, drawNotes, drawSymbolLegend, sheetBlocks, sheetTitle, textBox, textWidth } from '../fireProtection/drawing/sheetKit';
+import { type Box, FRAME, PX, PY, Placer, type SheetCtx, TBLK, clipLine, drawNotes, drawSymbolLegend, sheetBlocks, sheetTitle, textBox, textWidth } from '../fireProtection/drawing/sheetKit';
 import { routeOrthogonalRefrigerantPiping } from '../spatialPlanner';
 import { flowForDisplay, flowUnit, pixelsPerFoot, supplyFlow, zoneLoads, type ZoneLoads } from './hvacData';
 import { type Pt, type Quad, type Run, quadOf, runOutline } from './outline';
@@ -92,21 +92,6 @@ const poly = (v: View, z: Zone): Pt[] => {
   return out;
 };
 
-/** Clip a line to a box (Liang-Barsky). */
-function clip(p: Pt, q: Pt, b: Box): [Pt, Pt] | null {
-  let t0 = 0;
-  let t1 = 1;
-  const dx = q[0] - p[0];
-  const dy = q[1] - p[1];
-  for (const [d, r] of [[-dx, p[0] - b.x0], [dx, b.x1 - p[0]], [-dy, p[1] - b.y0], [dy, b.y1 - p[1]]]) {
-    if (d === 0) {
-      if (r < 0) return null;
-    } else if (d < 0) t0 = Math.max(t0, r / d);
-    else t1 = Math.min(t1, r / d);
-  }
-  return t1 > t0 ? [[p[0] + t0 * dx, p[1] + t0 * dy], [p[0] + t1 * dx, p[1] + t1 * dy]] : null;
-}
-
 function drawBase(v: View): void {
   const { b } = v.c;
   const area: Box = { x0: PX(v.c, AREA.x0 - 8), y0: PY(v.c, AREA.y0 - 2), x1: PX(v.c, AREA.x1 + 6), y1: PY(v.c, AREA.y1 + 8) };
@@ -116,7 +101,7 @@ function drawBase(v: View): void {
       // a LINE keeps its first point in x, y
       const pts = e.type === 'LINE' ? [e.x ?? 0, e.y ?? 0, ...e.points] : e.points;
       for (let i = 0; i + 3 < pts.length; i += 2) {
-        const seg = clip(v.at(pts[i], pts[i + 1]), v.at(pts[i + 2], pts[i + 3]), area);
+        const seg = clipLine(v.at(pts[i], pts[i + 1]), v.at(pts[i + 2], pts[i + 3]), area);
         if (seg) b.line('A-BKGD', seg[0][0], seg[0][1], seg[1][0], seg[1][1]);
       }
     } else if (e.type === 'CIRCLE' && e.radius && e.x !== undefined && e.y !== undefined) {
@@ -514,7 +499,7 @@ function outside(p: Pt, q: Pt, holes: readonly Quad[]): [Pt, Pt][] {
   for (const h of holes) {
     const b: Box = { x0: h[0][0], y0: h[0][1], x1: h[2][0], y1: h[2][1] };
     parts = parts.flatMap(([a, z]): [Pt, Pt][] => {
-      const c = clip(a, z, b);
+      const c = clipLine(a, z, b);
       if (!c) return [[a, z]];
       return ([[a, c[0]], [c[1], z]] as [Pt, Pt][]).filter(([m, n]) => Math.hypot(n[0] - m[0], n[1] - m[1]) > 1);
     });

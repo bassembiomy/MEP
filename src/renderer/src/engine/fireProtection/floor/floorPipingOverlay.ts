@@ -1,7 +1,7 @@
 /**
  * Level-canvas overlay of the sprinkler layout and the generated floor piping (sub-project 3), in drawing units.
  * Heads of every sprinkler room are always drawn; the pipes, floor valve, remote area and size tags only while
- * the owner level holds fresh piping. NFPA 13-2019 §10.2 (heads), §28.2 (hydraulic calculation).
+ * the owner level holds fresh piping. NFPA 13-2019 §10.2 (heads), §27.2 (hydraulic calculation).
  */
 import { resolveLevel } from '../project/fireProjectModel';
 import type { FireProject, Id, OverlayPrimitive, SprinklerSystemKind } from '../project/fireProjectTypes';
