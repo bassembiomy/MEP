@@ -12,6 +12,7 @@ import {
   planDuctedAirDistribution
 } from './spatialPlanner';
 import { solveDirectedNetworkStaticPressure } from './staticPressureCalc';
+import { pixelsPerFoot } from './units';
 import { STANDARD_DIFFUSER_CATALOG, STANDARD_DUCT_TYPES } from './hvacCatalogs';
 import { Zone, ProjectMetadata, Diffuser, DuctSegment } from '../store/projectStore';
 
@@ -165,7 +166,7 @@ export function buildDeploymentManifest(
       deployedDiffusers,
       STANDARD_DIFFUSER_CATALOG,
       STANDARD_DUCT_TYPES[0],
-      project.scale
+      pixelsPerFoot(project)
     );
   }
 
@@ -231,7 +232,7 @@ export function createDeploymentPreview(
   const coverageRings = manifest.terminals.map((t) => ({
     x: t.x,
     y: t.y,
-    radiusFt: (t.throwT50Ft || 12) * (project.scale / 10),
+    radiusFt: (t.throwT50Ft || 12) * (pixelsPerFoot(project) / 10),
     cfm: t.cfm
   }));
 

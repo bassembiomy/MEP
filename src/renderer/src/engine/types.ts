@@ -127,6 +127,8 @@ export interface CriticalPathResult {
   totalLossInWg: number;
   marginInWg: number;
   espRequiredInWg: number;
+  /** Supply-side loss of every terminal's own path, by terminal id (filter to terminal). */
+  pathLossesInWg?: Record<string, number>;
 }
 
 export interface FanOperatingPointResult {

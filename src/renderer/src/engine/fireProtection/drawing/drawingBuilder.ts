@@ -210,6 +210,7 @@ export class DrawingBuilder {
    * plots at the same paper size at any drawing scale. Rotation is counter-clockwise degrees.
    */
   insert(block: string, x: number, y: number, rotationDeg = 0, attrs: Record<string, string> = {}, scale: number = this.scale, layer?: string): void {
+    if (!(scale > 0)) throw new Error(`DrawingBuilder: block ${block} inserted with scale ${scale}`);
     this.add({ kind: 'insert', layer: layer ?? defaultInsertLayer(block), block, x, y, rotationDeg, scale, attrs: { ...attrs } });
   }
 

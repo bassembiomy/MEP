@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useProjectStore } from '../store/projectStore';
-import { calculateZoneLoad } from '../engine/loadCalc';
-import { executeAirDistributionDesign, convertDesignResultToZonePayload } from '../engine/airDistributionEngine';
+import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 import { generateMasterSchedules } from '../engine/export/exportSchedules';
 import { exportFullEngineeringDesignReport } from '../engine/export/exportDesignReport';
 import { FileSpreadsheet, Download, Layers, Check } from 'lucide-react';
@@ -23,31 +22,11 @@ export const AirDistributionSchedulePanel: React.FC = () => {
     );
   }
 
-  // Calculate zone thermal load & airflow
-  const loadResult = calculateZoneLoad(currentZone, project);
-
-  // Execute full air distribution engine on the selected zone
-  const roomPolygon = currentZone.points && currentZone.points.length >= 6
-    ? currentZone.points
-    : [0, 0, 50, 0, 50, 30, 0, 30];
-
-  const design = executeAirDistributionDesign({
-    roomName: currentZone.name || 'Conditioned Space',
-    roomPolygon,
-    roomAreaSqFt: loadResult.area || 1500,
-    sensibleLoadBtu: loadResult.sensibleLoad || 120000,
-    totalLoadBtu: loadResult.totalLoad || 141000,
-    requiredCfm: loadResult.supplyCfm || 4000,
-    occupancyCount: currentZone.occupants || 50,
-    systemType: currentZone.systemType || 'concealed',
-    mountingWallSide: 'east',
-    maxAvailableCeilingDepthIn: 14
-  });
+  const { design, payload } = designAirDistributionForZone(currentZone, project);
 
   const schedules = generateMasterSchedules(design);
 
   const handleApplyToCad = () => {
-    const payload = convertDesignResultToZonePayload(design);
     updateZone(currentZone.id, payload);
     setAppliedToCad(true);
     setTimeout(() => setAppliedToCad(false), 3000);

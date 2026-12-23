@@ -294,7 +294,7 @@ export const SystemComparisonTable: React.FC = () => {
                 </div>
 
                 <span className="text-neutral-400 font-semibold font-mono bg-neutral-900 border border-neutral-850 px-2 py-0.5 rounded">
-                  {rec.estUnits} Unit{rec.estUnits > 1 ? 's' : ''} × {(rec.unitCapacity / (isImperial ? 12000 : 3517)).toFixed(1)} Tons
+                  {rec.estUnits} Unit{rec.estUnits > 1 ? 's' : ''} × {(rec.unitCapacity / 12000).toFixed(1)} Tons
                 </span>
               </div>
             </div>

@@ -1,8 +1,10 @@
+import { CanvasLabels } from './CanvasLabels';
+import { symbolScale } from './zoneLabels';
+import { pixelsPerFoot } from '../engine/units';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Stage, Layer, Line, Circle, Text, Group, Shape, Rect } from 'react-konva';
 import { useProjectStore } from '../store/projectStore';
-import { snapToGrid, getPolygonCentroid } from '../engine/geometry';
-import { calculateZoneLoad } from '../engine/loadCalc';
+import { snapToGrid } from '../engine/geometry';
 import { routeDucts } from '../engine/ductRouter';
 import { routeOrthogonalRefrigerantPiping } from '../engine/spatialPlanner';
 import { CadLayerManagerModal } from '../components/CadLayerManagerModal';
@@ -575,24 +577,7 @@ export const FloorPlanCanvas: React.FC = () => {
           {/* Zones Rendering */}
           {zones.map((zone) => {
             const isSelected = zone.id === selectedZoneId;
-            const centroid = getPolygonCentroid(zone.points);
-            const load = calculateZoneLoad(zone, project);
-
-            // Calculate zone span to dynamically adapt component sizes to room geometry
-            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-            for (let i = 0; i < zone.points.length; i += 2) {
-              if (zone.points[i] < minX) minX = zone.points[i];
-              if (zone.points[i] > maxX) maxX = zone.points[i];
-              if (zone.points[i + 1] < minY) minY = zone.points[i + 1];
-              if (zone.points[i + 1] > maxY) maxY = zone.points[i + 1];
-            }
-            const zoneW = maxX > minX ? maxX - minX : 300;
-            const zoneH = maxY > minY ? maxY - minY : 300;
-            const zoneSpan = Math.min(zoneW, zoneH);
-
-            const eqScale = project.equipmentScale || 2.0;
-            const baseUnitSize = Math.max(45, Math.min(160, zoneSpan * 0.16));
-            const symScale = (baseUnitSize / 30) * eqScale;
+            const symScale = symbolScale(project, stageScale);
 
             return (
               <Group key={zone.id}>
@@ -607,7 +592,7 @@ export const FloorPlanCanvas: React.FC = () => {
                   onTap={() => selectZone(zone.id)}
                 />
 
-                {/* Orthogonal Solid Copper Refrigerant Line Sets & Master Yellow MEP Engineering Callout */}
+                {/* Refrigerant line sets */}
                 {(() => {
                   const unitList = zone.unitPositions && zone.unitPositions.length > 0
                     ? zone.unitPositions
@@ -622,27 +607,6 @@ export const FloorPlanCanvas: React.FC = () => {
                     : [];
 
                   if (unitList.length === 0 && outdoorList.length === 0) return null;
-
-                  const totalBtu = load.totalLoad;
-                  const qty = zone.catalogQty || unitList.length || 1;
-                  const btuPerUnit = Math.round(totalBtu / Math.max(1, qty));
-                  const supplyDiffusers = zone.diffusers.filter((d) => d.type !== 'return');
-                  const returnDiffusers = zone.diffusers.filter((d) => d.type === 'return');
-                  const cfmPerUnit = Math.round((zone.diffusers.length > 0 ? supplyDiffusers.reduce((s, d) => s + d.cfm, 0) : load.supplyCfm) / Math.max(1, qty));
-                  const supplyDiffuserCfmEach = supplyDiffusers.length > 0 ? supplyDiffusers[0].cfm : Math.round(load.supplyCfm / 12);
-                  const freshAirCfm = Math.round(load.supplyCfm * 0.15);
-
-                  const sysLabel = zone.systemType === 'cassette'
-                    ? 'CASSETTE SPLIT'
-                    : zone.systemType === 'high-wall'
-                    ? 'HIGH WALL SPLIT'
-                    : zone.systemType === 'packaged'
-                    ? 'PACKAGE UNIT'
-                    : zone.systemType === 'ahu'
-                    ? 'CENTRAL AHU'
-                    : zone.systemType === 'fcu'
-                    ? 'DUCTED FCU'
-                    : 'CONCEALED SPLIT';
 
                   return (
                     <Group>
@@ -689,32 +653,6 @@ export const FloorPlanCanvas: React.FC = () => {
                         );
                       })}
 
-                      {/* Master Yellow Engineering Callout Tag with Leader Line (Matching Reference CAD Drawing) */}
-                      {annotationVisibility.leaderCallout && (() => {
-                        const calloutOrigin = unitList[0] || { x: maxX, y: minY };
-                        const leaderStartX = calloutOrigin.x - 20 * symScale;
-                        const leaderStartY = calloutOrigin.y - 10 * symScale;
-                        const calloutX = Math.max(maxX - 80, leaderStartX + 30);
-                        const calloutY = Math.min(minY - 35, leaderStartY - 40);
-
-                        return (
-                          <Group>
-                            <Line
-                              points={[calloutX - 5, calloutY + 20, leaderStartX, leaderStartY]}
-                              stroke="#facc15"
-                              strokeWidth={getStrokeWidth(1.2, 1.2)}
-                            />
-                            <Text
-                              x={calloutX}
-                              y={calloutY}
-                              text={`${qty}-${sysLabel}\n${btuPerUnit.toLocaleString()} BTU/HR-EACH\n${cfmPerUnit} CFM-EACH\n${supplyDiffusers.length || 12}-S.C.D 12"X12"\n${supplyDiffuserCfmEach} CFM-EACH\n${returnDiffusers.length || 12}-R.C.D 12"X12"\nFA ${freshAirCfm} CFM`}
-                              fontSize={Math.max(12 * symScale, 11 / stageScale)}
-                              fill="#facc15"
-                              fontStyle="bold"
-                            />
-                          </Group>
-                        );
-                      })()}
                     </Group>
                   );
                 })()}
@@ -732,7 +670,7 @@ export const FloorPlanCanvas: React.FC = () => {
                   const ny = dx / len;
 
                   // Half width in world coordinates
-                  const hw = Math.max(4 * symScale, (d.widthIn / 24) * project.scale * (symScale * 0.5));
+                  const hw = Math.max((d.widthIn / 24) * pixelsPerFoot(project), 2.5 / stageScale);
                   const isReturn = d.type === 'return';
                   const isTrunk = d.type === 'trunk';
 
@@ -740,17 +678,12 @@ export const FloorPlanCanvas: React.FC = () => {
                   const fillColor = isReturn ? 'rgba(100, 116, 139, 0.18)' : 'rgba(6, 182, 212, 0.18)';
                   const centerColor = isReturn ? '#94a3b8' : '#22d3ee';
 
-                  const mx = (x1 + x2) / 2;
-                  const my = (y1 + y2) / 2;
-
                   // Midpoint for flow arrow (60% along segment)
                   const ax = x1 + dx * 0.6;
                   const ay = y1 + dy * 0.6;
                   const ux = dx / len;
                   const uy = dy / len;
                   const arrowLen = Math.min(12 * symScale, len * 0.25);
-
-                  const vel = d.velocityFpm || Math.round(d.cfm / Math.max(0.1, (d.widthIn * d.heightIn) / 144));
 
                   return (
                     <Group key={d.id}>
@@ -811,42 +744,6 @@ export const FloorPlanCanvas: React.FC = () => {
                         />
                       )}
 
-                      {/* Bright Yellow CFM Callout directly along duct branch (Matching CAD Reference Drawing) */}
-                      {annotationVisibility.ductCfm && (
-                        <Text
-                          x={mx - 25 * symScale}
-                          y={my - (hw + 12 * symScale)}
-                          text={`${d.cfm} CFM`}
-                          fontSize={Math.max(8.5 * symScale, 9 / stageScale)}
-                          fill="#facc15"
-                          fontStyle="bold"
-                        />
-                      )}
-
-                      {/* Detailed Air Distribution Callout Badge with CFM & Size (LOD Tier 2+) */}
-                      {annotationVisibility.ductSizeBadges && lodTier >= 2 && len > 45 && (
-                        <Group x={mx} y={my + hw + 10 * symScale}>
-                          <Rect
-                            x={-35 * Math.min(1.5, symScale)}
-                            y={-8 * Math.min(1.5, symScale)}
-                            width={70 * Math.min(1.5, symScale)}
-                            height={16 * Math.min(1.5, symScale)}
-                            fill="rgba(15, 23, 42, 0.92)"
-                            stroke={casingColor}
-                            strokeWidth={getStrokeWidth(0.8, 0.8)}
-                            cornerRadius={3}
-                          />
-                          <Text
-                            x={-33 * Math.min(1.5, symScale)}
-                            y={-6 * Math.min(1.5, symScale)}
-                            width={66 * Math.min(1.5, symScale)}
-                            text={`${d.sizeLabel} • ${vel} FPM`}
-                            fontSize={Math.max(7.5 * symScale, 8 / stageScale)}
-                            fill="#94a3b8"
-                            align="center"
-                          />
-                        </Group>
-                      )}
                     </Group>
                   );
                 })}
@@ -897,31 +794,6 @@ export const FloorPlanCanvas: React.FC = () => {
                           </>
                         )}
 
-                        {/* Yellow CFM Tag (Always visible per CAD Reference) */}
-                        {annotationVisibility.diffuserCfm && (
-                          <Text
-                            x={-15 * symScale}
-                            y={16 * symScale}
-                            text={`${dif.cfm} CFM`}
-                            fontSize={Math.max(8.5 * symScale, 9 / stageScale)}
-                            fill="#facc15"
-                            fontStyle="bold"
-                          />
-                        )}
-
-                        {/* Standard MEP Return Grille Tag (LOD Tier 2+) */}
-                        {annotationVisibility.diffuserTags && lodTier >= 2 && (
-                          <Group x={16 * symScale} y={-10 * symScale}>
-                            <Text
-                              x={0}
-                              y={0}
-                              text={`RG-1 (${dif.size || '24"x12"'})`}
-                              fontSize={Math.max(9 * symScale, 9.5 / stageScale)}
-                              fill="#facc15"
-                              fontStyle="bold"
-                            />
-                          </Group>
-                        )}
                       </Group>
                     ) : zone.systemType === 'high-wall' ? (
                       <Group>
@@ -979,51 +851,12 @@ export const FloorPlanCanvas: React.FC = () => {
                           </>
                         )}
 
-                        {/* Yellow CFM Tag (Always visible per CAD Reference) */}
-                        {annotationVisibility.diffuserCfm && (
-                          <Text
-                            x={-15 * symScale}
-                            y={16 * symScale}
-                            text={`${dif.cfm} CFM`}
-                            fontSize={Math.max(8.5 * symScale, 9 / stageScale)}
-                            fill="#facc15"
-                            fontStyle="bold"
-                          />
-                        )}
-
-                        {/* Standard MEP Diffuser Tag: CD-1 (Size) / line / CFM • NC (LOD Tier 2+) */}
-                        {annotationVisibility.diffuserTags && lodTier >= 2 && (
-                          <Group x={15 * symScale} y={-10 * symScale}>
-                            <Text
-                              x={0}
-                              y={0}
-                              text={`CD-1 (${dif.size || '12"x12"'})`}
-                              fontSize={Math.max(9 * symScale, 9.5 / stageScale)}
-                              fill="#facc15"
-                              fontStyle="bold"
-                            />
-                            <Line
-                              points={[0, 11 * Math.min(1.5, symScale), 48 * Math.min(1.5, symScale), 11 * Math.min(1.5, symScale)]}
-                              stroke="#facc15"
-                              strokeWidth={getStrokeWidth(0.9, 0.9)}
-                            />
-                            <Text
-                              x={0}
-                              y={13 * Math.min(1.5, symScale)}
-                              text={`${dif.cfm} CFM${dif.actualNc ? ` • NC ${dif.actualNc}` : ''}`}
-                              fontSize={Math.max(8.5 * symScale, 9 / stageScale)}
-                              fill="#facc15"
-                              fontStyle="bold"
-                            />
-                          </Group>
-                        )}
-
                         {/* LOD Tier 3+: Throw radius ring */}
                         {annotationVisibility.throwRings && lodTier >= 3 && (
                           <Circle
                             x={0}
                             y={0}
-                            radius={(dif.throwT50Ft || 12) * (project.scale / 10) * (symScale * 0.7)}
+                            radius={(dif.throwT50Ft || 12) * pixelsPerFoot(project)}
                             stroke="rgba(16, 185, 129, 0.25)"
                             strokeWidth={getStrokeWidth(0.6, 0.8)}
                             dash={[4, 3]}
@@ -1069,7 +902,6 @@ export const FloorPlanCanvas: React.FC = () => {
                           <Circle x={-18 * symScale} y={7 * symScale} radius={6 * symScale} stroke="#fbbf24" strokeWidth={getStrokeWidth(1.0, 1.0)} />
                           <Rect x={8 * symScale} y={-14 * symScale} width={20 * symScale} height={28 * symScale} stroke="#fbbf24" strokeWidth={getStrokeWidth(1.0, 1.0)} fill="rgba(251, 191, 36, 0.1)" />
                           <Circle x={18 * symScale} y={0} radius={8 * symScale} stroke="#fbbf24" strokeWidth={getStrokeWidth(1.2, 1.2)} />
-                          <Text x={-30 * symScale} y={-8 * symScale} text={`RTU-${uIdx + 1}`} fontSize={Math.max(9.5 * symScale, 10 / stageScale)} fill="#fbbf24" fontStyle="bold" />
                         </Group>
                       ) : (
                         <Group>
@@ -1090,14 +922,6 @@ export const FloorPlanCanvas: React.FC = () => {
                           <Line points={[0, -10 * symScale, 7 * symScale, 10 * symScale]} stroke="#facc15" strokeWidth={getStrokeWidth(1.2, 1.2)} />
                           {/* Centrifugal Blower Scroll */}
                           <Circle x={14 * symScale} y={0} radius={8 * symScale} stroke="#ef4444" strokeWidth={getStrokeWidth(1.4, 1.4)} />
-                          <Text
-                            x={-22 * symScale}
-                            y={-6 * symScale}
-                            text={`FCU-0${uIdx + 1}`}
-                            fontSize={Math.max(9.5 * symScale, 10 / stageScale)}
-                            fill="#fecaca"
-                            fontStyle="bold"
-                          />
                         </Group>
                       )}
                     </Group>
@@ -1151,32 +975,6 @@ export const FloorPlanCanvas: React.FC = () => {
                   ));
                 })()}
 
-                {/* Centroid Labels */}
-                {annotationVisibility.zoneLabels && (
-                  <>
-                    <Text
-                      x={centroid.x - 70 / stageScale}
-                      y={centroid.y - 14 / stageScale}
-                      text={zone.name}
-                      fontSize={Math.max(13, 13 / stageScale)}
-                      fontStyle="bold"
-                      fill={isSelected ? '#3b82f6' : '#d4d4d4'}
-                      align="center"
-                      width={140 / stageScale}
-                    />
-                    <Text
-                      x={centroid.x - 70 / stageScale}
-                      y={centroid.y + 3 / stageScale}
-                      text={`${zone.diffusers.length > 0 ? zone.diffusers.reduce((s, d) => s + d.cfm, 0) : load.supplyCfm} ${project.units === 'imperial' ? 'CFM' : 'L/s'} (${zone.systemType || 'concealed'})`}
-                      fontSize={Math.max(11, 11 / stageScale)}
-                      fontStyle="bold"
-                      fill="#10b981"
-                      align="center"
-                      width={140 / stageScale}
-                    />
-                  </>
-                )}
-
                 {/* Interactive Editable Vertices (Selected Zone only) */}
                 {isSelected &&
                   Array.from({ length: zone.points.length / 2 }).map((_, idx) => (
@@ -1198,6 +996,8 @@ export const FloorPlanCanvas: React.FC = () => {
             );
           })}
 
+          <CanvasLabels zones={zones} project={project} stageScale={stageScale} visibility={annotationVisibility} selectedZoneId={selectedZoneId} />
+
           {/* Non-Destructive Deployment Ghost Preview Layer */}
           {activePreview && (
             <Group opacity={0.65}>
@@ -1207,7 +1007,7 @@ export const FloorPlanCanvas: React.FC = () => {
                   <Line
                     points={d.points}
                     stroke={d.type === 'return' ? '#94a3b8' : '#60a5fa'}
-                    strokeWidth={getStrokeWidth((d.widthIn / 12) * project.scale, 2.0)}
+                    strokeWidth={getStrokeWidth((d.widthIn / 12) * pixelsPerFoot(project), 2.0)}
                     dash={[6 / stageScale, 4 / stageScale]}
                   />
                   <Text
@@ -1224,8 +1024,7 @@ export const FloorPlanCanvas: React.FC = () => {
 
               {/* Ghost Diffusers with Throw Coverage Rings */}
               {activePreview.manifest.terminals.map((dif) => {
-                const eqScale = project.equipmentScale || 2.0;
-                const symScale = eqScale * 1.5;
+                const symScale = symbolScale(project, stageScale);
 
                 return (
                   <Group key={`prev-${dif.id}`} x={dif.x} y={dif.y}>
@@ -1241,7 +1040,7 @@ export const FloorPlanCanvas: React.FC = () => {
                     <Circle
                       x={0}
                       y={0}
-                      radius={(dif.throwT50Ft || 12) * (project.scale / 10) * (symScale * 0.7)}
+                      radius={(dif.throwT50Ft || 12) * pixelsPerFoot(project)}
                       stroke="rgba(59, 130, 246, 0.35)"
                       strokeWidth={getStrokeWidth(1.0, 1.0)}
                       dash={[6 / stageScale, 4 / stageScale]}
@@ -1260,8 +1059,7 @@ export const FloorPlanCanvas: React.FC = () => {
 
               {/* Ghost Indoor Unit */}
               {activePreview.manifest.equipment.indoorUnit && (() => {
-                const eqScale = project.equipmentScale || 2.0;
-                const symScale = eqScale * 1.5;
+                const symScale = symbolScale(project, stageScale);
 
                 return (
                   <Group
@@ -1293,8 +1091,7 @@ export const FloorPlanCanvas: React.FC = () => {
 
               {/* Ghost Outdoor Unit */}
               {activePreview.manifest.equipment.outdoorUnit && (() => {
-                const eqScale = project.equipmentScale || 2.0;
-                const symScale = eqScale * 1.5;
+                const symScale = symbolScale(project, stageScale);
 
                 return (
                   <Group

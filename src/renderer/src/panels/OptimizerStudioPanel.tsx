@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useProjectStore } from '../store/projectStore';
 import { calculateZoneLoad } from '../engine/loadCalc';
 import { generateSystemCandidates } from '../engine/systemDesigner';
+import { pixelsPerFoot } from '../engine/units';
 import { createDeploymentPreview } from '../engine/deploymentManager';
 import { SelectionTraceViewer } from '../components/SelectionTraceViewer';
 import { ArchitectureInspectorModal } from '../components/ArchitectureInspectorModal';
@@ -85,7 +86,8 @@ export const OptimizerStudioPanel: React.FC = () => {
     selectedSystemTypes,
     loadedCatalogs,
     selectedZone.ducts,
-    selectedZone.diffusers
+    selectedZone.diffusers,
+    pixelsPerFoot(project)
   );
 
   const handlePreviewCandidate = (candidate: any) => {

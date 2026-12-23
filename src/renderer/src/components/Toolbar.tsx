@@ -9,7 +9,7 @@ export const Toolbar: React.FC = () => {
     drawMode,
     setDrawMode,
     project,
-    setProject,
+    setUnits,
     tempPoints,
     clearTempPoints,
     selectedZoneId,
@@ -73,16 +73,7 @@ export const Toolbar: React.FC = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleUnitToggle = () => {
-    const isImperial = project.units === 'imperial';
-    setProject({
-      units: isImperial ? 'metric' : 'imperial',
-      // Convert design outdoor/indoor dry-bulbs for convenience
-      outdoorDb: isImperial ? Math.round((project.outdoorDb - 32) * 5 / 9) : Math.round((project.outdoorDb * 9 / 5) + 32),
-      indoorDb: isImperial ? Math.round((project.indoorDb - 32) * 5 / 9) : Math.round((project.indoorDb * 9 / 5) + 32),
-      scale: isImperial ? 32.8 : 10, // Adjust scale default (32.8px/m vs 10px/ft)
-    });
-  };
+  const handleUnitToggle = () => setUnits(project.units === 'imperial' ? 'metric' : 'imperial');
 
   return (
     <div className="flex flex-col gap-4 bg-neutral-900/90 border border-neutral-800 p-4 rounded-2xl w-60 backdrop-blur-md shadow-2xl">

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useProjectStore } from '../store/projectStore';
-import { calculateZoneLoad } from '../engine/loadCalc';
+import { calculateZoneLoad, zoneLoadInIp } from '../engine/loadCalc';
+import { pixelsPerFoot } from '../engine/units';
 import {
   solveDirectedNetworkStaticPressure,
   evaluateFanOperatingPoint,
@@ -42,6 +43,7 @@ export const StaticPressurePanel: React.FC = () => {
 
   const isImperial = project.units === 'imperial';
   const loadResult = calculateZoneLoad(selectedZone, project);
+  const designCfm = zoneLoadInIp(loadResult, project.units).supplyCfm;
   const isDucted =
     selectedZone.systemType === 'concealed' ||
     selectedZone.systemType === 'packaged' ||
@@ -54,18 +56,18 @@ export const StaticPressurePanel: React.FC = () => {
     selectedZone.diffusers,
     STANDARD_DIFFUSER_CATALOG,
     defaultDuctType,
-    project.scale
+    pixelsPerFoot(project)
   );
 
   // Match equipment record
   const matchingEquip =
     STANDARD_EQUIPMENT_CATALOG.find(
-      (e) => e.systemType === selectedZone.systemType && e.nominalCfm >= loadResult.supplyCfm * 0.7
+      (e) => e.systemType === selectedZone.systemType && e.nominalCfm >= designCfm * 0.7
     ) || STANDARD_EQUIPMENT_CATALOG[0];
 
   const fanResult = evaluateFanOperatingPoint(
     matchingEquip,
-    loadResult.supplyCfm,
+    designCfm,
     criticalPath.espRequiredInWg
   );
 

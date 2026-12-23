@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { calculateZoneLoad } from '../engine/loadCalc';
+import { DEFAULT_PX_PER_FT, FT_PER_M, convertProjectToUnits, convertZoneToUnits, pixelsPerFoot } from '../engine/units';
 import { generateSystemCandidates, DEFAULT_OPTIMIZATION_WEIGHTS } from '../engine/systemDesigner';
 import {
   OptimizationWeights,
@@ -73,6 +74,15 @@ export interface Zone {
   occupants: number;
   lightingOverride?: number;
   equipmentOverride?: number;
+  /** Outside walls by compass side (north is up). Undefined: half of the perimeter is assumed exterior. */
+  exteriorSides?: ('north' | 'east' | 'south' | 'west')[];
+  /** Glass share of the exterior wall area, 0 to 1. */
+  glazingRatio?: number;
+  glassShgc?: number;
+  roofExposed?: boolean;
+  infiltrationAch?: number;
+  /** Water closets / urinals of a toilet zone. */
+  exhaustFixtures?: number;
   manualCfmOverride?: number;
   manualCoolingOverride?: number;
   systemType?: 'high-wall' | 'cassette' | 'concealed' | 'packaged' | 'vrf' | 'ahu' | 'fcu';
@@ -149,6 +159,12 @@ export interface ProjectMetadata {
   units: 'imperial' | 'metric';
   outdoorDb: number;
   indoorDb: number;
+  /** Outdoor design wet bulb, project units. */
+  outdoorWb?: number;
+  /** Indoor relative humidity, %. */
+  indoorRh?: number;
+  /** Degrees north; default 30 (Cairo). */
+  latitude?: number;
 }
 
 interface ProjectState {
@@ -175,6 +191,8 @@ interface ProjectState {
   
   // Actions
   setProject: (meta: Partial<ProjectMetadata>) => void;
+  /** Change unit system: project values, scale and every zone's typed values are converted. */
+  setUnits: (units: 'imperial' | 'metric') => void;
   setDrawMode: (mode: 'select' | 'polyline' | 'pan') => void;
   addZone: (points: number[]) => void;
   updateZone: (id: string, updates: Partial<Zone>) => void;
@@ -203,11 +221,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   project: {
     name: 'Cairo Commercial Office',
     location: 'Cairo, Egypt',
-    scale: 10,
+    scale: DEFAULT_PX_PER_FT * FT_PER_M,
     equipmentScale: 1.5,
-    units: 'imperial',
-    outdoorDb: 95,
-    indoorDb: 75,
+    units: 'metric',
+    outdoorDb: 35,
+    indoorDb: 24,
   },
   zones: [],
   selectedZoneId: null,
@@ -227,6 +245,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   setProject: (meta) => set((state) => ({ project: { ...state.project, ...meta } })),
   
+  setUnits: (units) => set((state) => state.project.units === units ? {} : {
+    project: { ...state.project, ...convertProjectToUnits(state.project, units) },
+    zones: state.zones.map((z) => convertZoneToUnits(z, units))
+  }),
+
   setDrawMode: (mode) => set({ drawMode: mode, tempPoints: [] }),
   
   addZone: (points) => set((state) => {
@@ -237,8 +260,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       name: `Zone ${state.zones.length + 1}`,
       points,
       spaceTypeId: 'office',
-      ceilingHeight: 10,
-      occupants: 1,
+      ceilingHeight: state.project.units === 'metric' ? 3 : 10,
+      occupants: 0, // 0 = from the space type's density
       systemType: 'concealed',
       diffusers: [],
       ducts: [],
@@ -256,7 +279,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       state.project.units === 'imperial',
       state.optimizationWeights,
       state.selectedSystemTypes,
-      state.loadedCatalogs
+      state.loadedCatalogs,
+      [],
+      [],
+      pixelsPerFoot(state.project)
     );
 
     const bestCandidate = recommendations.candidates[0];
@@ -360,7 +386,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     return { annotationVisibility: updated };
   }),
 
-  loadDemoSystems: () => set(() => {
+  loadDemoSystems: () => set((state) => {
     const zone1Points = [60, 60, 240, 60, 240, 180, 60, 180];
     const zone2Points = [360, 60, 540, 60, 540, 180, 360, 180];
     const zone3Points = [60, 270, 240, 270, 240, 390, 60, 390];
@@ -458,7 +484,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     ];
 
     return {
-      zones: demoZones,
+      zones: state.project.units === 'metric' ? demoZones.map((z) => convertZoneToUnits(z, 'metric')) : demoZones,
       selectedZoneId: z1Id,
       drawMode: 'select',
       activePreview: null

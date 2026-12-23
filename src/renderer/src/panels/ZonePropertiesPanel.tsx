@@ -1,7 +1,8 @@
 import React from 'react';
 import { useProjectStore, Zone, DuctSegment } from '../store/projectStore';
 import { ASHRAE_SPACE_TYPES } from '../engine/knowledgeBase';
-import { calculateZoneLoad } from '../engine/loadCalc';
+import { calculateZoneLoad, DEFAULT_SHGC, SIDES, zoneLoadInIp } from '../engine/loadCalc';
+import { flowUnit } from '../engine/units';
 import { placeDiffusers } from '../engine/diffuserPlacer';
 import { routeDucts } from '../engine/ductRouter';
 import { calculateOptimalOutdoorUnitPos, calculateOptimalIndoorUnitPos } from '../engine/geometry';
@@ -44,6 +45,8 @@ export const ZonePropertiesPanel: React.FC = () => {
 
   const isImperial = project.units === 'imperial';
   const loadResult = calculateZoneLoad(selectedZone, project);
+  const ipLoad = zoneLoadInIp(loadResult, project.units);
+  const flowLabel = flowUnit(project.units);
 
   const isDucted =
     selectedZone.systemType === 'concealed' ||
@@ -89,15 +92,15 @@ export const ZonePropertiesPanel: React.FC = () => {
 
     const sizing = getCatalogSizingForZone(
       selectedZone.systemType,
-      loadResult.totalLoad,
-      loadResult.supplyCfm,
+      ipLoad.totalLoad,
+      ipLoad.supplyCfm,
       loadedCatalogs
     );
 
     const optIu = selectedZone.systemType === 'cassette'
       ? undefined
       : calculateOptimalIndoorUnitPos(selectedZone.points, optOdu);
-    const spacing = isImperial ? 10 : 3;
+    const spacing = 10;
 
     let diffusers: any[] = [];
     if (selectedZone.systemType === 'high-wall') {
@@ -106,13 +109,13 @@ export const ZonePropertiesPanel: React.FC = () => {
       diffusers = !selectedZone.isDiffusersLocked
         ? placeDiffusers(
             selectedZone.points,
-            loadResult.supplyCfm,
-            isImperial,
+            ipLoad.supplyCfm,
+            true,
             spacing,
             project.scale,
             dxfEntities,
             'cassette',
-            loadResult.totalLoad,
+            ipLoad.totalLoad,
             sizing.qty,
             sizing.model,
             currentTargetNc
@@ -121,13 +124,13 @@ export const ZonePropertiesPanel: React.FC = () => {
     } else if (isDucted && !selectedZone.isDiffusersLocked) {
       diffusers = placeDiffusers(
         selectedZone.points,
-        loadResult.supplyCfm,
-        isImperial,
+        ipLoad.supplyCfm,
+        true,
         spacing,
         project.scale,
         dxfEntities,
         selectedZone.systemType || 'concealed',
-        loadResult.totalLoad,
+        ipLoad.totalLoad,
         sizing.qty,
         sizing.model,
         currentTargetNc
@@ -190,7 +193,7 @@ export const ZonePropertiesPanel: React.FC = () => {
     const zoneLocCategory: DuctLocationCategory = updatedZone.ductLocationCategory || 'above-suspended-ceiling';
     const zoneEnhanced = updatedZone.enhancedAcousticPerformance || false;
 
-    const newLoads = calculateZoneLoad(updatedZone, project);
+    const newLoads = zoneLoadInIp(calculateZoneLoad(updatedZone, project), project.units);
     const sizing = getCatalogSizingForZone(
       updatedZone.systemType,
       newLoads.totalLoad,
@@ -209,7 +212,7 @@ export const ZonePropertiesPanel: React.FC = () => {
       finalOutdoorUnitPos = calculateOptimalOutdoorUnitPos(selectedZone.points, zones, dxfEntities);
     }
 
-    const spacing = isImperial ? 10 : 3;
+    const spacing = 10;
     let diffusers: any[] = [];
     if (updatedZone.systemType === 'high-wall') {
       diffusers = [];
@@ -218,7 +221,7 @@ export const ZonePropertiesPanel: React.FC = () => {
         ? placeDiffusers(
             selectedZone.points,
             newLoads.supplyCfm,
-            isImperial,
+            true,
             spacing,
             project.scale,
             dxfEntities,
@@ -233,7 +236,7 @@ export const ZonePropertiesPanel: React.FC = () => {
       diffusers = placeDiffusers(
         selectedZone.points,
         newLoads.supplyCfm,
-        isImperial,
+        true,
         spacing,
         project.scale,
         dxfEntities,
@@ -545,6 +548,86 @@ export const ZonePropertiesPanel: React.FC = () => {
         </div>
       </div>
 
+      {/* Envelope */}
+      <div className="flex flex-col gap-2.5 bg-neutral-950 border border-neutral-800 p-3 rounded-xl">
+        <span className="text-neutral-400 text-[10px] font-bold uppercase tracking-wider">Outside walls (north is up)</span>
+        <div className="grid grid-cols-4 gap-1.5">
+          {SIDES.map((side) => {
+            const on = selectedZone.exteriorSides?.includes(side) ?? false;
+            return (
+              <button
+                key={side}
+                aria-pressed={on}
+                onClick={() => {
+                  const now = selectedZone.exteriorSides ?? [];
+                  handleUpdate('exteriorSides', on ? now.filter((q) => q !== side) : [...now, side]);
+                }}
+                className={`py-1.5 rounded-lg border text-[10px] font-semibold capitalize ${
+                  on ? 'bg-blue-600/20 border-blue-500/50 text-blue-300' : 'bg-neutral-900 border-neutral-800 text-neutral-400'
+                }`}
+              >
+                {side}
+              </button>
+            );
+          })}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-1 text-[10px] text-neutral-400">
+            Glass, % of wall
+            <input
+              type="number" min={0} max={95} step={5}
+              value={selectedZone.glazingRatio === undefined ? '' : Math.round(selectedZone.glazingRatio * 100)}
+              placeholder="Not entered"
+              onChange={(e) => handleUpdate('glazingRatio', e.target.value === '' ? undefined : Math.min(95, Math.max(0, parseFloat(e.target.value) || 0)) / 100)}
+              className="bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs px-2.5 py-1.5 rounded-lg"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] text-neutral-400">
+            Glass SHGC
+            <input
+              type="number" min={0.05} max={0.9} step={0.05}
+              value={selectedZone.glassShgc ?? ''}
+              placeholder={`${DEFAULT_SHGC} (default)`}
+              onChange={(e) => handleUpdate('glassShgc', parseFloat(e.target.value) || undefined)}
+              className="bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs px-2.5 py-1.5 rounded-lg"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] text-neutral-400">
+            Infiltration, air changes/h
+            <input
+              type="number" min={0} step={0.1}
+              value={selectedZone.infiltrationAch ?? ''}
+              placeholder="0"
+              onChange={(e) => handleUpdate('infiltrationAch', parseFloat(e.target.value) || undefined)}
+              className="bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs px-2.5 py-1.5 rounded-lg"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] text-neutral-400">
+            Above the ceiling
+            <select
+              value={selectedZone.roofExposed === undefined ? '' : selectedZone.roofExposed ? 'roof' : 'floor'}
+              onChange={(e) => handleUpdate('roofExposed', e.target.value === '' ? undefined : e.target.value === 'roof')}
+              className="bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs px-2 py-1.5 rounded-lg"
+            >
+              <option value="">Not entered</option>
+              <option value="roof">Exposed roof</option>
+              <option value="floor">Conditioned floor</option>
+            </select>
+          </label>
+          {selectedZone.spaceTypeId.startsWith('toilet') && (
+            <label className="flex flex-col gap-1 text-[10px] text-neutral-400">
+              WCs and urinals
+              <input
+                type="number" min={1}
+                value={selectedZone.exhaustFixtures ?? 1}
+                onChange={(e) => handleUpdate('exhaustFixtures', Math.max(1, parseInt(e.target.value) || 1))}
+                className="bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs px-2.5 py-1.5 rounded-lg"
+              />
+            </label>
+          )}
+        </div>
+      </div>
+
       {/* Manual Overrides */}
       <div className="flex flex-col gap-2.5 bg-neutral-950 border border-neutral-850 p-3 rounded-xl">
         <div className="flex items-center gap-1.5 text-neutral-400 text-[10px] font-bold uppercase tracking-wider">
@@ -553,7 +636,7 @@ export const ZonePropertiesPanel: React.FC = () => {
         </div>
 
         <div className="flex flex-col gap-1">
-          <label className="text-[9px] text-neutral-500">Manual CFM ({isImperial ? 'CFM' : 'L/s'})</label>
+          <label className="text-[9px] text-neutral-500">Manual airflow ({flowLabel})</label>
           <input
             type="number"
             value={selectedZone.manualCfmOverride || ''}
@@ -593,18 +676,30 @@ export const ZonePropertiesPanel: React.FC = () => {
             <span className="font-semibold text-neutral-300 font-mono">{loadResult.sensibleHeatRatio}</span>
           </div>
           <div className="flex justify-between">
+            <span className="text-neutral-500">Solar gain:</span>
+            <span className="font-semibold text-neutral-300 font-mono">{loadResult.solarLoad.toLocaleString()} {isImperial ? 'Btu/h' : 'W'}</span>
+          </div>
+          <div className="flex justify-between">
             <span className="text-neutral-500">Thermal Supply Flow:</span>
-            <span className="font-semibold text-neutral-300 font-mono">{loadResult.thermalCfm} CFM</span>
+            <span className="font-semibold text-neutral-300 font-mono">{loadResult.thermalCfm} {flowLabel}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-neutral-500">ASHRAE 62.1 Fresh Air:</span>
-            <span className="font-semibold text-teal-400 font-mono">{loadResult.vozCfm} CFM</span>
+            <span className="font-semibold text-teal-400 font-mono">{loadResult.vozCfm} {flowLabel}</span>
           </div>
           <div className="flex justify-between border-t border-neutral-800 pt-1.5 font-bold">
             <span className="text-neutral-400">Total Design Flow:</span>
-            <span className="text-emerald-400 font-mono">{loadResult.supplyCfm} CFM</span>
+            <span className="text-emerald-400 font-mono">{loadResult.supplyCfm} {flowLabel}</span>
           </div>
         </div>
+        {loadResult.assumptions.length > 0 && (
+          <div className="border border-amber-500/30 bg-amber-500/5 rounded-xl p-3 text-[11px] text-amber-200">
+            <p className="font-semibold">Assumed until you enter it</p>
+            <ul className="list-disc pl-4 mt-1 flex flex-col gap-0.5">
+              {loadResult.assumptions.map((t) => <li key={t}>{t}</li>)}
+            </ul>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -584,8 +584,8 @@ export function planDuctedAirDistribution(
   }
 
   // Add Return Air Grille(s)
-  const numReturns = Math.max(1, Math.ceil(totalCfm / 800));
-  const returnCfmPerGrille = Math.round((totalCfm * 0.9) / numReturns);
+  const numReturns = Math.max(1, Math.ceil((numDiffusers * flowPerDiffuser) / 800));
+  const returnCfmPerGrille = Math.round((numDiffusers * flowPerDiffuser * 0.9) / numReturns);
   for (let rIdx = 0; rIdx < numReturns; rIdx++) {
     const rx = numReturns === 1
       ? Math.round(bbox.minX + bbox.width * 0.15)
@@ -706,7 +706,7 @@ export function planDuctedAirDistribution(
 
   // Return duct for Packaged RTU or AHU
   if (systemType === 'packaged' || systemType === 'ahu') {
-    const totalFlow = diffusers.reduce((sum, d) => sum + d.cfm, 0);
+    const totalFlow = supplyDiffusers.reduce((sum, d) => sum + d.cfm, 0);
     const returnSize = sizeDuct(totalFlow * 0.9, 0.08, fixedHeight);
     const centroid = getPolygonCentroid(points);
     const retEndX = Math.round(unitPos.x + (centroid.x - unitPos.x) * 0.35);

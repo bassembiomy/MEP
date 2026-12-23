@@ -34,10 +34,12 @@ function tokenize(text: string): Group[] {
   const lines = text.replace(/^﻿/, '').split(/\r?\n/);
   const out: Group[] = [];
   for (let i = 0; i < lines.length; i += 2) {
-    const code = parseInt(lines[i].trim(), 10);
-    if (isNaN(code)) {
+    const raw = lines[i].trim();
+    if (!/^-?\d+$/.test(raw)) {
+      i--; // not a group code (blank or stray line): try the next line, so the pairing recovers
       continue;
     }
+    const code = parseInt(raw, 10);
     let v = lines[i + 1] ?? '';
     v = v.replace(/\r$/, '');
     out.push([code, code === 1 || code === 3 ? v : v.trim()]);

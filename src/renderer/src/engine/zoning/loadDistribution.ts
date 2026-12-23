@@ -46,7 +46,7 @@ export function distributeLoadsAcrossZones(input: LoadDistributionInput): ZoneLo
       latentBtu: latent,
       totalBtu: sensible + latent,
       supplyCfm: cfm,
-      returnCfm: Math.round(cfm * 0.88), // typical return cfm
+      returnCfm: Math.max(0, cfm - oa), // the unit mixes return and outdoor air to its supply airflow
       outdoorAirCfm: oa
     });
   }

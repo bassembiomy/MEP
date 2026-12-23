@@ -1,173 +1,246 @@
-import { Zone, ProjectMetadata } from '../store/projectStore';
+import type { Zone, ProjectMetadata } from '../store/projectStore';
 import { ASHRAE_SPACE_TYPES, DEFAULT_U_VALUES } from './knowledgeBase';
 import { calculatePolygonArea, calculatePolygonPerimeter } from './geometry';
+import { BTUH_PER_W, CFM_PER_LPS, FT2_PER_M2, FT_PER_M, cToF, pixelsPerFoot, type UnitSystem } from './units';
 
+export type Side = 'north' | 'east' | 'south' | 'west';
+export const SIDES: readonly Side[] = ['north', 'east', 'south', 'west'];
+
+/** Loads, areas and flows are in the project's units: ft², Btu/h, CFM or m², W, L/s. */
 export interface LoadResult {
-  area: number; // sqft or sqm
-  perimeter: number; // ft or m
+  area: number;
+  perimeter: number;
   occupants: number;
-  sensibleLoad: number; // Btu/h or W
-  latentLoad: number; // Btu/h or W
-  totalLoad: number; // Btu/h or W
-  sensibleHeatRatio: number; // SHR = Qs / Qt
-  totalTons: number; // Tonnage (1 TR = 12000 Btu/h or 3.517 kW)
-  supplyCfm: number; // Supply Airflow CFM or L/s
-  thermalCfm: number; // Sensible thermal CFM or L/s
-  vbzCfm: number; // Breathing zone ventilation CFM or L/s
-  vozCfm: number; // Zone outdoor air intake CFM or L/s (Vbz / Ez)
-  oaFraction: number; // Voz / Supply CFM
-  oaCfm: number; // Outdoor air CFM or L/s
-  exhaustCfm: number; // Exhaust CFM or L/s
-  returnCfm: number; // Return CFM or L/s
+  /** Coil loads: room + outdoor air. */
+  sensibleLoad: number;
+  latentLoad: number;
+  totalLoad: number;
+  /** Room sensible load (no outdoor air): the load the supply air has to remove. */
+  roomSensibleLoad: number;
+  /** Solar gain through glass, part of the room sensible load. */
+  solarLoad: number;
+  sensibleHeatRatio: number;
+  totalTons: number;
+  supplyCfm: number;
+  thermalCfm: number;
+  vbzCfm: number;
+  vozCfm: number;
+  oaFraction: number;
+  oaCfm: number;
+  exhaustCfm: number;
+  returnCfm: number;
+  /** Values the user did not enter and the calculation assumed. */
+  assumptions: string[];
+}
+
+/** SHGC of clear low-e double glazing, used until the user enters the real glass. */
+export const DEFAULT_SHGC = 0.4;
+const DEFAULT_LATITUDE = 30;
+const COIL_DELTA_T_F = 20;
+const DEFAULT_HUMIDITY_DIFFERENCE = 0.005; // lb/lb
+
+/** ASHRAE clear-sky model, 21st of the month: apparent irradiance A (Btu/h·ft²), extinction B, diffuse factor C, declination. */
+const CLEAR_SKY: readonly { a: number; b: number; c: number; decl: number }[] = [
+  { a: 345, b: 0.205, c: 0.134, decl: 23.45 }, // June
+  { a: 344, b: 0.207, c: 0.136, decl: 20.6 }, // July
+  { a: 351, b: 0.201, c: 0.122, decl: 12.3 }, // August
+  { a: 365, b: 0.177, c: 0.092, decl: 0 } // September
+];
+/** Surface azimuth from south, west positive. */
+const AZIMUTH: Record<Side, number> = { south: 0, west: 90, north: 180, east: -90 };
+const RAD = Math.PI / 180;
+
+/**
+ * Largest total solar irradiation on vertical glass, with all sides taken at the same hour (June to September).
+ * `areas` are glass areas in ft²; `incident` is in Btu/h before the SHGC.
+ */
+export function peakSolar(areas: Partial<Record<Side, number>>, latitude = DEFAULT_LATITUDE): { incident: number; month: number; hour: number } {
+  let best = { incident: 0, month: 6, hour: 12 };
+  const lat = latitude * RAD;
+  CLEAR_SKY.forEach((m, mi) => {
+    for (let hour = 6; hour <= 18; hour += 0.5) {
+      const h = (hour - 12) * 15 * RAD;
+      const d = m.decl * RAD;
+      const sinB = Math.cos(lat) * Math.cos(d) * Math.cos(h) + Math.sin(lat) * Math.sin(d);
+      if (sinB <= 0.02) continue;
+      const cosB = Math.sqrt(1 - sinB * sinB);
+      const cosAz = Math.min(1, Math.max(-1, (sinB * Math.sin(lat) - Math.sin(d)) / (cosB * Math.cos(lat))));
+      const az = Math.acos(cosAz) * (h < 0 ? -1 : 1);
+      const dn = m.a * Math.exp(-m.b / sinB);
+      let sum = 0;
+      for (const side of SIDES) {
+        const A = areas[side] ?? 0;
+        if (A <= 0) continue;
+        const cosT = cosB * Math.cos(az - AZIMUTH[side] * RAD);
+        const y = cosT > -0.2 ? 0.55 + 0.437 * cosT + 0.313 * cosT * cosT : 0.45;
+        const ground = (dn * (m.c + sinB) * 0.2) / 2;
+        sum += A * (dn * Math.max(0, cosT) + m.c * y * dn + ground);
+      }
+      if (sum > best.incident) best = { incident: sum, month: 6 + mi, hour };
+    }
+  });
+  return best;
+}
+
+/** Humidity ratio (lb/lb) from dry and wet bulb (°F) at sea level, ASHRAE Fundamentals psychrometrics. */
+export function humidityRatio(dbF: number, wbF: number): number {
+  const wb = Math.min(wbF, dbF);
+  const ws = saturationRatio(wb);
+  return Math.max(0, ((1093 - 0.556 * wb) * ws - 0.24 * (dbF - wb)) / (1093 + 0.444 * dbF - wb));
+}
+function vapourPressure(tF: number): number {
+  const T = tF + 459.67;
+  return Math.exp(-1.0440397e4 / T - 1.129465e1 - 2.7022355e-2 * T + 1.289036e-5 * T * T - 2.4780681e-9 * T * T * T + 6.5459673 * Math.log(T));
+}
+const saturationRatio = (tF: number): number => (0.621945 * vapourPressure(tF)) / (14.696 - vapourPressure(tF));
+function humidityRatioRh(dbF: number, rhPct: number): number {
+  const p = vapourPressure(dbF) * (rhPct / 100);
+  return (0.621945 * p) / (14.696 - p);
+}
+
+/** Wall length facing each side (drawing units). North is up on the plan (canvas y points down). */
+export function sideLengths(points: number[]): Record<Side, number> {
+  const out: Record<Side, number> = { north: 0, east: 0, south: 0, west: 0 };
+  const n = points.length / 2;
+  let area2 = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    area2 += points[2 * i] * points[2 * j + 1] - points[2 * j] * points[2 * i + 1];
+  }
+  const s = area2 >= 0 ? 1 : -1;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const dx = points[2 * j] - points[2 * i];
+    const dy = points[2 * j + 1] - points[2 * i + 1];
+    const nx = dy * s;
+    const ny = -dx * s;
+    const len = Math.hypot(dx, dy);
+    if (Math.abs(nx) > Math.abs(ny)) out[nx > 0 ? 'east' : 'west'] += len;
+    else out[ny > 0 ? 'south' : 'north'] += len;
+  }
+  return out;
 }
 
 /**
- * Calculates cooling loads and authoritative airflow per ASHRAE Fundamentals and ASHRAE 62.1-2019.
+ * Preliminary peak cooling load and airflow of a zone (ASHRAE Fundamentals heat gains, ASHRAE 62.1 ventilation rate
+ * procedure). Gains are instantaneous: no thermal storage is credited. Calculated once in IP units, then converted.
  */
 export function calculateZoneLoad(zone: Zone, project: ProjectMetadata): LoadResult {
-  const spaceType = ASHRAE_SPACE_TYPES.find(t => t.id === zone.spaceTypeId) || ASHRAE_SPACE_TYPES[0];
-  const isImperial = project.units === 'imperial';
+  const spaceType = ASHRAE_SPACE_TYPES.find((t) => t.id === zone.spaceTypeId) || ASHRAE_SPACE_TYPES[0];
+  const metric = project.units === 'metric';
+  const px = pixelsPerFoot(project);
+  const assumptions: string[] = [];
 
-  // 1. Calculate Area & Perimeter
-  const areaPx = calculatePolygonArea(zone.points);
-  const perimeterPx = calculatePolygonPerimeter(zone.points);
-  
-  // Area conversion: scale is pixels/foot (imperial) or pixels/meter (metric)
-  const area = areaPx / (project.scale * project.scale);
-  const perimeter = perimeterPx / project.scale;
+  const area = calculatePolygonArea(zone.points) / (px * px);
+  const perimeter = calculatePolygonPerimeter(zone.points) / px;
+  const height = metric ? zone.ceilingHeight * FT_PER_M : zone.ceilingHeight;
+  const outdoorF = metric ? cToF(project.outdoorDb) : project.outdoorDb;
+  const indoorF = metric ? cToF(project.indoorDb) : project.indoorDb;
+  const deltaT = Math.max(0, outdoorF - indoorF);
+  const occupants = zone.occupants || Math.ceil((area * spaceType.density) / 1000) || 1;
 
-  // 2. Occupants calculation (density is per 1000 sqft or 1000 sqm)
-  const densityMultiplier = isImperial ? 1000 : 92.9; // 1000 ft² or ~92.9 m²
-  const calculatedOccupants = Math.ceil((area * spaceType.density) / densityMultiplier);
-  const occupants = zone.occupants || calculatedOccupants || 1;
-
-  // Design temperature difference (Outdoor DB - Indoor DB)
-  const deltaT = Math.max(0, project.outdoorDb - project.indoorDb);
-
-  // 3. Conduction Loads (Walls & Roofs)
-  const uWall = isImperial ? DEFAULT_U_VALUES.wall : DEFAULT_U_VALUES.wall * 5.678; // W/(m²·K)
-  const uRoof = isImperial ? DEFAULT_U_VALUES.roof : DEFAULT_U_VALUES.roof * 5.678;
-
-  // Assume 50% wall exposure for general commercial building space
-  const exposedWallArea = perimeter * zone.ceilingHeight * 0.5;
-  const wallSensible = uWall * exposedWallArea * deltaT;
-  const roofSensible = uRoof * area * deltaT;
-
-  // 4. Internal Loads (People, Lights, Equipment)
-  let peopleSensible = 0;
-  let peopleLatent = 0;
-  let lightingSensible = 0;
-  let equipmentSensible = 0;
-
-  if (isImperial) {
-    // People: sensibleGain and latentGain in Btu/h per person
-    peopleSensible = occupants * spaceType.sensibleGain;
-    peopleLatent = occupants * spaceType.latentGain;
-
-    // Lights: spaceType.lightingDensity in W/ft². Q = 3.412 * Watts
-    const lightingWatts = area * (zone.lightingOverride !== undefined ? zone.lightingOverride : spaceType.lightingDensity);
-    lightingSensible = 3.412 * lightingWatts;
-
-    // Equipment: spaceType.equipmentDensity in W/ft²
-    const equipmentWatts = area * (zone.equipmentOverride !== undefined ? zone.equipmentOverride : spaceType.equipmentDensity);
-    equipmentSensible = 3.412 * equipmentWatts;
-  } else {
-    // Metric (Watts)
-    peopleSensible = occupants * spaceType.sensibleGain * 0.293;
-    peopleLatent = occupants * spaceType.latentGain * 0.293;
-
-    const densityWsqm = (zone.lightingOverride !== undefined ? zone.lightingOverride : spaceType.lightingDensity) * 10.76;
-    lightingSensible = area * densityWsqm;
-
-    const equipWsqm = (zone.equipmentOverride !== undefined ? zone.equipmentOverride : spaceType.equipmentDensity) * 10.76;
-    equipmentSensible = area * equipWsqm;
+  // Envelope
+  const lengths = sideLengths(zone.points);
+  const glazing = Math.min(0.95, Math.max(0, zone.glazingRatio ?? 0));
+  if (!zone.exteriorSides) assumptions.push('Exterior walls not entered: half of the perimeter is taken as exterior.');
+  if (zone.glazingRatio === undefined && (!zone.exteriorSides || zone.exteriorSides.length > 0)) assumptions.push('Glazing not entered: no solar gain is included.');
+  if (zone.roofExposed === undefined) assumptions.push('Roof not entered: the ceiling is taken as an exposed roof.');
+  const glass: Partial<Record<Side, number>> = {};
+  let wallConduction = 0;
+  for (const side of SIDES) {
+    const share = zone.exteriorSides ? (zone.exteriorSides.includes(side) ? 1 : 0) : 0.5;
+    const gross = (lengths[side] / px) * height * share;
+    glass[side] = gross * glazing;
+    wallConduction += (gross * (1 - glazing) * DEFAULT_U_VALUES.wall + gross * glazing * DEFAULT_U_VALUES.glass) * deltaT;
   }
+  const solar = peakSolar(glass, project.latitude ?? DEFAULT_LATITUDE).incident * (zone.glassShgc ?? DEFAULT_SHGC);
+  const roof = zone.roofExposed === false ? 0 : DEFAULT_U_VALUES.roof * area * deltaT;
 
-  // 5. ASHRAE 62.1-2019 Ventilation Outdoor Air Calculations
-  // Vbz = Rp * Pz + Ra * Az
-  let vbzFlow = 0;
-  if (isImperial) {
-    vbzFlow = (spaceType.rp * occupants) + (spaceType.ra * area);
-  } else {
-    // Metric: spaceType.rp (L/s/person), spaceType.ra (L/s/m²)
-    vbzFlow = (spaceType.rp * occupants) + (spaceType.ra * 5.08 * area);
-  }
+  // Internal gains (W/ft² densities in both unit systems)
+  const people = occupants * spaceType.sensibleGain;
+  const peopleLatent = occupants * spaceType.latentGain;
+  const lighting = BTUH_PER_W * area * (zone.lightingOverride ?? spaceType.lightingDensity);
+  const equipment = BTUH_PER_W * area * (zone.equipmentOverride ?? spaceType.equipmentDensity);
 
-  // Zone air distribution effectiveness Ez (1.0 for ceiling supply of cool air)
-  const ez = 1.0;
-  const vozFlow = vbzFlow / ez;
+  // Outdoor air humidity
+  let dW = DEFAULT_HUMIDITY_DIFFERENCE;
+  if (project.outdoorWb !== undefined) {
+    const wbF = metric ? cToF(project.outdoorWb) : project.outdoorWb;
+    dW = Math.max(0, humidityRatio(outdoorF, wbF) - humidityRatioRh(indoorF, project.indoorRh ?? 50));
+  } else assumptions.push('Outdoor wet bulb not entered: a humidity difference of 0.005 is assumed.');
 
-  let oaSensible = 0;
-  let oaLatent = 0;
+  const infiltration = (Math.max(0, zone.infiltrationAch ?? 0) * area * height) / 60;
+  // Ventilation rate procedure: Vbz = Rp·Pz + Ra·Az, Voz = Vbz / Ez (Ez = 1.0, cool air from the ceiling)
+  const vbz = spaceType.rp * occupants + spaceType.ra * area;
+  const voz = vbz / 1.0;
 
-  if (isImperial) {
-    oaSensible = 1.08 * vozFlow * deltaT;
-    oaLatent = 4840 * vozFlow * 0.005; // 0.005 humidity ratio delta (lb/lb)
-  } else {
-    oaSensible = 1.20 * vozFlow * deltaT;
-    oaLatent = 3000 * vozFlow * 0.005; // 0.005 kg/kg delta
-  }
+  let roomSensible = wallConduction + solar + roof + people + lighting + equipment + 1.08 * infiltration * deltaT;
+  let sensible = roomSensible + 1.08 * voz * deltaT;
+  let latent = peopleLatent + 4840 * (infiltration + voz) * dW;
 
-  // 6. Summarize Space Loads
-  let sensibleLoad = wallSensible + roofSensible + peopleSensible + lightingSensible + equipmentSensible + oaSensible;
-  let latentLoad = peopleLatent + oaLatent;
-
-  // Manual Overrides if specified
   if (zone.manualCoolingOverride !== undefined) {
-    sensibleLoad = zone.manualCoolingOverride * 0.75;
-    latentLoad = zone.manualCoolingOverride * 0.25;
+    const q = zone.manualCoolingOverride * (metric ? BTUH_PER_W : 1);
+    sensible = q * 0.75;
+    latent = q * 0.25;
+    roomSensible = Math.max(0, sensible - 1.08 * voz * deltaT);
+    assumptions.push('Load entered by hand: 75 % is taken as sensible.');
   }
+  const total = sensible + latent;
 
-  const totalLoad = sensibleLoad + latentLoad;
-  const shr = totalLoad > 0 ? sensibleLoad / totalLoad : 1.0;
-  const totalTons = isImperial ? totalLoad / 12000 : totalLoad / 3517;
+  // Exhaust: rate per fixture; toilet air is never recirculated
+  const exhaustRate = spaceType.exhaustPerFixture ?? 0;
+  const thermal = roomSensible / (1.08 * COIL_DELTA_T_F);
+  let supply = Math.max(thermal, voz);
+  if (total > 0) supply = Math.max(supply, 100);
+  if (zone.manualCfmOverride !== undefined) supply = zone.manualCfmOverride * (metric ? CFM_PER_LPS : 1);
+  const exhaust = exhaustRate > 0 ? Math.max(exhaustRate * Math.max(1, zone.exhaustFixtures ?? 1), supply) : 0;
 
-  // 7. Deterministic Supply Airflow Determination
-  // Sensible thermal airflow: Q_thermal = Qs / (1.08 * deltaT_coil), deltaT_coil = 20°F (11.1°C)
-  const coilDeltaT = isImperial ? 20.0 : 11.1;
-  const thermalCfm = isImperial
-    ? (sensibleLoad > 0 ? sensibleLoad / (1.08 * coilDeltaT) : 0)
-    : (sensibleLoad > 0 ? sensibleLoad / (1.20 * coilDeltaT) : 0);
-
-  // Supply airflow is the maximum of thermal airflow and outdoor air intake requirement
-  let calculatedSupply = Math.max(thermalCfm, vozFlow);
-
-  // Apply reasonable minimum baseline if zone has load
-  if (totalLoad > 0 && calculatedSupply < (isImperial ? 100 : 50)) {
-    calculatedSupply = isImperial ? 100 : 50;
-  }
-
-  // User manual CFM override
-  const finalSupplyCfm = zone.manualCfmOverride !== undefined ? zone.manualCfmOverride : calculatedSupply;
-  const oaFraction = finalSupplyCfm > 0 ? Math.min(1.0, vozFlow / finalSupplyCfm) : 0;
-
-  // 8. Exhaust Airflow
-  let exhaustCfm = 0;
-  if (zone.spaceTypeId === 'toilet-public') {
-    exhaustCfm = isImperial ? 50 : 25;
-  } else if (zone.spaceTypeId === 'toilet-private') {
-    exhaustCfm = isImperial ? 25 : 12;
-  }
-
-  // Return Airflow = Supply CFM - Exhaust CFM
-  const returnCfm = Math.max(0, finalSupplyCfm - exhaustCfm);
-
+  const q = metric ? 1 / BTUH_PER_W : 1;
+  const v = metric ? 1 / CFM_PER_LPS : 1;
+  const r1 = (n: number): number => Math.round(n * 10) / 10;
   return {
-    area: Math.round(area * 10) / 10,
-    perimeter: Math.round(perimeter * 10) / 10,
+    area: r1(metric ? area / FT2_PER_M2 : area),
+    perimeter: r1(metric ? perimeter / FT_PER_M : perimeter),
     occupants,
-    sensibleLoad: Math.round(sensibleLoad),
-    latentLoad: Math.round(latentLoad),
-    totalLoad: Math.round(totalLoad),
-    sensibleHeatRatio: Math.round(shr * 100) / 100,
-    totalTons: Math.round(totalTons * 10) / 10,
-    supplyCfm: Math.round(finalSupplyCfm),
-    thermalCfm: Math.round(thermalCfm),
-    vbzCfm: Math.round(vbzFlow),
-    vozCfm: Math.round(vozFlow),
-    oaFraction: Math.round(oaFraction * 1000) / 1000,
-    oaCfm: Math.round(vozFlow),
-    exhaustCfm: Math.round(exhaustCfm),
-    returnCfm: Math.round(returnCfm)
+    sensibleLoad: Math.round(sensible * q),
+    latentLoad: Math.round(latent * q),
+    totalLoad: Math.round(total * q),
+    roomSensibleLoad: Math.round(roomSensible * q),
+    solarLoad: Math.round(solar * q),
+    sensibleHeatRatio: total > 0 ? Math.round((sensible / total) * 100) / 100 : 1,
+    totalTons: r1(total / 12000),
+    supplyCfm: Math.round(supply * v),
+    thermalCfm: Math.round(thermal * v),
+    vbzCfm: Math.round(vbz * v),
+    vozCfm: Math.round(voz * v),
+    oaFraction: supply > 0 ? Math.round(Math.min(1, voz / supply) * 1000) / 1000 : 0,
+    oaCfm: Math.round(voz * v),
+    exhaustCfm: Math.round(exhaust * v),
+    returnCfm: Math.round(Math.max(0, supply - exhaust) * v),
+    assumptions
+  };
+}
+
+/** The same result in IP units, for the equipment and duct engines. */
+export function zoneLoadInIp(load: LoadResult, units: UnitSystem): LoadResult {
+  if (units === 'imperial') return load;
+  const heat = (n: number): number => Math.round(n * BTUH_PER_W);
+  const flow = (n: number): number => Math.round(n * CFM_PER_LPS);
+  return {
+    ...load,
+    area: load.area * FT2_PER_M2,
+    perimeter: load.perimeter * FT_PER_M,
+    sensibleLoad: heat(load.sensibleLoad),
+    latentLoad: heat(load.latentLoad),
+    totalLoad: heat(load.totalLoad),
+    roomSensibleLoad: heat(load.roomSensibleLoad),
+    solarLoad: heat(load.solarLoad),
+    supplyCfm: flow(load.supplyCfm),
+    thermalCfm: flow(load.thermalCfm),
+    vbzCfm: flow(load.vbzCfm),
+    vozCfm: flow(load.vozCfm),
+    oaCfm: flow(load.oaCfm),
+    exhaustCfm: flow(load.exhaustCfm),
+    returnCfm: flow(load.returnCfm)
   };
 }

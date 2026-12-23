@@ -8,6 +8,7 @@ import { routeSteppedSupplyDucts, SteppedDuctSection } from './ducts/steppedDuct
 import { routeReturnDucts } from './ducts/returnDuctRouter';
 import { sizeDuctNetwork } from './ducts/aerodynamicDuctSizer';
 import { routeFreshAirDucts, OutdoorAirSystem } from './outdoorAir/freshAirRouter';
+import { calculateRoomOutdoorAir } from './outdoorAir/outdoorAirCalculator';
 import { executeMasterHvacValidation, MasterValidationReport } from './validation/hvacValidator';
 
 export interface AirDistributionDesignInput {
@@ -17,6 +18,9 @@ export interface AirDistributionDesignInput {
   sensibleLoadBtu: number;
   totalLoadBtu: number;
   requiredCfm: number;
+  /** Zone outdoor air intake Voz. Without it, it is calculated from the space category, people and area. */
+  requiredOaCfm?: number;
+  spaceCategory?: string;
   occupancyCount?: number;
   systemType?: string;
   standardsProfileType?: 'ashrae' | 'smacna' | 'project-custom';
@@ -28,6 +32,7 @@ export interface AirDistributionDesignInput {
 
 export interface AirDistributionDesignResult {
   roomName: string;
+  requiredCfm: number;
   standardsProfile: StandardsProfile;
   selectedOption: MultiUnitCandidate;
   allOptimizationCandidates: MultiUnitCandidate[];
@@ -50,6 +55,8 @@ export function executeAirDistributionDesign(input: AirDistributionDesignInput):
     sensibleLoadBtu,
     totalLoadBtu,
     requiredCfm,
+    requiredOaCfm,
+    spaceCategory,
     occupancyCount = 50,
     systemType = 'concealed',
     standardsProfileType = 'ashrae',
@@ -79,8 +86,9 @@ export function executeAirDistributionDesign(input: AirDistributionDesignInput):
     if (matched) chosenCandidate = matched;
   }
 
-  // Outdoor air calculation: default 592 CFM for conference or calculated per occupancy
-  const totalOaCfm = Math.max(340, Math.round(occupancyCount * 5 + roomAreaSqFt * 0.06 / 0.8));
+  // Outdoor air (ASHRAE 62.1 ventilation rate procedure); a unit cannot take in more than it supplies
+  const oaDemand = requiredOaCfm ?? calculateRoomOutdoorAir({ roomName, occupancyCount, areaSqFt: roomAreaSqFt, spaceCategory, ventilationEffectivenessEz: 1.0, profile }).requiredOaCfm;
+  const totalOaCfm = Math.min(Math.round(oaDemand), chosenCandidate.totalDeliveredCfm);
 
   // Service Zone Partitioning
   const serviceZones = partitionRoomIntoServiceZones({
@@ -159,6 +167,7 @@ export function executeAirDistributionDesign(input: AirDistributionDesignInput):
 
   return {
     roomName,
+    requiredCfm,
     standardsProfile: profile,
     selectedOption: chosenCandidate,
     allOptimizationCandidates: optimization.candidates,

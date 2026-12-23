@@ -8,6 +8,7 @@ export interface SpaceType {
   equipmentDensity: number; // W/ft²
   sensibleGain: number; // Btu/h per person
   latentGain: number; // Btu/h per person
+  exhaustPerFixture?: number; // CFM per water closet / urinal, continuous (ASHRAE 62.1 exhaust rates)
 }
 
 export interface HealthcareSpace {
@@ -84,7 +85,7 @@ export const ASHRAE_SPACE_TYPES: SpaceType[] = [
   {
     id: 'lobby',
     name: 'Hotel Lobby',
-    rp: 7.6,
+    rp: 7.5,
     ra: 0.06,
     density: 30,
     lightingDensity: 0.50, // ~5.4 W/m²
@@ -113,6 +114,30 @@ export const ASHRAE_SPACE_TYPES: SpaceType[] = [
     equipmentDensity: 0.30,
     sensibleGain: 250,
     latentGain: 250
+  },
+  {
+    id: 'toilet-public',
+    name: 'Public Toilet',
+    rp: 0, // exhaust-driven: make-up is transfer or supply air
+    ra: 0,
+    density: 10,
+    lightingDensity: 0.63,
+    equipmentDensity: 0.10,
+    sensibleGain: 250,
+    latentGain: 200,
+    exhaustPerFixture: 50
+  },
+  {
+    id: 'toilet-private',
+    name: 'Private Toilet',
+    rp: 0,
+    ra: 0,
+    density: 10,
+    lightingDensity: 0.63,
+    equipmentDensity: 0.10,
+    sensibleGain: 250,
+    latentGain: 200,
+    exhaustPerFixture: 25
   }
 ];
 

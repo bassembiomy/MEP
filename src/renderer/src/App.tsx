@@ -145,7 +145,7 @@ function App(): React.JSX.Element {
               <input
                 type="number"
                 value={project.outdoorDb}
-                onChange={(e) => setProject({ outdoorDb: parseInt(e.target.value) || 0 })}
+                onChange={(e) => setProject({ outdoorDb: parseFloat(e.target.value) || 0 })}
                 className="bg-transparent border-b border-transparent hover:border-neutral-800 focus:border-blue-600 focus:outline-none text-neutral-200 font-mono font-bold w-12 py-0.5"
               />
               <span className="text-neutral-500">{project.units === 'imperial' ? '°F' : '°C'}</span>
@@ -158,10 +158,38 @@ function App(): React.JSX.Element {
               <input
                 type="number"
                 value={project.indoorDb}
-                onChange={(e) => setProject({ indoorDb: parseInt(e.target.value) || 0 })}
+                onChange={(e) => setProject({ indoorDb: parseFloat(e.target.value) || 0 })}
                 className="bg-transparent border-b border-transparent hover:border-neutral-800 focus:border-blue-600 focus:outline-none text-neutral-200 font-mono font-bold w-12 py-0.5"
               />
               <span className="text-neutral-500">{project.units === 'imperial' ? '°F' : '°C'}</span>
+            </div>
+          </div>
+          <div className="flex flex-col">
+            <span className="text-[9px] font-bold text-neutral-500 uppercase">Design Outdoor WB</span>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                value={project.outdoorWb ?? ''}
+                placeholder="-"
+                aria-label="Design outdoor wet bulb"
+                onChange={(e) => setProject({ outdoorWb: e.target.value === '' ? undefined : parseFloat(e.target.value) })}
+                className="bg-transparent border-b border-neutral-800 focus:border-blue-600 focus:outline-none text-neutral-200 font-mono font-bold w-12 py-0.5"
+              />
+              <span className="text-neutral-500">{project.units === 'imperial' ? '°F' : '°C'}</span>
+            </div>
+          </div>
+          <div className="flex flex-col">
+            <span className="text-[9px] font-bold text-neutral-500 uppercase">Design Indoor RH</span>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                value={project.indoorRh ?? ''}
+                placeholder="50"
+                aria-label="Design indoor relative humidity"
+                onChange={(e) => setProject({ indoorRh: e.target.value === '' ? undefined : parseFloat(e.target.value) })}
+                className="bg-transparent border-b border-neutral-800 focus:border-blue-600 focus:outline-none text-neutral-200 font-mono font-bold w-12 py-0.5"
+              />
+              <span className="text-neutral-500">%</span>
             </div>
           </div>
         </div>
@@ -273,7 +301,7 @@ function App(): React.JSX.Element {
                 <strong>Airflow & Ventilation:</strong> ASHRAE 62.1-2019 breathing zone ventilation ($V_{'{'}bz{'}'}$) combined with thermal sensible sensible heat ratio.
               </p>
               <p>
-                <strong>Duct & Static Pressure:</strong> Darcy-Weisbach friction & K-factor dynamic losses along connected critical paths.
+                <strong>Duct & Static Pressure:</strong> actual duct friction and K-factor dynamic losses along connected critical paths.
               </p>
             </div>
           </div>

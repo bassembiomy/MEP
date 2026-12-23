@@ -52,7 +52,7 @@ export const LoadSummaryPanel: React.FC = () => {
               <th className="py-2.5 text-right">Occupants</th>
               <th className="py-2.5 text-right">Total Load</th>
               <th className="py-2.5 text-right">Capacity (Tons)</th>
-              <th className="py-2.5 text-right">Supply CFM</th>
+              <th className="py-2.5 text-right">Supply {isImperial ? 'CFM' : 'L/s'}</th>
               <th className="py-2.5 text-right">Fresh OA</th>
               <th className="py-2.5 text-right">Exhaust</th>
               <th className="py-2.5 text-right">Return</th>
