@@ -27,6 +27,12 @@ declare global {
         path?: string
       }) => Promise<{ ok: boolean; path?: string; error?: string }>
       openHvacProject?: () => Promise<{ ok: boolean; path?: string; json?: string; error?: string }>
+      savePlumbingProject?: (payload: {
+        json: string
+        suggestedName: string
+        path?: string
+      }) => Promise<{ ok: boolean; path?: string; error?: string }>
+      openPlumbingProject?: () => Promise<{ ok: boolean; path?: string; json?: string; error?: string }>
     }
   }
 }

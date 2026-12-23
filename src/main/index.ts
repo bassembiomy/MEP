@@ -255,7 +255,8 @@ app.whenReady().then(() => {
   // Project files (.mepfire, .mephvac): save (with a dialog when no path is known yet) and open
   for (const [kind, label, ext] of [
     ['fire', 'fire project', 'mepfire'],
-    ['hvac', 'HVAC project', 'mephvac']
+    ['hvac', 'HVAC project', 'mephvac'],
+    ['plumbing', 'plumbing project', 'mepplumb']
   ] as const) {
     ipcMain.handle(
       `${kind}:save-project`,

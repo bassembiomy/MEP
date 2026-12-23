@@ -15,8 +15,10 @@ import Versions from './components/Versions';
 import { useFireProtectionStore } from './store/fireProtectionStore';
 import { useFireProjectStore } from './store/fireProjectStore';
 import { FireWorkspace } from './fire/FireWorkspace';
+import { usePlumbingStore } from './store/plumbingStore';
+import { PlumbingWorkspace } from './plumbing/PlumbingWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler, FilePlus, LayoutList } from 'lucide-react';
+import { Droplets, Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler, FilePlus, LayoutList } from 'lucide-react';
 
 function App(): React.JSX.Element {
   const { project, setProject, activeTab, setActiveTab, dirty: hvacDirty, fileError: hvacError, saveProject: saveHvac, openProject, newProject } = useProjectStore();
@@ -27,10 +29,25 @@ function App(): React.JSX.Element {
   const discipline = useFireProtectionStore((s) => s.discipline);
   const setDiscipline = useFireProtectionStore((s) => s.setDiscipline);
   const isFire = discipline === 'fire';
+  const isPlumbing = discipline === 'plumbing';
   const fireName = useFireProjectStore((s) => s.project.info.name);
   const fireDirty = useFireProjectStore((s) => s.dirty);
   const saveFireProject = useFireProjectStore((s) => s.saveProject);
   const openFireProject = useFireProjectStore((s) => s.openProject);
+
+  const plName = usePlumbingStore((s) => s.project.name);
+  const plDirty = usePlumbingStore((s) => s.dirty);
+  const savePlumbing = usePlumbingStore((s) => s.saveProject);
+  const openPlumbingFile = usePlumbingStore((s) => s.openProject);
+  const newPlumbing = usePlumbingStore((s) => s.newProject);
+  const plDiscardOk = (): boolean => !usePlumbingStore.getState().dirty || window.confirm('The project has unsaved changes. Continue without saving?');
+  const openPlumbing = useCallback(async (): Promise<void> => {
+    if (plDiscardOk()) await openPlumbingFile();
+  }, [openPlumbingFile]);
+  const name = isPlumbing ? plName : isFire ? fireName : project.name;
+  const dirty = isPlumbing ? plDirty : isFire ? fireDirty : hvacDirty;
+  const save = isPlumbing ? savePlumbing : isFire ? saveFireProject : saveHvac;
+  const open = isPlumbing ? openPlumbing : isFire ? openFireProject : openHvac;
 
   // Ctrl+S / Ctrl+O (Ctrl+Shift+S = save as) act on the discipline that is open.
   useEffect(() => {
@@ -39,19 +56,19 @@ function App(): React.JSX.Element {
       const k = e.key.toLowerCase();
       if (k === 's') {
         e.preventDefault();
-        void (isFire ? saveFireProject : saveHvac)(e.shiftKey);
+        void save(e.shiftKey);
       } else if (k === 'o') {
         e.preventDefault();
-        void (isFire ? openFireProject : openHvac)();
+        void open();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFire, saveFireProject, openFireProject, saveHvac, openHvac]);
+  }, [save, open]);
 
   useEffect(() => {
-    document.title = isFire ? `${fireName || 'Fire project'}${fireDirty ? ' •' : ''} - MEP Fire Fighting Designer` : `${project.name || 'HVAC project'}${hvacDirty ? ' •' : ''} - MEP HVAC Designer`;
-  }, [isFire, fireName, fireDirty, project.name, hvacDirty]);
+    document.title = `${name || 'Untitled project'}${dirty ? ' •' : ''} - MEP ${isPlumbing ? 'Plumbing' : isFire ? 'Fire Fighting' : 'HVAC'} Designer`;
+  }, [isFire, isPlumbing, name, dirty]);
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col font-sans selection:bg-blue-600/30 selection:text-blue-200">
@@ -63,24 +80,26 @@ function App(): React.JSX.Element {
       <header className="relative z-10 bg-neutral-900/60 backdrop-blur-md border-b border-neutral-850 px-8 py-4 flex flex-wrap justify-between items-center gap-4">
         <div className="flex items-center gap-3">
           <div
-            className={`bg-gradient-to-tr ${isFire ? 'from-red-600 to-orange-500 shadow-red-500/10' : 'from-blue-600 to-teal-500 shadow-blue-500/10'} p-2 rounded-xl shadow-lg`}
+            className={`bg-gradient-to-tr ${isPlumbing ? 'from-cyan-700 to-cyan-500 shadow-cyan-500/10' : isFire ? 'from-red-600 to-orange-500 shadow-red-500/10' : 'from-blue-600 to-teal-500 shadow-blue-500/10'} p-2 rounded-xl shadow-lg`}
           >
-            {isFire ? <Flame size={20} className="text-white" /> : <Wind size={20} className="text-white" />}
+            {isPlumbing ? <Droplets size={20} className="text-white" /> : isFire ? <Flame size={20} className="text-white" /> : <Wind size={20} className="text-white" />}
           </div>
           <div>
             <h1 className="text-base font-bold tracking-wider text-neutral-100 uppercase">
-              {isFire ? 'MEP Fire Fighting Designer' : 'MEP HVAC Designer'}
+              {isPlumbing ? 'MEP Plumbing Designer' : isFire ? 'MEP Fire Fighting Designer' : 'MEP HVAC Designer'}
             </h1>
             <div className="text-xs font-semibold text-neutral-300 flex items-center gap-1" data-testid="project-title">
-              <span>{(isFire ? fireName : project.name) || 'Untitled project'}</span>
-              {(isFire ? fireDirty : hvacDirty) && (
+              <span>{name || 'Untitled project'}</span>
+              {dirty && (
                 <span className="text-orange-400" title="Unsaved changes" data-testid="dirty-dot">
                   •
                 </span>
               )}
             </div>
             <p className="text-[10px] text-neutral-500 font-medium">
-              {isFire
+              {isPlumbing
+                ? 'Water supply, hot water, drainage, garages, sumps and inspection chambers'
+                : isFire
                 ? 'NFPA 13 / 14 / 20 / 22 Fire Pump Room & Water Tank Design'
                 : 'Deterministic System Optimizer & Aerodynamic Static Pressure Solver'}
             </p>
@@ -92,7 +111,7 @@ function App(): React.JSX.Element {
           <button
             onClick={() => setDiscipline('hvac')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
-              !isFire ? 'bg-blue-600 text-white' : 'text-neutral-400 hover:text-neutral-200'
+              discipline === 'hvac' ? 'bg-blue-600 text-white' : 'text-neutral-400 hover:text-neutral-200'
             }`}
           >
             <Wind size={14} /> HVAC
@@ -105,6 +124,15 @@ function App(): React.JSX.Element {
           >
             <Flame size={14} /> Fire Fighting
           </button>
+          <button
+            data-testid="discipline-plumbing"
+            onClick={() => setDiscipline('plumbing')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+              isPlumbing ? 'bg-cyan-700 text-white' : 'text-neutral-400 hover:text-neutral-200'
+            }`}
+          >
+            <Droplets size={14} /> Plumbing
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -112,7 +140,7 @@ function App(): React.JSX.Element {
             <button
               type="button"
               data-testid="new-project"
-              onClick={() => discardOk() && newProject()}
+              onClick={() => (isPlumbing ? plDiscardOk() && newPlumbing() : discardOk() && newProject())}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-blue-400 cursor-pointer"
             >
               <FilePlus size={14} /> New
@@ -122,7 +150,7 @@ function App(): React.JSX.Element {
             type="button"
             data-testid="save-project"
             title="Save project (Ctrl+S, Ctrl+Shift+S = Save as)"
-            onClick={() => void (isFire ? saveFireProject : saveHvac)()}
+            onClick={() => void save()}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
           >
             <Save size={14} /> Save
@@ -131,7 +159,7 @@ function App(): React.JSX.Element {
             type="button"
             data-testid="open-project"
             title="Open project (Ctrl+O)"
-            onClick={() => void (isFire ? openFireProject : openHvac)()}
+            onClick={() => void open()}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
           >
             <FolderOpen size={14} /> Open
@@ -139,7 +167,7 @@ function App(): React.JSX.Element {
         </div>
 
         {/* Global Design Conditions */}
-        {!isFire && (
+        {discipline === 'hvac' && (
         <div className="flex flex-wrap gap-4 text-xs">
           <div className="flex flex-col">
             <span className="text-[9px] font-bold text-neutral-500 uppercase">Project Name</span>
@@ -208,7 +236,11 @@ function App(): React.JSX.Element {
         )}
       </header>
 
-      {isFire ? (
+      {isPlumbing ? (
+        <ErrorBoundary area="Plumbing workspace">
+          <PlumbingWorkspace />
+        </ErrorBoundary>
+      ) : isFire ? (
         <ErrorBoundary area="Fire Fighting workspace">
           <FireWorkspace />
         </ErrorBoundary>

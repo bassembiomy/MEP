@@ -1,0 +1,239 @@
+/** Plumbing project and design types. Plan coordinates are metres, y down, common to all levels. */
+import type { BoundingBox, DxfEntity, DxfLayerInfo } from '../../store/projectStore';
+import type { CadUnit } from '../hvacProject/underlay';
+
+export type CodeId = 'IPC' | 'UPC' | 'SBC' | 'UAE' | 'ECP';
+export type Occupancy = 'residential' | 'hotel' | 'office' | 'hospital' | 'school' | 'mall';
+export type FixtureType =
+  | 'wc' | 'wcv' | 'urinal' | 'lav' | 'shower' | 'bath' | 'bidet' | 'sink' | 'dw' | 'wm' | 'mop' | 'hose' | 'df' | 'fd' | 'heater' | 'gd' | 'rd';
+
+export interface Fixture {
+  id: string;
+  type: FixtureType;
+  x: number;
+  y: number;
+  /** Degrees, clockwise on the screen; 0 = back of the fixture towards the top. */
+  rot: number;
+  /** Shaft chosen by the user; the nearest one when absent. */
+  shaftId?: string;
+}
+
+export interface Shaft { id: string; tag: string; x: number; y: number }
+/** Point that a floor pipe has to pass. */
+export interface GuidePoint { id: string; service: 'water' | 'drain'; x: number; y: number }
+
+export interface PlUnderlay {
+  fileName: string;
+  unit: CadUnit;
+  sure: boolean;
+  entities: DxfEntity[];
+  bbox: BoundingBox;
+  layers: Record<string, DxfLayerInfo>;
+}
+
+export type LevelUse = 'occupied' | 'garage' | 'roof';
+
+export interface PlLevel {
+  id: string;
+  name: string;
+  floorToFloor: number;
+  /** Below the ground floor. */
+  below: boolean;
+  use: LevelUse;
+  /** Number of equal storeys this level stands for. */
+  count: number;
+  /** People on one storey. */
+  people: number;
+  /** Fixtures used by the public (heavier code loads). */
+  publicUse: boolean;
+  /** Garage or roof area of one storey, m2. */
+  areaM2: number;
+  fixtures: Fixture[];
+  guides: GuidePoint[];
+  /** Used while no fixture is placed on the plan. */
+  quantities: Partial<Record<FixtureType, number>>;
+  underlay: PlUnderlay | null;
+}
+
+export interface PlSettings {
+  supply: 'roof-tank' | 'booster';
+  hot: 'local' | 'central' | 'none';
+  drainage: 'single' | 'two-pipe';
+  /** Fixture unit tables of a project on the Egyptian or a UAE code. */
+  tables: 'IPC' | 'UPC';
+  pipe: 'ppr' | 'copper' | 'steel';
+  litresPerPerson: number;
+  storageDays: number;
+  /** Part of the daily demand kept on the roof. */
+  roofShare: number;
+  /** Height of the roof tank floor above the roof, m. */
+  roofTankStand: number;
+  /** Fire water kept in the ground tank, m3. */
+  fireReserveM3: number;
+  fillHours: number;
+  /** Highest static pressure at an outlet, bar. */
+  maxStaticBar: number;
+  coldVelocity: number;
+  hotVelocity: number;
+  coldTemp: number;
+  hotTemp: number;
+  /** Rainfall intensity, mm/h. */
+  rainfall: number;
+  /** Area served by one roof drain and one garage drain, m2. */
+  roofDrainArea: number;
+  garageDrainArea: number;
+  /** Design run-off of the garage levels, L/s. */
+  garageFlow: number;
+  /** Uncovered ramp area that drains to the garage, m2. */
+  rampArea: number;
+  /** Outside ground level and invert of the public sewer, m from ground floor level. */
+  siteLevel: number;
+  sewerInvert: number;
+  /** Fall of the outside drain, %. */
+  sewerSlope: number;
+}
+
+export interface Point { x: number; y: number }
+export interface PlSite {
+  /** In flow order; empty = automatic. */
+  chambers: (Point & { id: string })[];
+  sewer: Point | null;
+  groundTank: Point | null;
+  roofTank: Point | null;
+  sump: Point | null;
+}
+
+export interface PlumbingProject {
+  name: string;
+  number: string;
+  designer: string;
+  location: string;
+  code: CodeId;
+  occupancy: Occupancy;
+  settings: PlSettings;
+  /** Lowest first. */
+  levels: PlLevel[];
+  shafts: Shaft[];
+  site: PlSite;
+}
+
+// ── design results: L/s, bar, m, inches for nominal sizes ──
+
+export interface Storey {
+  index: number;
+  levelId: string;
+  label: string;
+  z: number;
+  ftf: number;
+  below: boolean;
+  use: LevelUse;
+  publicUse: boolean;
+}
+
+export interface CheckItem { status: 'PASS' | 'WARN' | 'FAIL'; title: string; detail: string; ref: string }
+
+export interface PipePick { sizeIn: number; label: string; idMm: number; velocity: number; lossPaPerM: number }
+
+export type PipeService = 'cold' | 'hot' | 'return' | 'drain';
+export interface FloorPipe extends PipePick { service: PipeService; shaftId: string; a: Point; b: Point; length: number; flow: number; units: number; slope: number }
+
+export interface PumpSet { tag: string; service: string; duty: number; standby: number; flowEach: number; headM: number; motorKw: number; vesselL: number }
+
+export interface RiserSegment extends PipePick { from: number; to: number; length: number; units: number; flow: number; storey: number }
+export interface Riser { service: 'cold' | 'hot'; shaftTag: string; segments: RiserSegment[] }
+
+export interface StoreyPressure { storey: number; staticBar: number; residualBar: number; needBar: number; prv: boolean }
+
+export interface HeaterPlant { tag: string; storageL: number; powerKw: number; recoveryLph: number; pump: PumpSet; returnLabel: string }
+
+export interface PressureZone {
+  tag: string;
+  kind: 'roof-booster' | 'gravity' | 'booster';
+  storeys: number[];
+  units: number;
+  flow: number;
+  main: PipePick;
+  pumps: PumpSet | null;
+  heater: HeaterPlant | null;
+  risers: Riser[];
+  pressures: StoreyPressure[];
+}
+
+export interface Tank { tag: string; volumeM3: number; length: number; width: number; depth: number; compartments: number; overflowIn: number; drainIn: number }
+
+export interface WaterDesign {
+  people: number;
+  dailyL: number;
+  totalUnits: number;
+  peakFlow: number;
+  ground: Tank;
+  roof: Tank | null;
+  transfer: PumpSet | null;
+  transferMain: PipePick | null;
+  zones: PressureZone[];
+  localHeaters: { type: string; litres: number; kw: number; qty: number }[];
+}
+
+export interface Stack {
+  tag: string;
+  kind: 'soil' | 'waste' | 'combined';
+  shaftTag: string;
+  loads: { storey: number; units: number }[];
+  units: number;
+  sizeIn: number;
+  ventIn: number;
+  height: number;
+  baseIn: number;
+}
+
+export interface SumpPit {
+  tag: string;
+  kind: 'garage' | 'sewage';
+  inflow: number;
+  effectiveL: number;
+  length: number;
+  width: number;
+  depth: number;
+  inletDepth: number;
+  pumps: PumpSet;
+  dischargeIn: number;
+  dischargeVelocity: number;
+  floorZ: number;
+}
+
+export interface Interceptor { tag: string; volumeM3: number; length: number; width: number; depth: number; sandTrap: string }
+
+export interface Chamber extends Point {
+  tag: string;
+  ground: number;
+  /** Invert out. */
+  invert: number;
+  depth: number;
+  size: string;
+  units: number;
+  /** Pipe to the next chamber or the sewer. */
+  next: { length: number; sizeIn: number; slope: number; velocity: number; invertEnd: number };
+}
+
+export interface DrainageDesign {
+  stacks: Stack[];
+  totalUnits: number;
+  storm: { areaM2: number; flow: number; leaders: number; leaderIn: number; drains: number; horizontalIn: number } | null;
+  garage: { areaM2: number; drains: number; flow: number } | null;
+  interceptor: Interceptor | null;
+  sumps: SumpPit[];
+  chambers: Chamber[];
+}
+
+export interface CalcRow { item: string; basis: string; value: string }
+export interface CalcSection { title: string; rows: CalcRow[] }
+
+export interface PlumbingDesign {
+  storeys: Storey[];
+  water: WaterDesign;
+  drainage: DrainageDesign;
+  /** Per level id. */
+  floorPipes: Record<string, FloorPipe[]>;
+  checks: CheckItem[];
+  calc: CalcSection[];
+}

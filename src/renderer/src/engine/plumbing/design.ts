@@ -1,0 +1,160 @@
+/** Complete plumbing design of a project: results, checks and the calculation report rows. */
+import { CODES, FIXTURES, LITRES, branchDrainIn, clause, codeBasis, minSlope, tableSet } from './codes';
+import { designDrainage } from './drainage';
+import { countsOf, floorPipes, storeysOf } from './floors';
+import { BAR_PER_M, PIPE_NAMES, drainLabel } from './pipes';
+import type { CalcSection, CheckItem, DrainageDesign, FixtureType, FloorPipe, PlumbingDesign, PlumbingProject, PumpSet, Storey, WaterDesign } from './plTypes';
+import { designWater } from './water';
+
+export function designPlumbing(p: PlumbingProject): PlumbingDesign {
+  const storeys = storeysOf(p);
+  const pipes: Record<string, FloorPipe[]> = Object.fromEntries(p.levels.map((l) => [l.id, floorPipes(p, l)]));
+  const water = designWater(p, storeys, pipes);
+  const drainage = designDrainage(p, storeys);
+  return { storeys, water, drainage, floorPipes: pipes, checks: checksOf(p, storeys, pipes, water, drainage), calc: calcOf(p, storeys, water, drainage) };
+}
+
+export const range = (d: Pick<PlumbingDesign, 'storeys'>, list: readonly number[]): string => {
+  if (list.length === 0) return '-';
+  const a = d.storeys[Math.min(...list)].label;
+  const b = d.storeys[Math.max(...list)].label;
+  return a === b ? a : `${a} to ${b}`;
+};
+export const pumpText = (q: PumpSet): string => `${q.duty} duty + ${q.standby} standby, ${q.flowEach.toFixed(2)} L/s at ${q.headM.toFixed(0)} m, ${q.motorKw} kW each`;
+export const roofTankFloor = (p: PlumbingProject, storeys: Storey[]): number => {
+  const r = storeys[storeys.length - 1];
+  return r ? (r.use === 'roof' ? r.z : r.z + r.ftf) + p.settings.roofTankStand : 0;
+};
+
+function checksOf(p: PlumbingProject, storeys: Storey[], pipes: Record<string, FloorPipe[]>, w: WaterDesign, d: DrainageDesign): CheckItem[] {
+  const s = p.settings;
+  const set = tableSet(p.code, s);
+  const out: CheckItem[] = [];
+  const add = (status: CheckItem['status'], title: string, detail: string, ref = ''): void => void out.push({ status, title, detail, ref });
+  const ref = (k: Parameters<typeof clause>[2]): string => clause(p.code, s, k);
+  if (CODES[p.code].note) add('WARN', 'Code tables', CODES[p.code].note, codeBasis(p.code, s));
+  if (w.people === 0 && w.totalUnits > 0) add('FAIL', 'Population', 'Enter the number of people on each level. The tanks are sized from it.');
+  const all = w.zones.flatMap((z) => z.pressures.map((q) => ({ ...q, zone: z })));
+  const prv = all.filter((q) => q.prv);
+  if (all.length) {
+    const max = all.reduce((a, q) => (q.staticBar > a.staticBar ? q : a));
+    if (prv.length) add('WARN', 'Pressure reducing valves', `Needed at ${range({ storeys }, prv.map((q) => q.storey))}: the static pressure is ${max.staticBar.toFixed(1)} bar. One storey cannot be split into two zones.`, ref('pressure'));
+    else add('PASS', 'No pressure reducing valves', `${w.zones.length} pressure zone(s). Highest static pressure ${max.staticBar.toFixed(1)} bar at ${storeys[max.storey].label}, limit ${s.maxStaticBar} bar.`, ref('pressure'));
+    const low = all.filter((q) => q.residualBar < q.needBar - 1e-6);
+    const worst = all.reduce((a, q) => (q.residualBar - q.needBar < a.residualBar - a.needBar ? q : a));
+    if (low.length) add('FAIL', 'Flow pressure', `Too low at ${range({ storeys }, low.map((q) => q.storey))}: ${worst.residualBar.toFixed(2)} bar, ${worst.needBar.toFixed(2)} bar needed. Place the shaft nearer to the fixtures or add a guide point.`, ref('flowPressure'));
+    else add('PASS', 'Flow pressure', `Lowest margin at ${storeys[worst.storey].label}: ${worst.residualBar.toFixed(2)} bar, ${worst.needBar.toFixed(2)} bar needed.`, ref('flowPressure'));
+  }
+  if (s.maxStaticBar > 5.52) add('FAIL', 'Static pressure limit', `The limit is set to ${s.maxStaticBar} bar. The code limit is 5.5 bar (80 psi).`, ref('pressure'));
+  const water = [...Object.values(pipes).flat().filter((q) => q.service !== 'drain').map((q) => ({ v: q.velocity, max: q.service === 'hot' ? s.hotVelocity : s.coldVelocity })), ...w.zones.flatMap((z) => z.risers.flatMap((r) => r.segments.map((q) => ({ v: q.velocity, max: r.service === 'hot' ? s.hotVelocity : s.coldVelocity }))))];
+  if (water.length) {
+    const fast = water.filter((q) => q.v > q.max + 1e-6);
+    if (fast.length) add('FAIL', 'Water velocity', `${fast.length} pipe(s) above the design velocity, up to ${Math.max(...fast.map((q) => q.v)).toFixed(1)} m/s. Choose a pipe material with larger sizes or add a shaft.`);
+    else add('PASS', 'Water velocity', `Highest ${Math.max(...water.map((q) => q.v)).toFixed(1)} m/s.`);
+  }
+  const high = w.zones.filter((z) => z.pumps && z.pumps.headM * BAR_PER_M > (s.pipe === 'steel' ? 16 : 10));
+  if (high.length) add('WARN', 'Pipe pressure class', `The riser of ${high.map((z) => z.tag).join(', ')} works above 10 bar at its foot. Use steel or a higher pressure class for the express part.`);
+  // capacities of the tables
+  const tooMuch = Object.values(pipes).flat().filter((q) => q.service === 'drain' && branchDrainIn(q.units, 1.5, set) === null);
+  if (tooMuch.length) add('FAIL', 'Floor drainage', 'A floor drain carries more fixture units than the largest pipe of the table. Add a shaft.', ref('stack'));
+  if (d.stacks.length) add('PASS', 'Drainage stacks', `${d.stacks.length} stack(s), ${drainLabel(Math.max(...d.stacks.map((q) => q.sizeIn)))} largest, vented through the roof.`, ref('stack'));
+  const tall = d.stacks.filter((q) => q.loads.length > 10);
+  if (tall.length) add('PASS', 'Relief vents', `Connect the vent stack to the soil stack at every tenth storey, counted from the top (${tall.map((q) => q.tag).join(', ')}).`, ref('relief'));
+  // drains without fall room below the slab: branch longer than 12 m needs more than 0.24 m
+  const long = Math.max(0, ...p.levels.flatMap((l) => pipes[l.id].filter((q) => q.service === 'drain').map((q) => Math.hypot(q.b.x - (p.shafts.find((t) => t.id === q.shaftId)?.x ?? q.b.x), q.b.y - (p.shafts.find((t) => t.id === q.shaftId)?.y ?? q.b.y)))));
+  if (long > 10) add('WARN', 'Long floor drain', `A fixture is ${long.toFixed(0)} m from its shaft. The drain falls about ${((long * minSlope(4, set)) / 100).toFixed(2)} m. Add a shaft or check the ceiling height.`, ref('slope'));
+  if (d.chambers.length) {
+    const last = d.chambers[d.chambers.length - 1];
+    const gap = last.next.invertEnd - s.sewerInvert;
+    if (gap < 0) add('FAIL', 'Connection to the sewer', `The last pipe arrives ${(-gap).toFixed(2)} m below the sewer invert. Bring the sewer connection nearer, lower the fall, or pump.`, ref('drain'));
+    else add('PASS', 'Connection to the sewer', `Arrives ${gap.toFixed(2)} m above the sewer invert of ${s.sewerInvert.toFixed(2)} m${gap > 0.6 ? '. Use a drop connection.' : '.'}`, ref('drain'));
+    const slow = d.chambers.filter((c) => c.next.velocity < 0.6);
+    if (slow.length) add('FAIL', 'Self cleansing velocity', `${slow.map((c) => c.tag).join(', ')}: below 0.6 m/s. Increase the fall.`, ref('slope'));
+    const far = d.chambers.filter((c) => c.next.length > 30);
+    if (far.length) add('WARN', 'Distance between chambers', `More than 30 m after ${far.map((c) => c.tag).join(', ')}. Add a chamber.`, ref('cleanout'));
+    const deep = d.chambers.filter((c) => c.depth > 2.5);
+    if (deep.length) add('WARN', 'Deep chambers', `${deep.map((c) => c.tag).join(', ')} deeper than 2.5 m. Check the structure and the access.`);
+  }
+  if (d.garage) add('PASS', 'Garage drainage', `${d.garage.drains} drain(s) through a sand trap and an oil interceptor of ${d.interceptor!.volumeM3.toFixed(1)} m3.`, ref('oil'));
+  for (const q of d.sumps) add(q.dischargeVelocity < 0.6 ? 'WARN' : 'PASS', `${q.kind === 'garage' ? 'Garage sump' : 'Sewage sump'} ${q.tag}`, `${pumpText(q.pumps)}. Discharge ${drainLabel(q.dischargeIn)} at ${q.dischargeVelocity.toFixed(1)} m/s.`, ref('sump'));
+  // placed gear
+  const placed = p.levels.filter((l) => l.fixtures.length);
+  if (placed.length && p.shafts.length === 0) add('FAIL', 'Shafts', 'Place at least one shaft on the plan. Pipes start there.');
+  if (s.hot === 'local') {
+    const no = placed.filter((l) => l.fixtures.some((f) => FIXTURES[f.type].ipc[0][1] > 0) && !l.fixtures.some((f) => f.type === 'heater'));
+    if (no.length) add('WARN', 'Water heaters', `No heater is placed on ${no.map((l) => l.name).join(', ')}. The plan shows no hot water pipes there.`);
+  }
+  const usesHot = s.hot !== 'none' && w.totalUnits > 0;
+  if (usesHot) add('PASS', 'Hot water temperature', 'Fit thermostatic mixing valves at showers and public lavatories, 49 C and 43 C at most.', ref('hot'));
+  return out;
+}
+
+const f = (v: number, n = 1): string => v.toFixed(n);
+
+function calcOf(p: PlumbingProject, storeys: Storey[], w: WaterDesign, d: DrainageDesign): CalcSection[] {
+  const s = p.settings;
+  const ref = (k: Parameters<typeof clause>[2]): string => clause(p.code, s, k);
+  const out: CalcSection[] = [];
+  const sec = (title: string, rows: ([string, string, string] | null)[]): void => {
+    const list = rows.filter((r): r is [string, string, string] => r !== null);
+    if (list.length) out.push({ title, rows: list.map(([item, basis, value]) => ({ item, basis, value })) });
+  };
+  const counts = new Map<FixtureType, number>();
+  for (const st of storeys) for (const [t, n] of Object.entries(countsOf(p.levels.find((l) => l.id === st.levelId)!)) as [FixtureType, number][]) counts.set(t, (counts.get(t) ?? 0) + n);
+  sec('Design basis', [
+    ['Code', 'Project data', codeBasis(p.code, s)],
+    ['Storeys', 'Project data', `${storeys.filter((q) => !q.below).length} above ground, ${storeys.filter((q) => q.below).length} below`],
+    ['Population', 'Sum of the levels', `${w.people} persons`],
+    ['Water use', s.litresPerPerson === LITRES[p.occupancy] ? 'Program default, not a code value' : 'Entered by the designer', `${s.litresPerPerson} L per person a day`],
+    ['Water pipe', 'Hazen-Williams', PIPE_NAMES[s.pipe]]
+  ]);
+  sec('Fixtures', [...counts].filter(([, n]) => n > 0).map(([t, n]) => [FIXTURES[t].label, 'Whole building', String(Math.round(n))]));
+  const roofL = w.roof ? s.roofShare * w.dailyL : 0;
+  sec('Storage tanks', [
+    ['Daily use', `${w.people} persons x ${s.litresPerPerson} L${storeys.some((q) => q.use === 'garage') ? ' + 2 L/m2 garage washing' : ''}`, `${f(w.dailyL / 1000)} m3`],
+    [`Ground tank ${w.ground.tag}`, `${s.storageDays} day(s)${w.roof ? ' less the roof tank' : ''}${s.fireReserveM3 ? ` + ${s.fireReserveM3} m3 fire reserve` : ''}`, `${f(w.ground.volumeM3)} m3: ${f(w.ground.length, 2)} x ${f(w.ground.width, 2)} x ${f(w.ground.depth, 2)} m water, ${w.ground.compartments} compartment(s)`],
+    w.roof ? [`Roof tank ${w.roof.tag}`, `${f(100 * s.roofShare, 0)} % of ${f(w.dailyL / 1000)} m3 = ${f(roofL / 1000)} m3`, `${f(w.roof.volumeM3)} m3: ${f(w.roof.length, 2)} x ${f(w.roof.width, 2)} x ${f(w.roof.depth, 2)} m water, ${w.roof.compartments} compartment(s)`] : null,
+    ['Overflow / drain, ground tank', ref('tank'), `${drainLabel(w.ground.overflowIn)} / ${drainLabel(w.ground.drainIn)}`],
+    w.roof ? ['Overflow / drain, roof tank', ref('tank'), `${drainLabel(w.roof.overflowIn)} / ${drainLabel(w.roof.drainIn)}`] : null,
+    w.transfer ? ['Transfer pumps', `Roof tank filled in ${s.fillHours} h, riser ${w.transferMain!.label}`, pumpText(w.transfer)] : null
+  ]);
+  sec('Water demand', [
+    ['Supply fixture units', ref('wsfu'), f(w.totalUnits)],
+    ['Peak flow, whole building', ref('demand'), `${f(w.peakFlow, 2)} L/s`]
+  ]);
+  for (const z of w.zones) {
+    const st = Math.max(...z.pressures.map((q) => q.staticBar));
+    const rs = Math.min(...z.pressures.map((q) => q.residualBar));
+    sec(`Pressure zone ${z.tag}: ${z.kind === 'gravity' ? 'gravity from the roof tank' : z.kind === 'roof-booster' ? 'roof booster' : 'booster from the ground tank'}`, [
+      ['Storeys', '', range({ storeys }, z.storeys)],
+      ['Demand', `${f(z.units)} fixture units`, `${f(z.flow, 2)} L/s, main ${z.main.label} at ${f(z.main.velocity)} m/s`],
+      ['Highest static pressure', `Limit ${s.maxStaticBar} bar, ${ref('pressure')}`, `${f(st, 2)} bar`],
+      ['Lowest flow pressure', ref('flowPressure'), `${f(rs, 2)} bar`],
+      z.pumps ? ['Booster set', 'Flow = zone demand, head = static + losses + flow pressure', pumpText(z.pumps)] : null,
+      z.pumps ? ['Pressure vessel', '15 starts an hour, 0.5 bar band', `${z.pumps.vesselL} L`] : null,
+      z.heater ? ['Water heater', 'ASHRAE Handbook, HVAC Applications', `${z.heater.storageL} L, ${f(z.heater.powerKw, 0)} kW, ${f(z.heater.recoveryLph, 0)} L/h`] : null,
+      z.heater ? ['Hot water return', '10 W/m heat loss, 5 K drop', `${z.heater.returnLabel}, ${pumpText(z.heater.pump)}`] : null
+    ]);
+  }
+  sec('Local water heaters', w.localHeaters.map((h) => [h.type, `${s.coldTemp} to ${s.hotTemp} C`, `${h.qty} x ${h.litres} L, ${h.kw} kW`]));
+  sec('Drainage stacks', d.stacks.map((q) => [`${q.tag} (${q.kind})`, `${f(q.units)} drainage units, ${ref('stack')}, vent ${ref('vent')}`, `${drainLabel(q.sizeIn)}, vent ${drainLabel(q.ventIn)}, building drain ${drainLabel(q.baseIn)}`]));
+  if (d.storm) sec('Rain water', [
+    ['Flow', `${f(d.storm.areaM2, 0)} m2 x ${s.rainfall} mm/h`, `${f(d.storm.flow, 2)} L/s`],
+    ['Leaders', `${ref('storm')}, one third full`, `${d.storm.leaders} x ${drainLabel(d.storm.leaderIn)}`],
+    ['Collector', `Running full at ${f(Math.max(1, s.sewerSlope))} %`, drainLabel(d.storm.horizontalIn)]
+  ]);
+  if (d.garage && d.interceptor) sec('Garage drainage', [
+    ['Design flow', `${s.garageFlow} L/s washing (designer)${s.rampArea ? ` + ${s.rampArea} m2 ramp rain` : ''}`, `${f(d.garage.flow, 2)} L/s`],
+    ['Drains', `One for ${s.garageDrainArea} m2 (designer)`, String(d.garage.drains)],
+    ['Oil interceptor', `${ref('oil')}, at least 1 min of flow`, `${f(d.interceptor.volumeM3)} m3: ${f(d.interceptor.length)} x ${f(d.interceptor.width)} x ${f(d.interceptor.depth)} m`]
+  ]);
+  for (const q of d.sumps) sec(`${q.kind === 'garage' ? 'Garage sump pit' : 'Sewage sump pit'} ${q.tag}`, [
+    ['Inflow', q.kind === 'garage' ? 'Garage design flow' : 'Demand of the fixtures below the ground floor', `${f(q.inflow, 2)} L/s`],
+    ['Pumps', `${ref('sump')}, 125 % of the inflow`, pumpText(q.pumps)],
+    ['Effective volume', '10 starts an hour, at least 3 min of inflow', `${f(q.effectiveL, 0)} L`],
+    ['Pit', 'Inlet depth + 0.15 + effective + 0.40 m', `${f(q.length)} x ${f(q.width)} x ${f(q.depth, 2)} m`],
+    ['Discharge', '0.6 to 2.4 m/s', `${drainLabel(q.dischargeIn)}, ${f(q.dischargeVelocity)} m/s`]
+  ]);
+  sec('Inspection chambers', d.chambers.map((c) => [c.tag, `${f(c.units, 0)} units, ${ref('drain')}`, `Cover ${f(c.ground, 2)}, invert ${f(c.invert, 2)}, depth ${f(c.depth, 2)} m, ${c.size}; ${drainLabel(c.next.sizeIn)} at ${f(c.next.slope)} %, ${f(c.next.length)} m`]));
+  return out;
+}

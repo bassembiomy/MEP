@@ -1,9 +1,9 @@
 /**
- * Project file I/O (.mepfire, .mephvac). Uses the Electron IPC bridge when available and falls back to a
+ * Project file I/O (.mepfire, .mephvac, .mepplumb). Uses the Electron IPC bridge when available and falls back to a
  * browser download / <input type=file> when the app runs in a plain browser (dev).
  */
-export type ProjectKind = 'fire' | 'hvac'
-const EXTENSION: Record<ProjectKind, string> = { fire: 'mepfire', hvac: 'mephvac' }
+export type ProjectKind = 'fire' | 'hvac' | 'plumbing'
+const EXTENSION: Record<ProjectKind, string> = { fire: 'mepfire', hvac: 'mephvac', plumbing: 'mepplumb' }
 
 export interface SaveResult {
   ok: boolean
@@ -29,7 +29,7 @@ export async function saveProjectFile(
 ): Promise<SaveResult> {
   const api = bridge()
   const ext = EXTENSION[kind]
-  const save = kind === 'hvac' ? api?.saveHvacProject : api?.saveFireProject
+  const save = kind === 'plumbing' ? api?.savePlumbingProject : kind === 'hvac' ? api?.saveHvacProject : api?.saveFireProject
   if (typeof save === 'function') {
     return save({ json, suggestedName, path: path ?? undefined })
   }
@@ -51,7 +51,7 @@ export async function saveProjectFile(
 
 export function openProjectFile(kind: ProjectKind = 'fire'): Promise<OpenResult> {
   const api = bridge()
-  const open = kind === 'hvac' ? api?.openHvacProject : api?.openFireProject
+  const open = kind === 'plumbing' ? api?.openPlumbingProject : kind === 'hvac' ? api?.openHvacProject : api?.openFireProject
   if (typeof open === 'function') return open()
   return new Promise<OpenResult>((resolve) => {
     const input = document.createElement('input')

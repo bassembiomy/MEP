@@ -16,7 +16,10 @@ const api = {
   /** The same for an HVAC project (.mephvac). */
   saveHvacProject: (payload: { json: string; suggestedName: string; path?: string }) =>
     ipcRenderer.invoke('hvac:save-project', payload),
-  openHvacProject: () => ipcRenderer.invoke('hvac:open-project')
+  openHvacProject: () => ipcRenderer.invoke('hvac:open-project'),
+  savePlumbingProject: (payload: { json: string; suggestedName: string; path?: string }) =>
+    ipcRenderer.invoke('plumbing:save-project', payload),
+  openPlumbingProject: () => ipcRenderer.invoke('plumbing:open-project')
 }
 
 if (process.contextIsolated) {

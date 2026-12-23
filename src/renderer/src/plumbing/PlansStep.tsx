@@ -1,0 +1,134 @@
+import React, { useRef, useState } from 'react'
+import { Redo2, Undo2 } from 'lucide-react'
+import { CAD_UNITS, type CadUnit } from '../engine/hvacProject/underlay'
+import { parseDwgBuffer } from '../engine/dwgParser'
+import { parseDxfText } from '../engine/dxfParser'
+import { FIXTURES } from '../engine/plumbing/codes'
+import { FIXTURE_BLOCKS } from '../engine/plumbing/plumbingFile'
+import type { FixtureType } from '../engine/plumbing/plTypes'
+import { type PlTool, usePlumbingStore } from '../store/plumbingStore'
+import { FixtureGlyph } from './FixtureGlyph'
+import { PIPE_COLORS, PlumbingCanvas } from './PlumbingCanvas'
+import { btn, card, input } from './plUi'
+
+const SINGLE: FixtureType[] = ['wc', 'wcv', 'urinal', 'lav', 'shower', 'bath', 'bidet', 'sink', 'dw', 'wm', 'mop', 'hose', 'df', 'fd', 'heater', 'gd', 'rd']
+const same = (a: PlTool, b: PlTool): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+export const PlansStep: React.FC = () => {
+  const s = usePlumbingStore()
+  const { project, activeLevelId, tool, setTool, selection } = s
+  const level = project.levels.find((l) => l.id === activeLevelId)!
+  const file = useRef<HTMLInputElement>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const ground = project.levels.find((l) => !l.below) ?? project.levels[0]
+  const top = project.levels[project.levels.length - 1]
+
+  const load = async (f: File | undefined): Promise<void> => {
+    if (!f) return
+    setBusy(true)
+    setError(null)
+    try {
+      const parsed = f.name.toLowerCase().endsWith('.dwg') ? await parseDwgBuffer(new Uint8Array(await f.arrayBuffer())) : parseDxfText(await f.text())
+      s.importUnderlay(parsed, f.name)
+    } catch (e) {
+      setError(`The file could not be read: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setBusy(false)
+      if (file.current) file.current.value = ''
+    }
+  }
+  const Tool: React.FC<{ t: PlTool; children: React.ReactNode; title?: string }> = ({ t, children, title }) => (
+    <button title={title} aria-pressed={same(tool, t)} onClick={() => setTool(same(tool, t) ? { kind: 'select' } : t)} className={`${btn} ${same(tool, t) ? '!bg-cyan-700 !text-white' : ''}`}>{children}</button>
+  )
+  const picked = level.fixtures.filter((f) => selection.includes(f.id))
+  const head = 'text-[11px] font-bold text-neutral-400 mt-1'
+  const others = project.levels.filter((l) => l.id !== level.id && l.fixtures.length)
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {project.levels.map((l) => (
+          <button key={l.id} onClick={() => s.setActiveLevel(l.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${l.id === level.id ? 'bg-cyan-700 text-white' : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}>
+            {l.name}{l.count > 1 ? ` ×${l.count}` : ''} <span className="font-normal opacity-70">({l.fixtures.length})</span>
+          </button>
+        ))}
+        <span className="flex-1" />
+        {others.length > 0 && level.fixtures.length === 0 && (
+          <select aria-label="Copy layout from" value="" onChange={(e) => s.copyLayout(e.target.value, level.id)} className={input}>
+            <option value="" disabled>Copy layout from…</option>
+            {others.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        )}
+        <button className={btn} aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!s.past.length} onClick={s.undo}><Undo2 size={13} /></button>
+        <button className={btn} aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!s.future.length} onClick={s.redo}><Redo2 size={13} /></button>
+      </div>
+      {error && <div role="alert" className="text-xs rounded-lg px-3 py-2 border border-red-800 text-red-200 bg-red-950/40">{error}</div>}
+      <div className="flex gap-3 items-start">
+        <div className={`${card} !p-3 w-60 shrink-0 flex flex-col gap-2 max-h-[62vh] overflow-y-auto`}>
+          <span className={head}>Floor plan</span>
+          <input ref={file} type="file" accept=".dxf,.dwg" className="hidden" data-testid="pl-plan-file" onChange={(e) => void load(e.target.files?.[0])} />
+          <button className={btn} disabled={busy} onClick={() => file.current?.click()}>{busy ? 'Reading…' : level.underlay ? 'Replace plan (DXF, DWG)' : 'Import plan (DXF, DWG)'}</button>
+          {level.underlay && (
+            <>
+              <span className="text-[11px] text-neutral-400 truncate" title={level.underlay.fileName}>{level.underlay.fileName}, {level.underlay.bbox.maxX - level.underlay.bbox.minX > 0 ? `${(level.underlay.bbox.maxX - level.underlay.bbox.minX).toFixed(1)} × ${(level.underlay.bbox.maxY - level.underlay.bbox.minY).toFixed(1)} m` : ''}</span>
+              <label className="text-[11px] text-neutral-400 flex items-center gap-2">Unit
+                <select aria-label="Plan unit" value={level.underlay.unit} onChange={(e) => s.setUnderlayUnit(e.target.value as CadUnit)} className={`${input} flex-1`}>{CAD_UNITS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}</select>
+              </label>
+              {!level.underlay.sure && <span className="text-[11px] text-amber-300">The file does not give its unit. Check the size above.</span>}
+              <Tool t={{ kind: 'align' }} title="Move the plan so that it lies over the other levels">Align with other levels</Tool>
+              <details className="text-[11px] text-neutral-400"><summary className="cursor-pointer">Layers</summary>
+                {Object.values(level.underlay.layers).map((l) => (
+                  <label key={l.name} className="flex gap-2 items-center"><input type="checkbox" checked={l.visible} onChange={(e) => s.updateLevel(level.id, { underlay: { ...level.underlay!, layers: { ...level.underlay!.layers, [l.name]: { ...l, visible: e.target.checked } } } })} /><span className="truncate">{l.name}</span></label>
+                ))}
+              </details>
+            </>
+          )}
+          <span className={head}>Groups</span>
+          <div className="grid grid-cols-2 gap-1.5">{FIXTURE_BLOCKS.map((b) => <Tool key={b.id} t={{ kind: 'block', id: b.id }}>{b.label}</Tool>)}</div>
+          <span className={head}>Fixtures</span>
+          <div className="grid grid-cols-4 gap-1.5">
+            {SINGLE.map((t) => (
+              <Tool key={t} t={{ kind: 'fixture', type: t }} title={FIXTURES[t].label}>
+                <span className="flex flex-col items-center w-full gap-0.5">
+                  <svg width={26} height={26} viewBox={`${-Math.max(FIXTURES[t].w, FIXTURES[t].d) * 0.62} ${-Math.max(FIXTURES[t].w, FIXTURES[t].d) * 0.62} ${Math.max(FIXTURES[t].w, FIXTURES[t].d) * 1.24} ${Math.max(FIXTURES[t].w, FIXTURES[t].d) * 1.24}`} stroke="currentColor" fill="none" strokeWidth={Math.max(FIXTURES[t].w, FIXTURES[t].d) * 0.05}><FixtureGlyph type={t} /></svg>
+                  <span className="text-[10px]">{FIXTURES[t].tag}</span>
+                </span>
+              </Tool>
+            ))}
+          </div>
+          <span className={head}>Pipes</span>
+          <Tool t={{ kind: 'shaft' }}>Shaft</Tool>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Tool t={{ kind: 'guide-water' }} title="Point that the water pipes must pass">Water route</Tool>
+            <Tool t={{ kind: 'guide-drain' }} title="Point that the drains must pass">Drain route</Tool>
+          </div>
+          <span className={head}>Site and plant</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {level.id === ground.id && <><Tool t={{ kind: 'chamber' }}>Chamber</Tool><Tool t={{ kind: 'sewer' }}>Sewer</Tool></>}
+            {level.id === project.levels[0].id && <><Tool t={{ kind: 'groundTank' }}>Tank room</Tool><Tool t={{ kind: 'sump' }}>Sump pit</Tool></>}
+            {level.id === top.id && <Tool t={{ kind: 'roofTank' }}>Roof tank</Tool>}
+          </div>
+          {project.site.chambers.length > 0 && level.id === ground.id && <button className={btn} onClick={() => s.setSite({ chambers: [] })}>Arrange chambers automatically</button>}
+        </div>
+        <div className="flex-1 min-w-0 flex flex-col gap-2">
+          <PlumbingCanvas />
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-neutral-400 min-h-8">
+            {([['cold', 'Cold water'], ['hot', 'Hot water'], ['drain', 'Drainage']] as const).map(([k, t]) => <span key={k} className="flex items-center gap-1.5"><span className="w-5 h-1 rounded" style={{ background: PIPE_COLORS[k] }} />{t}</span>)}
+            <span className="flex-1" />
+            {selection.length > 0 && <span>{selection.length} selected</span>}
+            {picked.length > 0 && project.shafts.length > 1 && (
+              <label className="flex items-center gap-1.5">Shaft
+                <select aria-label="Shaft of the selection" value={picked.every((f) => f.shaftId === picked[0].shaftId) ? picked[0].shaftId ?? '' : ''} onChange={(e) => s.updateLevel(level.id, { fixtures: level.fixtures.map((f) => (selection.includes(f.id) ? { ...f, shaftId: e.target.value || undefined } : f)) })} className={input}>
+                  <option value="">Nearest</option>{project.shafts.map((q) => <option key={q.id} value={q.id}>{q.tag}</option>)}
+                </select>
+              </label>
+            )}
+            {selection.length > 0 && <button className={btn} onClick={s.removeSelected}>Delete</button>}
+          </div>
+        </div>
+      </div>
+      {project.shafts.length === 0 && level.fixtures.length > 0 && <div className="text-xs rounded-lg px-3 py-2 border border-amber-800 text-amber-200 bg-amber-950/30">Place a shaft. The pipes are drawn from it to the fixtures.</div>}
+    </div>
+  )
+}
