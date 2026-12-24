@@ -2,6 +2,12 @@ import React, { useState } from 'react'
 import { Check, Copy, Plus, Trash2 } from 'lucide-react'
 import { allLevels, useProjectStore } from '../store/projectStore'
 import { unitsOf } from '../engine/hvacDrawing/tags'
+import { DEFAULT_U_VALUES } from '../engine/knowledgeBase'
+import { U_SI_PER_IP } from '../engine/units'
+import type { Mass } from '../engine/loadCalc'
+import type { ProjectMetadata } from '../store/projectStore'
+
+const positive = (v: string): number | undefined => (parseFloat(v) > 0 ? parseFloat(v) : undefined)
 
 const input = 'bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1.5 text-xs text-neutral-200 focus:border-blue-600 focus:outline-none'
 
@@ -14,6 +20,8 @@ export const HvacProjectBar: React.FC = () => {
   const open = rooms.filter((z) => unitsOf(z).length === 0).length
   const active = levels.find((l) => l.id === s.activeLevelId)!
   const { project, setProject } = s
+  const metric = project.units === 'metric'
+  const setBuilding = (b: NonNullable<ProjectMetadata['building']>): void => setProject({ building: { ...project.building, ...b } })
 
   const steps: { title: string; info: string; done: boolean; go: () => void }[] = [
     { title: 'Project data', info: project.outdoorWb === undefined ? 'Wet bulb not entered' : project.location || 'Location not entered', done: project.outdoorWb !== undefined && !!project.location, go: () => setShowInfo(!showInfo) },
@@ -47,6 +55,31 @@ export const HvacProjectBar: React.FC = () => {
           <label className="flex flex-col gap-1">
             Latitude, degrees north
             <input type="number" min={0} max={65} placeholder="30" value={project.latitude ?? ''} onChange={(e) => setProject({ latitude: e.target.value === '' ? undefined : Math.min(65, Math.max(0, parseFloat(e.target.value) || 0)) })} className={`${input} w-28`} />
+          </label>
+          {([['uWall', 'Wall U', DEFAULT_U_VALUES.wall], ['uRoof', 'Roof U', DEFAULT_U_VALUES.roof], ['uGlass', 'Glass U', DEFAULT_U_VALUES.glass]] as const).map(([k, title, ip]) => (
+            <label key={k} className="flex flex-col gap-1">
+              {title}, {metric ? 'W/m²·K' : 'Btu/h·ft²·°F'}
+              <input type="number" min={0.01} step={0.05} placeholder={(ip * (metric ? U_SI_PER_IP : 1)).toFixed(2)} value={project.building?.[k] ?? ''} onChange={(e) => setBuilding({ [k]: positive(e.target.value) })} className={`${input} w-24`} />
+            </label>
+          ))}
+          <label className="flex flex-col gap-1">
+            Daily range, {metric ? '°C' : '°F'}
+            <input type="number" min={1} step={0.5} placeholder={metric ? '11.1' : '20'} value={project.building?.dailyRange ?? ''} onChange={(e) => setBuilding({ dailyRange: positive(e.target.value) })} className={`${input} w-24`} />
+          </label>
+          <label className="flex flex-col gap-1">
+            Walls and roof
+            <select value={project.building?.mass ?? 'medium'} onChange={(e) => setBuilding({ mass: e.target.value as Mass })} className={`${input} w-28`}>
+              <option value="light">Light</option>
+              <option value="medium">Medium</option>
+              <option value="heavy">Heavy</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            Outside colour
+            <select value={project.building?.finish ?? 'dark'} onChange={(e) => setBuilding({ finish: e.target.value as 'dark' | 'light' })} className={`${input} w-28`}>
+              <option value="dark">Dark / dusty</option>
+              <option value="light">Light, kept clean</option>
+            </select>
           </label>
           <span className="self-end pb-2">Design temperatures and humidity are at the top of the window.</span>
         </div>

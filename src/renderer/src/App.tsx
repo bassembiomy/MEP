@@ -8,6 +8,7 @@ import { SystemComparisonTable } from './panels/SystemComparisonTable';
 import { LoadSummaryPanel } from './panels/LoadSummaryPanel';
 import { RoomsPanel } from './panels/RoomsPanel';
 import { HvacProjectBar } from './components/HvacProjectBar';
+import { CostPanel } from './panels/CostPanel';
 import { HvacDrawingsPanel } from './panels/HvacDrawingsPanel';
 import { AirDistributionSchedulePanel } from './panels/AirDistributionSchedulePanel';
 import { useProjectStore } from './store/projectStore';
@@ -18,7 +19,7 @@ import { FireWorkspace } from './fire/FireWorkspace';
 import { usePlumbingStore } from './store/plumbingStore';
 import { PlumbingWorkspace } from './plumbing/PlumbingWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Droplets, Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler, FilePlus, LayoutList } from 'lucide-react';
+import { Droplets, Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler, FilePlus, LayoutList, Coins } from 'lucide-react';
 
 function App(): React.JSX.Element {
   const { project, setProject, activeTab, setActiveTab, dirty: hvacDirty, fileError: hvacError, saveProject: saveHvac, openProject, newProject } = useProjectStore();
@@ -346,6 +347,17 @@ function App(): React.JSX.Element {
               <Ruler size={14} />
               Drawing Sheets (DXF / DWG)
             </button>
+            <button
+              onClick={() => setActiveTab('cost')}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'cost'
+                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-500/20'
+                  : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200 hover:bg-neutral-850'
+              }`}
+            >
+              <Coins size={14} />
+              Cost and Prices
+            </button>
           </div>
 
           {/* Lower Workspace Content Panels */}
@@ -355,6 +367,7 @@ function App(): React.JSX.Element {
           {activeTab === 'schedule' && <LoadSummaryPanel />}
           {activeTab === 'rooms' && <RoomsPanel />}
           {activeTab === 'drawings' && <HvacDrawingsPanel />}
+          {activeTab === 'cost' && <CostPanel />}
           {activeTab === 'air-distribution' && <AirDistributionSchedulePanel />}
         </div>
 

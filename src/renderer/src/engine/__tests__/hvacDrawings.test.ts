@@ -34,8 +34,8 @@ check('unit tags are unique', new Set([...unitTags(designed).values()].flat()).s
 
 const hall = { ...zones[0], id: 'hall', name: 'Hall', points: [0, 0, 24, 0, 24, 12, 0, 12].map((v) => Math.round(v * project.scale)), occupants: 150 };
 const hallDesign = designAirDistributionForZone(hall, project).payload;
-const foot = 0.3048 * project.scale;
-const onUnit = hallDesign.diffusers.filter((q) => q.type === 'return' && (hallDesign.unitPositions ?? []).some((u) => Math.abs(u.x - q.x) < 3.5 * foot && Math.abs(u.y - q.y) < 3.5 * foot));
+const foot = 0.3048 * project.scale; // half a pixel below: positions are rounded to whole pixels
+const onUnit = hallDesign.diffusers.filter((q) => q.type === 'return' && (hallDesign.unitPositions ?? []).some((u) => Math.abs(u.x - q.x) < 3.5 * foot - 0.5 && Math.abs(u.y - q.y) < 3.5 * foot - 0.5));
 check('return grilles keep clear of the units', (hallDesign.unitPositions ?? []).length > 1 && onUnit.length === 0, JSON.stringify(onUnit));
 
 // an L-shaped room: the service zones reach past it, the terminals must not

@@ -10,6 +10,8 @@ export const FT_PER_M = 3.28084;
 export const FT2_PER_M2 = FT_PER_M * FT_PER_M;
 export const CFM_PER_LPS = 2.11888;
 export const BTUH_PER_W = 3.412142;
+/** W/m²·K in one Btu/h·ft²·°F. */
+export const U_SI_PER_IP = 5.678263;
 /** Default drawing scale: 10 px per foot in both unit systems. */
 export const DEFAULT_PX_PER_FT = 10;
 
@@ -41,6 +43,12 @@ export function convertZoneToUnits(zone: Zone, to: UnitSystem): Zone {
   };
 }
 
+function convertBuilding(b: NonNullable<ProjectMetadata['building']>, to: UnitSystem): ProjectMetadata['building'] {
+  const u = to === 'metric' ? U_SI_PER_IP : 1 / U_SI_PER_IP;
+  const conv = (v: number | undefined, f: number, digits: number): number | undefined => (v === undefined ? undefined : round(v * f, digits));
+  return { ...b, uWall: conv(b.uWall, u, 4), uRoof: conv(b.uRoof, u, 4), uGlass: conv(b.uGlass, u, 4), dailyRange: conv(b.dailyRange, to === 'metric' ? 1 / 1.8 : 1.8, 1) };
+}
+
 /** Project fields after a unit change. The drawing scale is converted, so the geometry keeps its real size. */
 export function convertProjectToUnits(project: ProjectMetadata, to: UnitSystem): Partial<ProjectMetadata> {
   if (project.units === to) return {};
@@ -50,6 +58,7 @@ export function convertProjectToUnits(project: ProjectMetadata, to: UnitSystem):
     outdoorDb: round(t(project.outdoorDb), 1),
     indoorDb: round(t(project.indoorDb), 1),
     ...(project.outdoorWb !== undefined ? { outdoorWb: round(t(project.outdoorWb), 1) } : {}),
+    ...(project.building ? { building: convertBuilding(project.building, to) } : {}),
     scale: round(to === 'metric' ? project.scale * FT_PER_M : project.scale / FT_PER_M, 4)
   };
 }

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { PricingSettings } from '../engine/pricing/estimate';
 import { calculateZoneLoad } from '../engine/loadCalc';
 import { DEFAULT_PX_PER_FT, FT_PER_M, convertProjectToUnits, convertZoneToUnits, pixelsPerFoot } from '../engine/units';
 import { generateSystemCandidates, DEFAULT_OPTIMIZATION_WEIGHTS } from '../engine/systemDesigner';
@@ -178,6 +179,10 @@ export interface ProjectMetadata {
   indoorRh?: number;
   /** Degrees north; default 30 (Cairo). */
   latitude?: number;
+  /** Construction for the cooling load, project units (W/m²·K and K, or Btu/h·ft²·°F and °F). */
+  building?: { uWall?: number; uRoof?: number; uGlass?: number; dailyRange?: number; mass?: 'light' | 'medium' | 'heavy'; finish?: 'dark' | 'light' };
+  /** Prices and percentages of the cost estimate. */
+  pricing?: PricingSettings;
 }
 
 interface ProjectState {
@@ -204,7 +209,7 @@ interface ProjectState {
   } | null;
   selectedSystemTypes: string[];
   optimizationWeights: OptimizationWeights;
-  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms';
+  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost';
   activePreview: DeploymentPreview | null;
   undoStack: WorkspaceSnapshot[];
   redoStack: WorkspaceSnapshot[];
@@ -246,7 +251,7 @@ interface ProjectState {
   setLoadedCatalogs: (catalogs: { decorative: { highWall: any[]; cassette: any[] } | null; ducted: any[] | null; errors?: string[] } | null) => void;
   setSelectedSystemTypes: (types: string[]) => void;
   setOptimizationWeights: (weights: Partial<OptimizationWeights>) => void;
-  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms') => void;
+  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost') => void;
   setPreview: (preview: DeploymentPreview | null) => void;
   applyCandidateTransaction: (candidate: SystemDesignCandidate) => { success: boolean; error?: string };
   /** Undo step back to `zones`, the rooms before a change that is already made. */
@@ -507,7 +512,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   newProject: () => {
-    set((state) => ({ ...enter([emptyLevel(newId('level'), 'Ground Floor', 0)], `level-${lastId}`), project: { ...state.project, name: 'New Project', number: '', designer: '', location: '', outdoorWb: undefined, indoorRh: undefined, latitude: undefined }, filePath: null, fileError: null }));
+    set((state) => ({ ...enter([emptyLevel(newId('level'), 'Ground Floor', 0)], `level-${lastId}`), project: { ...state.project, name: 'New Project', number: '', designer: '', location: '', outdoorWb: undefined, indoorRh: undefined, latitude: undefined, building: undefined }, filePath: null, fileError: null }));
     set({ dirty: false });
   },
 

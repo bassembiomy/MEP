@@ -1,7 +1,7 @@
 import type { Zone, ProjectMetadata } from '../store/projectStore';
 import { ASHRAE_SPACE_TYPES, DEFAULT_U_VALUES } from './knowledgeBase';
 import { calculatePolygonArea, calculatePolygonPerimeter } from './geometry';
-import { BTUH_PER_W, CFM_PER_LPS, FT2_PER_M2, FT_PER_M, cToF, pixelsPerFoot, type UnitSystem } from './units';
+import { BTUH_PER_W, CFM_PER_LPS, FT2_PER_M2, FT_PER_M, cToF, pixelsPerFoot, U_SI_PER_IP, type UnitSystem } from './units';
 
 export type Side = 'north' | 'east' | 'south' | 'west';
 export const SIDES: readonly Side[] = ['north', 'east', 'south', 'west'];
@@ -39,8 +39,14 @@ const DEFAULT_LATITUDE = 30;
 const COIL_DELTA_T_F = 20;
 const DEFAULT_HUMIDITY_DIFFERENCE = 0.005; // lb/lb
 
+interface Sky {
+  a: number;
+  b: number;
+  c: number;
+  decl: number;
+}
 /** ASHRAE clear-sky model, 21st of the month: apparent irradiance A (Btu/h·ft²), extinction B, diffuse factor C, declination. */
-const CLEAR_SKY: readonly { a: number; b: number; c: number; decl: number }[] = [
+const CLEAR_SKY: readonly Sky[] = [
   { a: 345, b: 0.205, c: 0.134, decl: 23.45 }, // June
   { a: 344, b: 0.207, c: 0.136, decl: 20.6 }, // July
   { a: 351, b: 0.201, c: 0.122, decl: 12.3 }, // August
@@ -50,33 +56,88 @@ const CLEAR_SKY: readonly { a: number; b: number; c: number; decl: number }[] = 
 const AZIMUTH: Record<Side, number> = { south: 0, west: 90, north: 180, east: -90 };
 const RAD = Math.PI / 180;
 
+type Face = Side | 'roof';
+
+/** Total clear-sky irradiation on a face at a solar hour, Btu/h·ft². */
+function irradiation(face: Face, m: Sky, hour: number, latitude: number): number {
+  const lat = latitude * RAD;
+  const h = (hour - 12) * 15 * RAD;
+  const d = m.decl * RAD;
+  const sinB = Math.cos(lat) * Math.cos(d) * Math.cos(h) + Math.sin(lat) * Math.sin(d);
+  if (sinB <= 0.02) return 0;
+  const dn = m.a * Math.exp(-m.b / sinB);
+  if (face === 'roof') return dn * (sinB + m.c);
+  const cosB = Math.sqrt(1 - sinB * sinB);
+  const cosAz = Math.min(1, Math.max(-1, (sinB * Math.sin(lat) - Math.sin(d)) / (cosB * Math.cos(lat))));
+  const az = Math.acos(cosAz) * (h < 0 ? -1 : 1);
+  const cosT = cosB * Math.cos(az - AZIMUTH[face] * RAD);
+  const y = cosT > -0.2 ? 0.55 + 0.437 * cosT + 0.313 * cosT * cosT : 0.45;
+  const ground = (dn * (m.c + sinB) * 0.2) / 2;
+  return dn * Math.max(0, cosT) + m.c * y * dn + ground;
+}
+
 /**
  * Largest total solar irradiation on vertical glass, with all sides taken at the same hour (June to September).
  * `areas` are glass areas in ft²; `incident` is in Btu/h before the SHGC.
  */
 export function peakSolar(areas: Partial<Record<Side, number>>, latitude = DEFAULT_LATITUDE): { incident: number; month: number; hour: number } {
   let best = { incident: 0, month: 6, hour: 12 };
-  const lat = latitude * RAD;
   CLEAR_SKY.forEach((m, mi) => {
     for (let hour = 6; hour <= 18; hour += 0.5) {
-      const h = (hour - 12) * 15 * RAD;
-      const d = m.decl * RAD;
-      const sinB = Math.cos(lat) * Math.cos(d) * Math.cos(h) + Math.sin(lat) * Math.sin(d);
-      if (sinB <= 0.02) continue;
-      const cosB = Math.sqrt(1 - sinB * sinB);
-      const cosAz = Math.min(1, Math.max(-1, (sinB * Math.sin(lat) - Math.sin(d)) / (cosB * Math.cos(lat))));
-      const az = Math.acos(cosAz) * (h < 0 ? -1 : 1);
-      const dn = m.a * Math.exp(-m.b / sinB);
       let sum = 0;
-      for (const side of SIDES) {
-        const A = areas[side] ?? 0;
-        if (A <= 0) continue;
-        const cosT = cosB * Math.cos(az - AZIMUTH[side] * RAD);
-        const y = cosT > -0.2 ? 0.55 + 0.437 * cosT + 0.313 * cosT * cosT : 0.45;
-        const ground = (dn * (m.c + sinB) * 0.2) / 2;
-        sum += A * (dn * Math.max(0, cosT) + m.c * y * dn + ground);
-      }
+      for (const side of SIDES) if ((areas[side] ?? 0) > 0) sum += areas[side]! * irradiation(side, m, hour, latitude);
       if (sum > best.incident) best = { incident: sum, month: 6 + mi, hour };
+    }
+  });
+  return best;
+}
+
+/** Share of the daily range below the design dry bulb at hours 1 to 24 (ASHRAE Fundamentals). */
+const RANGE_SHARE = [0.87, 0.92, 0.96, 0.99, 1, 0.98, 0.93, 0.84, 0.71, 0.56, 0.39, 0.23, 0.11, 0.03, 0, 0.03, 0.1, 0.21, 0.34, 0.47, 0.58, 0.68, 0.76, 0.82];
+export type Mass = 'light' | 'medium' | 'heavy';
+/** Decrement factor and time lag (h) of the wall and roof. Program values; heavy is set against the CLTD of roof 13 (ASHRAE 1997) in referenceProjects.test.ts. */
+const MASS: Record<Mass, { decrement: number; lag: number }> = { light: { decrement: 0.9, lag: 2 }, medium: { decrement: 0.6, lag: 5 }, heavy: { decrement: 0.35, lag: 6 } };
+/** Solar absorptance / outside film, h·ft²·°F/Btu: dark 0.30, light 0.15 (ASHRAE). */
+const FILM = { dark: 0.3, light: 0.15 };
+/** Long-wave loss of a horizontal surface to the sky, °F (ASHRAE). */
+const SKY_LOSS = 7;
+const DEFAULT_RANGE_F = 20;
+
+/**
+ * Total equivalent temperature difference of a sunlit wall or roof, °F (ASHRAE TETD method): the daily mean sol-air
+ * difference plus the decremented swing one time lag earlier. Index is the solar hour 0 to 23.
+ */
+function equivalentDifference(face: Face, m: Sky, o: { outdoorF: number; indoorF: number; rangeF: number; latitude: number; mass: Mass; film: number }): number[] {
+  const air = Array.from({ length: 24 }, (_, h) => o.outdoorF - RANGE_SHARE[(h + 23) % 24] * o.rangeF + o.film * irradiation(face, m, h, o.latitude) - (face === 'roof' ? SKY_LOSS : 0));
+  const mean = air.reduce((a, b) => a + b, 0) / 24;
+  const { decrement, lag } = MASS[o.mass];
+  return air.map((_, h) => mean - o.indoorF + decrement * (air[(h - lag + 24) % 24] - mean));
+}
+
+/** Largest hourly sum of solar through glass and conduction through sunlit walls and roof, Btu/h (June to September). */
+export function peakEnvelope(
+  o: { glass: Partial<Record<Side, number>>; walls: Partial<Record<Side, number>>; roof: number; shgc: number; uWall: number; uRoof: number } & Omit<Parameters<typeof equivalentDifference>[2], 'film'> & { finish: keyof typeof FILM }
+): { solar: number; walls: number; roof: number; month: number; hour: number } {
+  let best = { solar: 0, walls: 0, roof: 0, month: 7, hour: 15 };
+  let top = -Infinity;
+  const wallFaces = SIDES.filter((x) => (o.walls[x] ?? 0) > 0);
+  const glassFaces = SIDES.filter((x) => (o.glass[x] ?? 0) > 0);
+  if (wallFaces.length + glassFaces.length === 0 && o.roof <= 0) return best;
+  const at = { ...o, film: FILM[o.finish] };
+  CLEAR_SKY.forEach((m, mi) => {
+    const wall = wallFaces.map((x) => equivalentDifference(x, m, at).map((t) => t * o.uWall * o.walls[x]!));
+    const top1 = o.roof > 0 ? equivalentDifference('roof', m, at).map((t) => t * o.uRoof * o.roof) : null;
+    for (let hour = 6; hour <= 20; hour += 0.5) {
+      const h0 = Math.floor(hour);
+      const f = hour - h0;
+      const read = (row: number[]): number => row[h0] * (1 - f) + row[(h0 + 1) % 24] * f;
+      const solar = glassFaces.reduce((a, x) => a + o.glass[x]! * irradiation(x, m, hour, o.latitude), 0) * o.shgc;
+      const walls = wall.reduce((a, row) => a + Math.max(0, read(row)), 0);
+      const roof = top1 ? Math.max(0, read(top1)) : 0;
+      if (solar + walls + roof > top) {
+        top = solar + walls + roof;
+        best = { solar, walls, roof, month: 6 + mi, hour };
+      }
     }
   });
   return best;
@@ -123,7 +184,8 @@ export function sideLengths(points: number[]): Record<Side, number> {
 
 /**
  * Preliminary peak cooling load and airflow of a zone (ASHRAE Fundamentals heat gains, ASHRAE 62.1 ventilation rate
- * procedure). Gains are instantaneous: no thermal storage is credited. Calculated once in IP units, then converted.
+ * procedure). Sunlit walls and roofs use sol-air temperatures (TETD); solar through glass and internal gains are taken
+ * at once, without credit for storage in the room, which is on the safe side. Calculated in IP units, then converted.
  */
 export function calculateZoneLoad(zone: Zone, project: ProjectMetadata): LoadResult {
   const spaceType = ASHRAE_SPACE_TYPES.find((t) => t.id === zone.spaceTypeId) || ASHRAE_SPACE_TYPES[0];
@@ -146,15 +208,34 @@ export function calculateZoneLoad(zone: Zone, project: ProjectMetadata): LoadRes
   if (zone.glazingRatio === undefined && (!zone.exteriorSides || zone.exteriorSides.length > 0)) assumptions.push('Glazing not entered: no solar gain is included.');
   if (zone.roofExposed === undefined) assumptions.push('Roof not entered: the ceiling is taken as an exposed roof.');
   const glass: Partial<Record<Side, number>> = {};
-  let wallConduction = 0;
+  const walls: Partial<Record<Side, number>> = {};
+  let glassConduction = 0;
+  const b = project.building ?? {};
+  const uIp = (u: number | undefined, fallback: number): number => (u === undefined ? fallback : metric ? u / U_SI_PER_IP : u);
+  if (b.uWall === undefined || b.uRoof === undefined || b.uGlass === undefined) assumptions.push(`U values not entered: ${metric ? `wall ${(DEFAULT_U_VALUES.wall * U_SI_PER_IP).toFixed(2)}, roof ${(DEFAULT_U_VALUES.roof * U_SI_PER_IP).toFixed(2)}, glass ${(DEFAULT_U_VALUES.glass * U_SI_PER_IP).toFixed(2)} W/m²·K` : `wall ${DEFAULT_U_VALUES.wall}, roof ${DEFAULT_U_VALUES.roof}, glass ${DEFAULT_U_VALUES.glass} Btu/h·ft²·°F`} where missing.`);
   for (const side of SIDES) {
     const share = zone.exteriorSides ? (zone.exteriorSides.includes(side) ? 1 : 0) : 0.5;
     const gross = (lengths[side] / px) * height * share;
     glass[side] = gross * glazing;
-    wallConduction += (gross * (1 - glazing) * DEFAULT_U_VALUES.wall + gross * glazing * DEFAULT_U_VALUES.glass) * deltaT;
+    walls[side] = gross * (1 - glazing);
+    glassConduction += gross * glazing * uIp(b.uGlass, DEFAULT_U_VALUES.glass) * deltaT;
   }
-  const solar = peakSolar(glass, project.latitude ?? DEFAULT_LATITUDE).incident * (zone.glassShgc ?? DEFAULT_SHGC);
-  const roof = zone.roofExposed === false ? 0 : DEFAULT_U_VALUES.roof * area * deltaT;
+  const envelope = peakEnvelope({
+    glass,
+    walls,
+    roof: zone.roofExposed === false ? 0 : area,
+    shgc: zone.glassShgc ?? DEFAULT_SHGC,
+    uWall: uIp(b.uWall, DEFAULT_U_VALUES.wall),
+    uRoof: uIp(b.uRoof, DEFAULT_U_VALUES.roof),
+    outdoorF,
+    indoorF,
+    rangeF: b.dailyRange === undefined ? DEFAULT_RANGE_F : b.dailyRange * (metric ? 1.8 : 1),
+    latitude: project.latitude ?? DEFAULT_LATITUDE,
+    mass: b.mass ?? 'medium',
+    finish: b.finish ?? 'dark'
+  });
+  const { solar, roof } = envelope;
+  const wallConduction = envelope.walls + glassConduction;
 
   // Internal gains (W/ft² densities in both unit systems)
   const people = occupants * spaceType.sensibleGain;

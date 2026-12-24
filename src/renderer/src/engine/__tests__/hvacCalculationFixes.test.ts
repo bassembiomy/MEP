@@ -59,13 +59,20 @@ const huebscher = (w: number, h: number): number => (1.3 * Math.pow(w * h, 0.625
   assert(none.assumptions.some((s) => /glaz/i.test(s)) && none.assumptions.some((s) => /perimeter/i.test(s)), 'missing envelope inputs are reported');
   const west = calculateZoneLoad(zone({ exteriorSides: ['west'], glazingRatio: 0.4 }), ip);
   // west wall 25 ft x 10 ft x 0.4 = 100 ft² of glass
-  near(west.solarLoad, peakSolar({ west: 100 }).incident * 0.4, 0.01, 'solar gain = area x irradiance x SHGC');
+  // Taken at the hour when glass, walls and roof together peak, so just below the peak of the glass alone.
+  const glassPeak = peakSolar({ west: 100 }).incident * 0.4;
+  assert(west.solarLoad <= glassPeak + 1 && west.solarLoad > glassPeak * 0.95, 'solar gain = area x irradiance x SHGC at the peak hour of the room');
   assert(peakSolar({ west: 1 }).incident > 180 && peakSolar({ west: 1 }).incident < 290, `west peak irradiance ${peakSolar({ west: 1 }).incident}`);
   assert(peakSolar({ north: 1 }).incident < 90, 'north glass is mostly diffuse');
   assert(peakSolar({ west: 1, east: 1 }).incident < peakSolar({ west: 1 }).incident + peakSolar({ east: 1 }).incident - 50, 'east and west do not peak together');
   assert(!west.assumptions.some((s) => /glaz|perimeter/i.test(s)), 'no envelope assumption once entered');
   const roofless = calculateZoneLoad(zone({ roofExposed: false }), ip);
-  near(none.roomSensibleLoad - roofless.roomSensibleLoad, 0.1 * 1000 * 20, 0.01, 'roof load can be switched off');
+  const roofLoad = none.roomSensibleLoad - roofless.roomSensibleLoad;
+  // The sun adds to the air temperature difference: 0.1 x 1000 ft² x 20 °F is the shaded roof only.
+  assert(roofLoad > 0.1 * 1000 * 20 * 2 && roofLoad < 0.1 * 1000 * 90, `sunlit roof ${roofLoad} Btu/h`);
+  const insulated = calculateZoneLoad(zone(), { ...ip, building: { uRoof: 0.05, uWall: 0.1, uGlass: 0.3, mass: 'heavy', finish: 'light', dailyRange: 25 } });
+  assert(insulated.roomSensibleLoad < none.roomSensibleLoad - roofLoad / 2, 'better construction lowers the load');
+  assert(none.assumptions.some((s) => /U values/.test(s)) && !insulated.assumptions.some((s) => /U values/.test(s)), 'assumed U values are reported');
   const inf = calculateZoneLoad(zone({ infiltrationAch: 0.5 }), ip);
   near(inf.roomSensibleLoad - none.roomSensibleLoad, 1.08 * ((0.5 * 10000) / 60) * 20, 0.02, 'infiltration');
   near(humidityRatio(95, 75), 0.0141, 0.03, 'humidity ratio at 95/75 °F');
