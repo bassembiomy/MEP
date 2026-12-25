@@ -92,15 +92,15 @@ function pick(g: UnitGroup, options: MarketUnit[], s: PricingSettings): MarketUn
 
 const SECTIONS: Record<string, CostLine['section']> = {
   sheet: 'Ductwork', ductwork: 'Ductwork', insulation: 'Ductwork', flex: 'Ductwork', damper: 'Ductwork', connector: 'Ductwork',
-  supplyTerminal: 'Air terminals', returnTerminal: 'Air terminals', drain: 'Refrigerant and drain piping'
+  supplyTerminal: 'Air terminals', returnTerminal: 'Air terminals', drain: 'Refrigerant and drain piping', drainPump: 'Refrigerant and drain piping'
 };
 const WASTED = new Set(['drain', 'sheet', 'insulation', 'flex', 'copper12', 'copper18', 'copper24', 'copper36', 'copper60']);
 
-export function estimateSystem(zones: readonly Zone[], project: ProjectMetadata, today = new Date().toISOString().slice(0, 10), levels?: readonly PricedLevel[]): Estimate {
+export function estimateSystem(zones: readonly Zone[], project: ProjectMetadata, today = new Date().toISOString().slice(0, 10), levels?: readonly PricedLevel[], drainPumps?: Readonly<Record<string, number>>): Estimate {
   const s = project.pricing ?? {};
   const pct = (key: 'wastePct' | 'overheadPct' | 'contingencyPct' | 'profitPct' | 'vatPct'): number => Math.max(0, s[key] ?? PRICING_DEFAULTS[key]);
   const vatPct = pct('vatPct');
-  const q = takeOff(zones, project, levels);
+  const q = takeOff(zones, project, levels, drainPumps);
   const list = [...(s.custom ?? []), ...MARKET_UNITS];
   const warnings: string[] = [];
   const lines: CostLine[] = [];
@@ -141,6 +141,7 @@ export function estimateSystem(zones: readonly Zone[], project: ProjectMetadata,
     const v = own !== undefined ? { low: own, rate: own, high: own } : { low: r.low, rate: r.mid, high: r.high };
     lines.push({ key: r.key, section: SECTIONS[r.key] ?? (r.key.startsWith('copper') ? 'Refrigerant and drain piping' : 'Installation'), item: r.title, unit: r.unit, qty, ...v, amount: v.rate * qty, kind: own !== undefined ? 'quote' : r.kind, basis: own !== undefined ? 'Your rate' : r.basis });
   }
+  if (q.pumpsUnknown.length) warnings.push('Drain pumps of ducted units are counted in the building model. A level is not in the model, so its pumps are not in this price.');
   if (q.open.length) warnings.push(`No system yet, not in the price: ${q.open.join(', ')}.`);
 
   const sum = (f: (l: CostLine) => number): number => lines.reduce((a, l) => a + f(l) * l.qty, 0);

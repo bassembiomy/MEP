@@ -57,7 +57,7 @@ const FAMILY: Partial<Record<DuctPiece['kind'], string>> = {
 };
 const size = (p: DuctPiece): string => (p.round ? `Ø${Math.round(p.widthMm)}` : `${Math.round(p.widthMm)}x${Math.round(p.heightMm)}`);
 
-export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project: ProjectMetadata, at: ToWorld, zones: LevelZones, floor: { elev: number; id: string; top: boolean; slabTop: number }, notes: ModelNote[], condensate?: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; done: (z: number) => void }): BimElement[] {
+export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project: ProjectMetadata, at: ToWorld, zones: LevelZones, floor: { elev: number; id: string; top: boolean; slabTop: number }, notes: ModelNote[], condensate?: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; done: (z: number, pumps: number) => void }): BimElement[] {
   const out: BimElement[] = [];
   const all = levels.flatMap((q) => q.zones);
   const tags = unitTags(all);
@@ -272,7 +272,7 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
 }
 const TRAP = 0.05;
 /** Sloped drains above the ceiling with a drop and a trap at each unit, and the riser with its air gap. */
-function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; done: (z: number) => void }, others: readonly BimElement[], all: readonly Zone[], floor: { elev: number; id: string }, zones: LevelZones, at: ToWorld, notes: ModelNote[]): BimElement[] {
+function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; done: (z: number, pumps: number) => void }, others: readonly BimElement[], all: readonly Zone[], floor: { elev: number; id: string }, zones: LevelZones, at: ToWorld, notes: ModelNote[]): BimElement[] {
   const d = c.design;
   const mine = d.levels.find((q) => q.levelId === l.id);
   if (!mine?.drops.length) return [];
@@ -303,8 +303,10 @@ function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top
     if (!n) break;
   }
   const lifted = gravity.filter((q) => best.root + q.run * CONDENSATE_FALL > portZ(q.zoneId) + 0.03);
-  if (lifted.length) notes.push({ status: 'INFO', text: `${l.name}: ${lifted.length} ducted unit${lifted.length > 1 ? 's need' : ' needs'} a condensate drain pump, because the fall of 1 percent to the riser does not fit below the unit${lifted.length > 1 ? 's' : ''}. A riser nearer to the units can avoid it.` });
-  c.done(best.root);
+  // units that sit just above the ceiling have no height for a trap, wherever the riser is
+  const flat = lifted.some((q) => portZ(q.zoneId) - TRAP < low);
+  if (lifted.length) notes.push({ status: 'INFO', text: `${l.name}: ${lifted.length} ducted unit${lifted.length > 1 ? 's need' : ' needs'} a condensate drain pump, because ${flat ? 'there is no height for the trap and the drain between the unit and the ceiling. A higher floor or a lower ceiling can avoid it; another riser place cannot.' : 'the fall of 1 percent to the riser does not fit below the unit or meets other services. A riser nearer to the units or more height can avoid it.'}` });
+  c.done(best.root, lifted.length + mine.drops.filter((q) => q.lift === 'drain pump').length);
   return best.parts;
   function pipesAt(root: number): BimElement[] {
   const V = (p: { x: number; y: number }, z: number): V3 => { const [x, y] = at(p.x, p.y); return [x, y, z]; };

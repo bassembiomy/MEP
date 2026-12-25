@@ -22,6 +22,8 @@ export interface Quantities {
   ductAreaM2: number;
   /** Rooms that have no system yet, so no price. */
   open: string[];
+  /** Levels with ducted units that the building model did not count drain pumps for. */
+  pumpsUnknown: string[];
 }
 
 /** Zinc coated sheet, kg/m². */
@@ -46,7 +48,7 @@ const copperKey = (btuh: number): string => (btuh <= 12000 ? 'copper12' : btuh <
 
 /** A level as far as the take-off needs it. */
 export interface PricedLevel { id: string; zones: Zone[]; elevation: number }
-export function takeOff(zones: readonly Zone[], project: ProjectMetadata, levels: readonly PricedLevel[] = [{ id: 'all', zones: [...zones], elevation: 0 }]): Quantities {
+export function takeOff(zones: readonly Zone[], project: ProjectMetadata, levels: readonly PricedLevel[] = [{ id: 'all', zones: [...zones], elevation: 0 }], pumps: Readonly<Record<string, number>> = {}): Quantities {
   const groups = new Map<string, UnitGroup>();
   const items: Record<string, number> = {};
   const add = (key: string, q: number): void => {
@@ -119,5 +121,11 @@ export function takeOff(zones: readonly Zone[], project: ProjectMetadata, levels
   }
   const drain = condensateLength(levels, project);
   if (drain) add('drain', drain);
-  return { units: [...groups.values()], items, ductAreaM2, open };
+  // the building model knows which ducted units cannot drain by fall; wall units always have a pump, cassettes bring their own
+  const pumpsUnknown: string[] = [];
+  for (const { levelId, drops } of designCondensate(levels, project)?.levels ?? []) {
+    add('drainPump', pumps[levelId] ?? drops.filter((q) => q.lift === 'drain pump').length);
+    if (pumps[levelId] === undefined && drops.some((q) => q.lift === 'gravity')) pumpsUnknown.push(levelId);
+  }
+  return { units: [...groups.values()], items, ductAreaM2, open, pumpsUnknown };
 }

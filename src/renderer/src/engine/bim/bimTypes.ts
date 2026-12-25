@@ -98,6 +98,8 @@ export interface BimModel {
   openings: Opening[];
   rooms: { levelId: string; name: string; pts: V2[] }[];
   notes: ModelNote[];
+  /** Condensate drain pumps on each HVAC level. */
+  drainPumps: Record<string, number>;
 }
 
 export interface SystemStyle { name: string; color: string; layer: string; aci: number }

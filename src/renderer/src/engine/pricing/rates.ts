@@ -25,6 +25,7 @@ export const DEFAULT_RATES: readonly Rate[] = [
   r('copper36', 'Refrigerant pipe pair in place, 30,000 to 36,000 Btu/h', 'm', 1250, 1550, 1850, 'published', COPPER),
   r('copper60', 'Refrigerant pipe pair in place, 48,000 Btu/h and larger', 'm', 1600, 2000, 2400, 'assumed', 'Above the published sizes: raised from the 36,000 Btu/h rate'),
   r('drain', 'Condensate drain, uPVC', 'm', 100, 150, 200, 'published', 'Cool-Fix, 2026'),
+  r('drainPump', 'Condensate drain pump at the unit, supplied and fitted', 'no.', 3000, 5500, 9500, 'assumed', 'No Egyptian dealer price found; one import shop asks about 9,200 EGP for a mini pump (Ubuy, 2026). Enter your price'),
   r('supplyTerminal', 'Supply diffuser with plenum box and damper', 'no.', 700, 1100, 1600, 'assumed', 'No published price found'),
   r('returnTerminal', 'Return or exhaust grille', 'no.', 500, 800, 1200, 'assumed', 'No published price found'),
   r('damper', 'Volume damper', 'no.', 350, 550, 800, 'assumed', 'No published price found'),

@@ -6,6 +6,7 @@ import { DEFAULT_FIRE_INPUT } from '../fireProtection/defaults';
 import { findClashes } from '../bim/clash';
 import { coordinate } from '../bim/resolve';
 import { mmPerPixel } from '../hvacDrawing/components';
+import { estimateSystem } from '../pricing/estimate';
 import { takeOff } from '../pricing/takeoff';
 import { generateFireDrawings } from '../fireProtection/drawing/sheets';
 import { designFireProtectionSystem } from '../fireProtection/fireProtectionEngine';
@@ -160,6 +161,21 @@ assert(Math.abs(takeOff(zones, project, [one]).items.drain - drawn - height) < 0
 assert(Math.abs(takeOff([...zones, ...zones], project, [one, { ...one, id: 'y', elevation: 3.5 }]).items.drain - 2 * drawn - height - 3.5) < 0.01, 'two floors');
 const farther = takeOff(zones, { ...project, condensateRiser: { x: Math.round(-20 * k), y: 0 } }, [one]).items.drain;
 assert(farther > drawn + height + 5, 'the length follows the riser');
+
+// ── drain pumps: wall units always, ducted units as the model says, cassettes never ──
+const wall = designCondensate([one], project)!.levels[0].drops.filter((q) => q.lift === 'drain pump').length;
+const id = hs.hvac.levels[0].id;
+const priced = hs.hvac.levels.map((l) => ({ id: l.id, zones: l.zones, elevation: l.elevation }));
+assert(wall > 0 && takeOff(zones, project, [one]).items.drainPump === wall, 'wall units have a pump');
+assert(hm.drainPumps[id] >= wall, 'the model counts the wall units too');
+const far = { ...hs, hvac: { ...hs.hvac, project: { ...hs.hvac.project, condensateRiser: { x: Math.round(-60 * k), y: 0 } } } };
+const fm = buildBimModel(far, settings(far));
+const ducted = designCondensate([one], project)!.levels[0].drops.filter((q) => q.lift === 'gravity').length;
+assert.equal(fm.drainPumps[id], wall + ducted, 'no unit drains by fall to a riser 60 m away');
+const withPumps = estimateSystem(zones, far.hvac.project, '2026-12-01', priced, fm.drainPumps);
+assert.equal(withPumps.lines.find((l) => l.key === 'drainPump')!.qty, wall + ducted);
+assert(!withPumps.warnings.some((w) => w.includes('Drain pumps')));
+assert(estimateSystem(zones, project, '2026-12-01', priced).warnings.some((w) => w.includes('Drain pumps')), 'a level outside the model is said');
 
 // ── fire tank by material ──
 for (const material of ['reinforced-concrete', 'grp-sectional', 'steel-bolted'] as const) {

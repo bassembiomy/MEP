@@ -5,6 +5,10 @@ import { allLevels, useProjectStore } from '../store/projectStore'
 import { PRICING_DEFAULTS, type CostLine, type PricingSettings, estimateSystem } from '../engine/pricing/estimate'
 import { MARKET_UNITS, type MarketUnit } from '../engine/pricing/marketUnits'
 import { estimateCsv, parsePriceList, priceListCsv } from '../engine/pricing/priceCsv'
+import { buildBimModel } from '../engine/bim/buildModel'
+import { bimSources, effectiveSettings, useBimStore } from '../store/bimStore'
+import { useFireProjectStore } from '../store/fireProjectStore'
+import { usePlumbingStore } from '../store/plumbingStore'
 import { downloadText, safeFileName } from '../fire/download'
 
 const input = 'bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1.5 text-xs text-neutral-200 focus:border-blue-600 focus:outline-none'
@@ -31,7 +35,22 @@ export const CostPanel: React.FC = () => {
   const all = useMemo(() => allLevels(state), [state])
   const zones = useMemo(() => all.flatMap((l) => l.zones), [all])
   const today = new Date().toISOString().slice(0, 10)
-  const e = useMemo(() => estimateSystem(zones, project, today, all), [zones, project, today, all])
+  // the model says where a unit needs a drain pump; prices do not change it
+  const geometry = JSON.stringify({ ...project, pricing: undefined })
+  const fire = useFireProjectStore((s) => s.project)
+  const plumbing = usePlumbingStore((s) => s.design)
+  const bim = useBimStore((s) => s.settings)
+  const drainPumps = useMemo(() => {
+    try {
+      const src = bimSources()
+      return buildBimModel(src, { ...effectiveSettings(bim, src), supports: false }).drainPumps
+    } catch {
+      return {}
+    }
+    // the sources are read from the stores
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geometry, state.levels, state.zones, state.activeLevelId, state.dxfEntities, fire, plumbing, bim])
+  const e = useMemo(() => estimateSystem(zones, project, today, all, drainPumps), [zones, project, today, all, drainPumps])
   const file = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState<string[]>([])
   const [showList, setShowList] = useState(false)
