@@ -11,6 +11,7 @@
  *
  * Do not change without updating the acceptance tests in engine/__tests__/fireProject*.test.ts.
  */
+import type { ServicePricing } from '../../pricing/servicePricing';
 import type { FloorPiping, HeadOverrides, RiserPoint, SprinklerHead } from '../floor/floorTypes';
 import type { SystemRiser } from '../riser/riserTypes';
 import type { AgentOverrides, AgentRoomDesign } from '../agent/agentTypes';
@@ -271,6 +272,8 @@ export interface FireProject {
   routing: RoutingSettings;
   /** Fire department connection point on a level (sub-project 7); null = automatic (nearest outline point to the pump room outlet). */
   fdc: FdcPoint | null;
+  /** The user's own rates and percentages of the cost estimate. */
+  pricing?: ServicePricing;
 }
 
 /** Content of a level as seen through a typical range: the owner's content, the level's own identity. */

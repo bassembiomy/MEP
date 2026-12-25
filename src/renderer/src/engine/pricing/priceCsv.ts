@@ -1,5 +1,6 @@
 /** Price list and bill of quantities as CSV for Excel. */
 import { HP_BTUH, type MarketType, type MarketUnit, btuhOfHp } from './marketUnits';
+import type { BuildingCost } from './buildingCost';
 import type { Estimate } from './estimate';
 
 const HEAD = ['brand', 'model', 'type', 'hp', 'heat_pump', 'inverter', 'price_low', 'price_high', 'vat_included', 'date', 'source'] as const;
@@ -71,14 +72,49 @@ export function parsePriceList(text: string): { units: MarketUnit[]; errors: str
 
 const KIND = { published: 'Published', derived: 'Worked out', assumed: 'ASSUMED', quote: 'Your price', missing: 'NO PRICE' } as const;
 
-export function estimateCsv(e: Estimate, projectName: string, date: string): string {
+export function estimateCsv(e: Omit<Estimate, 'offers'>, projectName: string, date: string, title = 'HVAC cost estimate'): string {
   const n = (v: number): number => Math.round(v * 100) / 100;
   const total = (label: string, v: number): (string | number)[] => ['', label, '', '', '', n(v)];
   return csv([
-    ['HVAC cost estimate', projectName], ['Date', date], ['Currency', 'EGP, rates without VAT'], [],
+    [title, projectName], ['Date', date], ['Currency', 'EGP, rates without VAT'], [],
     ['Section', 'Item', 'Unit', 'Quantity', 'Rate', 'Amount', 'Low rate', 'High rate', 'Price basis', 'Source', 'Price date', 'Link'],
     ...e.lines.map((l) => [l.section, l.item, l.unit, n(l.qty), n(l.rate), n(l.amount), n(l.low), n(l.high), KIND[l.kind], l.basis, l.date ?? '', l.url ?? '']),
     [], total('Direct cost', e.direct.mid), total('Site overhead', e.overhead), total('Safety margin', e.contingency), total('Profit', e.profit), total('Price without VAT', e.net), total('VAT', e.vat), total(e.complete ? 'TOTAL PRICE' : 'TOTAL PRICE, NOT COMPLETE', e.total),
     [], ...e.warnings.map((w) => ['Note', w])
+  ]);
+}
+
+const RATE_HEAD = ['key', 'item', 'unit', 'quantity', 'rate'] as const;
+/** Rates of an estimate for editing in Excel; an empty rate keeps the one of the program. */
+export const rateListCsv = (e: Pick<Estimate, 'lines'>): string => csv([[...RATE_HEAD], ...e.lines.map((l) => [l.key, l.item, l.unit, Math.round(l.qty * 100) / 100, l.kind === 'quote' ? l.rate : ''])]);
+
+export function parseRateList(text: string): { rates: Record<string, number>; errors: string[] } {
+  const [head = [], ...rows] = parseRows(text);
+  const names = head.map((h) => h.toLowerCase());
+  const [k, r] = [names.indexOf('key'), names.indexOf('rate')];
+  if (k < 0 || r < 0) return { rates: {}, errors: ['The file needs the columns key and rate.'] };
+  const rates: Record<string, number> = {};
+  const errors: string[] = [];
+  rows.forEach((row, i) => {
+    const cellText = (row[r] ?? '').replace(/,/g, '');
+    if (!row[k] || !cellText) return;
+    const v = Number(cellText);
+    if (Number.isFinite(v) && v >= 0) rates[row[k]] = v;
+    else errors.push(`Row ${i + 2}: the rate is not a number`);
+  });
+  return { rates, errors };
+}
+
+/** Bill of quantities of all disciplines on one sheet. */
+export function buildingCostCsv(c: BuildingCost, projectName: string, date: string): string {
+  const n = (v: number): number => Math.round(v * 100) / 100;
+  return csv([
+    ['Cost estimate of the building services', projectName], ['Date', date], ['Currency', 'EGP, rates without VAT'], [],
+    ['Discipline', 'Direct cost', 'Overhead, margin and profit', 'VAT', 'Total', 'Complete'],
+    ...c.parts.map(({ title, e }) => [title, n(e.direct.mid), n(e.net - e.direct.mid), n(e.vat), n(e.total), yes(e.complete)]),
+    ['All services', '', '', '', n(c.total), yes(c.complete)], [],
+    ['Discipline', 'Section', 'Item', 'Unit', 'Quantity', 'Rate', 'Amount', 'Price basis', 'Source'],
+    ...c.parts.flatMap(({ title, e }) => e.lines.map((l) => [title, l.section, l.item, l.unit, n(l.qty), n(l.rate), n(l.amount), KIND[l.kind], l.basis])),
+    [], ...c.parts.flatMap(({ title, e }) => e.warnings.map((w) => ['Note', title, w]))
   ]);
 }

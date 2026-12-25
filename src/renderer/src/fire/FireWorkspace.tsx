@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BarChart3,
   ClipboardCheck,
+  Coins,
   Cylinder,
   DraftingCompass,
   FileText,
@@ -39,8 +40,15 @@ import {
 import { ExtinguisherPanel } from './ExtinguisherPanel'
 import { FloorChecksSection, FloorPipingPanel } from './FloorPipingPanel'
 import { SystemCheckPanel } from './SystemCheckPanel'
+import { ServiceCostPanel } from '../panels/ServiceCostPanel'
 import { AgentPanel } from './AgentPanel'
 import { gpmToLpm, psiToBar } from '../engine/fireProtection/hydraulics'
+
+const FireCost: React.FC = () => {
+  const project = useFireProjectStore((s) => s.project)
+  const save = useFireProjectStore((s) => s.setPricing)
+  return <ServiceCostPanel disc="FIRE" name={project.info.name} pricing={project.pricing} save={save} />
+}
 
 const TABS: { id: FireView; label: string; icon: React.ReactNode }[] = [
   { id: 'project', label: 'Project', icon: <FolderTree size={14} /> },
@@ -56,7 +64,8 @@ const TABS: { id: FireView; label: string; icon: React.ReactNode }[] = [
   { id: 'tank', label: 'Tank & Sump', icon: <Warehouse size={14} /> },
   { id: 'room', label: 'Pump Room', icon: <BarChart3 size={14} /> },
   { id: 'checks', label: 'Checks', icon: <ClipboardCheck size={14} /> },
-  { id: 'report', label: 'Report', icon: <FileText size={14} /> }
+  { id: 'report', label: 'Report', icon: <FileText size={14} /> },
+  { id: 'cost', label: 'Cost and Prices', icon: <Coins size={14} /> }
 ]
 
 const XL_COLS: Record<number, string> = {
@@ -203,7 +212,7 @@ export const FireWorkspace: React.FC = () => {
           </div>
         )}
         {header}
-        {(result || activeView === 'project') && (
+        {(result || activeView === 'project' || activeView === 'cost') && (
           <>
             <div className="flex flex-wrap items-center gap-2 border-b border-neutral-850 pb-2">
               {TABS.map((t) => (
@@ -245,6 +254,7 @@ export const FireWorkspace: React.FC = () => {
                   <FloorChecksSection />
                 </>
               )}
+              {activeView === 'cost' && <FireCost />}
               {result && activeView === 'report' && <ReportPanel result={result} />}
             </ErrorBoundary>
           </>

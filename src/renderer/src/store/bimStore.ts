@@ -12,7 +12,7 @@ import { useFireProjectStore } from './fireProjectStore'
 import { usePlumbingStore } from './plumbingStore'
 import { allLevels, useProjectStore } from './projectStore'
 
-export type BimStep = 'levels' | 'model' | 'clashes' | 'drawings'
+export type BimStep = 'levels' | 'model' | 'clashes' | 'drawings' | 'cost'
 export const defaultBimSettings = (): BimSettings => ({ levels: [], shift: { hvac: { x: 0, y: 0 }, fire: { x: 0, y: 0 }, plumbing: { x: 0, y: 0 } }, clearance: 0.025, supports: true, offsets: {}, review: {} })
 
 interface BimState {

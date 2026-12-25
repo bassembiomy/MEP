@@ -1,6 +1,7 @@
 /** Plumbing project and design types. Plan coordinates are metres, y down, common to all levels. */
 import type { BoundingBox, DxfEntity, DxfLayerInfo } from '../../store/projectStore';
 import type { CadUnit } from '../hvacProject/underlay';
+import type { ServicePricing } from '../pricing/servicePricing';
 
 export type CodeId = 'IPC' | 'UPC' | 'SBC' | 'UAE' | 'ECP';
 export type Occupancy = 'residential' | 'hotel' | 'office' | 'hospital' | 'school' | 'mall';
@@ -143,6 +144,8 @@ export interface PlumbingProject {
   levels: PlLevel[];
   shafts: Shaft[];
   site: PlSite;
+  /** The user's own rates and percentages of the cost estimate. */
+  pricing?: ServicePricing;
 }
 
 // ── design results: L/s, bar, m, inches for nominal sizes ──

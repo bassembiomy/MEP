@@ -22,6 +22,7 @@ export type FireView =
   | 'agents'
   | 'room'
   | 'checks'
+  | 'cost'
   | 'report'
 
 interface Computed {

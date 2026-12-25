@@ -100,6 +100,8 @@ export interface BimModel {
   notes: ModelNote[];
   /** Condensate drain pumps on each HVAC level. */
   drainPumps: Record<string, number>;
+  /** Extinguishers of the calculation while no level shows them on its plan: they are not elements yet. */
+  unplacedExtinguishers: { unitId: string; qty: number }[];
 }
 
 export interface SystemStyle { name: string; color: string; layer: string; aci: number }

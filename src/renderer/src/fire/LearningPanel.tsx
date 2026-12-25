@@ -71,7 +71,8 @@ const VIEW_LABEL: Record<FireView, string> = {
   tank: 'Tank & Sump',
   room: 'Pump Room',
   checks: 'Checks',
-  report: 'Report'
+  report: 'Report',
+  cost: 'Cost and Prices'
 }
 
 const STEPS: LearningStep[] = [

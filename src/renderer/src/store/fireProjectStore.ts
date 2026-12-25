@@ -6,6 +6,7 @@ import { create } from 'zustand'
 import type { DxfEntity, DxfLayerInfo } from './projectStore'
 import { useFireProtectionStore } from './fireProtectionStore'
 import type { FireDesignInput } from '../engine/fireProtection/fpTypes'
+import type { ServicePricing } from '../engine/pricing/servicePricing'
 import type {
   BuildingInfo,
   DrawingAlignment,
@@ -159,6 +160,8 @@ interface FireProjectState {
 
   newProject: () => void
   updateInfo: (patch: Partial<FireProject['info']>) => void
+  /** Prices do not change the design and are not part of the undo history. */
+  setPricing: (pricing: ServicePricing) => void
   updateBuilding: (patch: Partial<BuildingInfo>) => void
 
   addLevel: (spec: {
@@ -338,7 +341,7 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
     const target = s[from][s[from].length - 1]
     if (!target) return
     const cur = s.project
-    const project = { ...target, info: cur.info, building: cur.building, settings: cur.settings }
+    const project = { ...target, info: cur.info, building: cur.building, settings: cur.settings, pricing: cur.pricing }
     const movedBack = target.pumpRoom.overrides !== cur.pumpRoom.overrides
     set({
       project,
@@ -546,6 +549,7 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       set({ dirty: false })
     },
 
+    setPricing: (pricing) => set({ project: { ...get().project, pricing }, dirty: true }),
     updateInfo: (patch) => {
       const project = get().project
       const next = { ...project, info: { ...project.info, ...patch } }

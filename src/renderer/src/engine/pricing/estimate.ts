@@ -30,7 +30,7 @@ const SINGLE_PRICE_SPREAD = 0.05;
 export type LineKind = RateKind | 'quote' | 'missing';
 export interface CostLine {
   key: string;
-  section: 'Equipment' | 'Ductwork' | 'Air terminals' | 'Refrigerant and drain piping' | 'Installation';
+  section: string;
   item: string;
   unit: string;
   qty: number;
@@ -96,9 +96,38 @@ const SECTIONS: Record<string, CostLine['section']> = {
 };
 const WASTED = new Set(['drain', 'sheet', 'insulation', 'flex', 'copper12', 'copper18', 'copper24', 'copper36', 'copper60']);
 
+type Percents = Pick<PricingSettings, 'wastePct' | 'overheadPct' | 'contingencyPct' | 'profitPct' | 'vatPct'>;
+const percentOf = (s: Percents) => (key: keyof Percents): number => Math.max(0, s[key] ?? PRICING_DEFAULTS[key]);
+
+/** Direct cost, overhead, safety margin, profit and VAT of priced lines. Adds a warning where the margin is thin. */
+export function sumUp(lines: readonly CostLine[], s: Percents, warnings: string[]): Omit<Estimate, 'lines' | 'offers' | 'warnings' | 'complete'> {
+  const pct = percentOf(s);
+  const vatPct = pct('vatPct');
+  const sum = (f: (l: CostLine) => number): number => lines.reduce((a, l) => a + f(l) * l.qty, 0);
+  const direct = { low: sum((l) => l.low), mid: sum((l) => l.rate), high: sum((l) => l.high) };
+  const overhead = (direct.mid * pct('overheadPct')) / 100;
+  const contingency = ((direct.mid + overhead) * pct('contingencyPct')) / 100;
+  const profit = ((direct.mid + overhead + contingency) * pct('profitPct')) / 100;
+  const net = direct.mid + overhead + contingency + profit;
+  const vat = (net * vatPct) / 100;
+  const all = (v: number): number => v * (1 + pct('overheadPct') / 100) * (1 + pct('profitPct') / 100) * (1 + vatPct / 100);
+  const risk = (direct.high - direct.mid) * (1 + pct('overheadPct') / 100);
+  const assumed = lines.filter((l) => l.kind === 'assumed').reduce((a, l) => a + l.amount, 0);
+  const marginCover = risk > 0 ? contingency / risk : 1;
+  const fullMarginPct = direct.mid > 0 ? Math.ceil((risk / (direct.mid + overhead)) * 100) : 0;
+  if (direct.mid > 0 && marginCover < 1) warnings.push(`The safety margin covers ${Math.round(marginCover * 100)} % of the difference to the high prices. ${fullMarginPct} % would cover all of it.`);
+  return {
+    direct, overhead, contingency, profit, vat, net, total: net + vat,
+    range: { low: all(direct.low), high: all(direct.high) },
+    marginCover,
+    fullMarginPct,
+    assumedShare: direct.mid > 0 ? assumed / direct.mid : 0
+  };
+}
+
 export function estimateSystem(zones: readonly Zone[], project: ProjectMetadata, today = new Date().toISOString().slice(0, 10), levels?: readonly PricedLevel[], drainPumps?: Readonly<Record<string, number>>): Estimate {
   const s = project.pricing ?? {};
-  const pct = (key: 'wastePct' | 'overheadPct' | 'contingencyPct' | 'profitPct' | 'vatPct'): number => Math.max(0, s[key] ?? PRICING_DEFAULTS[key]);
+  const pct = percentOf(s);
   const vatPct = pct('vatPct');
   const q = takeOff(zones, project, levels, drainPumps);
   const list = [...(s.custom ?? []), ...MARKET_UNITS];
@@ -144,26 +173,5 @@ export function estimateSystem(zones: readonly Zone[], project: ProjectMetadata,
   if (q.pumpsUnknown.length) warnings.push('Drain pumps of ducted units are counted in the building model. A level is not in the model, so its pumps are not in this price.');
   if (q.open.length) warnings.push(`No system yet, not in the price: ${q.open.join(', ')}.`);
 
-  const sum = (f: (l: CostLine) => number): number => lines.reduce((a, l) => a + f(l) * l.qty, 0);
-  const direct = { low: sum((l) => l.low), mid: sum((l) => l.rate), high: sum((l) => l.high) };
-  const overhead = (direct.mid * pct('overheadPct')) / 100;
-  const contingency = ((direct.mid + overhead) * pct('contingencyPct')) / 100;
-  const profit = ((direct.mid + overhead + contingency) * pct('profitPct')) / 100;
-  const net = direct.mid + overhead + contingency + profit;
-  const vat = (net * vatPct) / 100;
-  const all = (v: number): number => v * (1 + pct('overheadPct') / 100) * (1 + pct('profitPct') / 100) * (1 + vatPct / 100);
-  const risk = (direct.high - direct.mid) * (1 + pct('overheadPct') / 100);
-  const assumed = lines.filter((l) => l.kind === 'assumed').reduce((a, l) => a + l.amount, 0);
-  const marginCover = risk > 0 ? contingency / risk : 1;
-  const fullMarginPct = direct.mid > 0 ? Math.ceil((risk / (direct.mid + overhead)) * 100) : 0;
-  if (direct.mid > 0 && marginCover < 1) warnings.push(`The safety margin covers ${Math.round(marginCover * 100)} % of the difference to the high prices. ${fullMarginPct} % would cover all of it.`);
-  return {
-    lines, offers, direct, overhead, contingency, profit, vat, net, total: net + vat,
-    range: { low: all(direct.low), high: all(direct.high) },
-    marginCover,
-    fullMarginPct,
-    assumedShare: direct.mid > 0 ? assumed / direct.mid : 0,
-    warnings,
-    complete: q.open.length === 0 && !lines.some((l) => l.kind === 'missing')
-  };
+  return { lines, offers, ...sumUp(lines, s, warnings), warnings, complete: q.open.length === 0 && !lines.some((l) => l.kind === 'missing') };
 }

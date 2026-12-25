@@ -1,4 +1,5 @@
 /** Defaults, fixture blocks and the .mepplumb project file. */
+import { readPricing } from '../pricing/servicePricing';
 import { FIXTURES, LITRES, PUBLIC } from './codes';
 import { TANK_MATERIALS } from './plantRoom';
 import type { Fixture, FixtureType, Occupancy, PlLevel, PlSettings, PlSite, PlumbingProject, Point, TankMaterial } from './plTypes';
@@ -75,7 +76,7 @@ export function parsePlumbing(json: string): PlumbingProject {
     return level;
   });
   if (q.shafts.some((x) => !num(x.x) || !num(x.y))) throw new Error('The project file is damaged: shafts.');
-  return { ...base, ...q, settings: settings as unknown as PlSettings, levels, shafts: q.shafts, site: readSite({ ...base.site, ...q.site }) };
+  return { ...base, ...q, ...(q.pricing !== undefined ? { pricing: readPricing(q.pricing) } : {}), settings: settings as unknown as PlSettings, levels, shafts: q.shafts, site: readSite({ ...base.site, ...q.site }) };
 }
 /** Drops what a damaged file holds in the places of the plant. */
 function readSite(s: PlSite): PlSite {

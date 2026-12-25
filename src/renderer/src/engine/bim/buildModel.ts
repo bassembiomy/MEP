@@ -88,6 +88,10 @@ function build(s: BimSources, set: BimSettings): BimModel {
   });
 
   const cds = designCondensate(s.hvac.levels, s.hvac.project);
+  const placed = s.fire.levels.some((l) => l.extinguisherLayout?.units.length);
+  const wanted = s.fire.levels.some((l) => l.systems.some((q) => q.kind === 'extinguishers'));
+  const unplacedExtinguishers = fireUsed(s) && wanted && !placed ? (fireResult(s)?.extinguishers?.totals ?? []).map(({ unitId, qty }) => ({ unitId, qty })) : [];
+  if (unplacedExtinguishers.length) notes.push({ status: 'WARN', text: `${unplacedExtinguishers.reduce((a, q) => a + q.qty, 0)} extinguishers are calculated and not on the plans yet. Place them in the Fire tab, Extinguishers.` });
   let cdsFoot: number | null = null;
   const drainPumps: Record<string, number> = {};
   levels.forEach((l, i) => {
@@ -156,7 +160,7 @@ function build(s: BimSources, set: BimSettings): BimModel {
   // ids are the keys of reviews, offsets and IFC objects
   const ids = new Set<string>();
   for (const e of list) { let id = e.id; for (let k = 2; ids.has(id); k++) id = `${e.id}#${k}`; e.id = id; ids.add(id); }
-  return { name: s.hvac.project.name || s.fire.info.name || s.plumbing.project.name || 'Project', levels, zones, elements: list, openings: openingsOf(list, walls, levels), rooms, notes, drainPumps };
+  return { name: s.hvac.project.name || s.fire.info.name || s.plumbing.project.name || 'Project', levels, zones, elements: list, openings: openingsOf(list, walls, levels), rooms, notes, drainPumps, unplacedExtinguishers };
 }
 
 /** Builder's work: holes where pipes and ducts pass walls and slabs, 50 mm larger all round. */

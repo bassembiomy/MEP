@@ -10,6 +10,7 @@ import { type BimStep, bimSources, effectiveSettings, useBimStore } from '../sto
 import { useFireProjectStore } from '../store/fireProjectStore'
 import { usePlumbingStore } from '../store/plumbingStore'
 import { useProjectStore } from '../store/projectStore'
+import { BimCostStep } from './BimCostStep'
 import { BimDrawingsStep } from './BimDrawingsStep'
 import { LevelsStep } from './LevelsStep'
 
@@ -51,7 +52,8 @@ export const BimWorkspace: React.FC = () => {
     { id: 'levels', title: 'Levels and heights', info: fails ? `${fails} without enough height` : `${model.levels.length} level${model.levels.length === 1 ? '' : 's'}`, done: used.length > 0 && fails === 0 },
     { id: 'model', title: '3D model', info: parts ? `${parts} parts, ${used.join(', ')}` : 'Empty', done: parts > 0 },
     { id: 'clashes', title: 'Clash test', info: open ? `${open} open` : parts ? 'No open clashes' : 'After the model', done: parts > 0 && open === 0 },
-    { id: 'drawings', title: 'Drawings and export', info: '2D, 3D, IFC, reports', done: false }
+    { id: 'drawings', title: 'Drawings and export', info: '2D, 3D, IFC, reports', done: false },
+    { id: 'cost', title: 'Cost of all services', info: 'HVAC, fire, plumbing', done: false }
   ]
   return (
     <main className="relative z-10 flex-1 flex flex-col gap-4 p-6">
@@ -67,6 +69,7 @@ export const BimWorkspace: React.FC = () => {
       <ErrorBoundary key={step} area={steps.find((q) => q.id === step)!.title}>
         {step === 'levels' ? <LevelsStep data={data} />
           : !parts ? <div className={`${card} text-sm text-neutral-400 text-center`}>The model is made from your HVAC, Fire Fighting and Plumbing projects. Design at least one of them first, or open a building file.</div>
+          : step === 'cost' ? <BimCostStep src={data.src} model={data.model} />
           : step === 'drawings' ? <BimDrawingsStep data={data} />
           : <Suspense fallback={<div className={`${card} text-sm text-neutral-400 text-center`}>Opening the 3D view...</div>}><ModelStep data={data} clashMode={step === 'clashes'} /></Suspense>}
       </ErrorBoundary>

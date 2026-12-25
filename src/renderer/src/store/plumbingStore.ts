@@ -8,9 +8,10 @@ import { choiceOf, roomPoints } from '../engine/plumbing/plantRoom'
 import { plantIds } from '../engine/plumbing/moveParts'
 import { newLevel, newProject, parsePlumbing, plId, serializePlumbing } from '../engine/plumbing/plumbingFile'
 import type { Fixture, FixtureType, PlantChoice, PlantKind, PlLevel, PlSettings, PlSite, PlumbingDesign, PlumbingProject } from '../engine/plumbing/plTypes'
+import type { ServicePricing } from '../engine/pricing/servicePricing'
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO'
 
-export type PlStep = 'project' | 'plans' | 'design' | 'drawings'
+export type PlStep = 'project' | 'plans' | 'design' | 'drawings' | 'cost'
 export type PlTool =
   | { kind: 'select' | 'shaft' | 'guide-water' | 'guide-drain' | 'chamber' | 'sewer' | 'groundTank' | 'roofTank' | 'sump' | 'align' | 'outfall' | 'interceptor' | 'room-ground' | 'room-roof' }
   | { kind: 'fixture'; type: FixtureType }
@@ -36,6 +37,8 @@ interface PlumbingState {
   setActiveLevel: (id: string) => void
   change: (fn: (p: PlumbingProject) => PlumbingProject) => void
   setInfo: (v: Partial<PlumbingProject>) => void
+  /** Prices do not change the design and are not part of the undo history. */
+  setPricing: (pricing: ServicePricing) => void
   setSettings: (v: Partial<PlSettings>) => void
   setSite: (v: Partial<PlSite>) => void
   /** Room, place and material of a tank. */
@@ -98,6 +101,7 @@ export const usePlumbingStore = create<PlumbingState>((set, get) => {
     setActiveLevel: (activeLevelId) => set({ activeLevelId, selection: [] }),
     change,
     setInfo: (v) => change((p) => ({ ...p, ...v })),
+    setPricing: (pricing) => set({ project: { ...get().project, pricing }, dirty: true }),
     setSettings: (v) => change((p) => ({ ...p, settings: { ...p.settings, ...v } })),
     setSite: (v) => change((p) => ({ ...p, site: { ...p.site, ...v } })),
     setPlant: (kind, v) => change((p) => ({ ...p, site: { ...p.site, plant: { ...p.site.plant, [kind]: { ...p.site.plant?.[kind], ...v } } } })),
@@ -191,11 +195,11 @@ export const usePlumbingStore = create<PlumbingState>((set, get) => {
     },
     undo: () => {
       const { past, future, project } = get()
-      if (past.length) apply(past[past.length - 1], { past: past.slice(0, -1), future: [project, ...future], selection: [] })
+      if (past.length) apply({ ...past[past.length - 1], pricing: project.pricing }, { past: past.slice(0, -1), future: [project, ...future], selection: [] })
     },
     redo: () => {
       const { past, future, project } = get()
-      if (future.length) apply(future[0], { past: [...past, project], future: future.slice(1), selection: [] })
+      if (future.length) apply({ ...future[0], pricing: project.pricing }, { past: [...past, project], future: future.slice(1), selection: [] })
     },
     newProject: () => get().loadProject(newProject()),
     loadProject: (project, path = null) => set({ project, design: designPlumbing(project), activeLevelId: firstOccupied(project), past: [], future: [], selection: [], tool: { kind: 'select' }, dirty: false, filePath: path, fileError: null }),
