@@ -4,7 +4,8 @@ import { type Box, PX, PY, Placer, type Pt, type SheetCtx, clipLine, drawNotes, 
 import { drawGrid } from '../../fireProtection/drawing/sheetSprinklerPlan';
 import { drawPipes, odOfLabel } from '../../pipes/pipeGeometry';
 import { FIXTURES, clause } from '../codes';
-import { buildingBox, plantPoint, sewerPoint } from '../drainage';
+import { buildingBox, interceptorPoint, outfallPoint, plantPoint, sewerPoint, trapPoint } from '../drainage';
+import { TANK_FAMILIES, balancePipes, roundTanks } from '../plantRoom';
 import { pickWater, drainLabel } from '../pipes';
 import type { FixtureType, FloorPipe, MainPipe, PlLevel, PlUnderlay, Point } from '../plTypes';
 import { visible } from '../wallSnap';
@@ -32,8 +33,10 @@ function pickScale(b: Base): number {
   const g = margins(b.arch);
   return SCALES.find((s) => ((b.area.x1 - b.area.x0) * M) / s <= ZONE.x1 - ZONE.x0 - g.left - 12 && ((b.area.y1 - b.area.y0) * M) / s <= ZONE.y1 - ZONE.y0 - g.top - 12) ?? 2000;
 }
+const WATER = new Set<MainPipe['service']>(['cold', 'hot', 'return']);
 const contentOf = (x: PlSheetData, l: PlLevel): Point[] => [
-  ...l.fixtures, ...x.p.shafts, ...x.d.mains.filter((q) => q.levelId === l.id && q.service === 'cold').flatMap((q) => [q.a, q.b])
+  ...l.fixtures, ...x.p.shafts, ...x.d.mains.filter((q) => q.levelId === l.id && WATER.has(q.service)).flatMap((q) => [q.a, q.b]),
+  ...[x.d.plant.ground, x.d.plant.roof].flatMap((r) => (r?.levelId === l.id ? r.room : [])), ...(l.id === x.p.levels[0].id && x.d.drainage.interceptor ? [trapPoint(x.p), plantPoint(x.p, 'sump')] : []), ...(l.use === 'roof' ? x.d.leaders.flatMap((q) => [q.at, q.drain]) : [])
 ];
 export const planScale = (x: PlSheetData, l: PlLevel): number => pickScale(base(l.underlay, contentOf(x, l)));
 
@@ -172,37 +175,43 @@ function mainLabels(v: Plan, list: MainPipe[]): void {
   }
 }
 
-/** Tanks to their real size, with the pumps beside them. */
+/** The tank room of the level: outline, tank in its material, pump sets, heaters and suction pipes. */
 function drawPlant(v: Plan, x: PlSheetData, l: PlLevel): void {
-  const { p, d } = x;
-  const isLow = l.id === p.levels[0].id;
-  const isTop = l.id === p.levels[p.levels.length - 1].id;
-  const put = (q: Point, length: number, width: number, lines: string[], pumps: number): void => {
-    const [cx, cy] = v.pt(q);
-    // the header pipes leave the marked point upwards: the tank stands below it
-    const y1 = cy - 900;
-    v.c.b.rect('P-EQPM', cx - length * 500, y1 - width * M, length * M, width * M);
-    v.P.addHard({ x0: cx - length * 500, y0: y1 - width * M, x1: cx + length * 500, y1 });
-    for (let i = 0; i < pumps; i++) {
-      const px = cx + (i - (pumps - 1) / 2) * 700;
-      v.c.b.insert('P-PUMP', px, cy - 450, 90, {}, 400, 'P-EQPM');
-      v.P.addHard({ x0: px - 200, y0: cy - 650, x1: px + 200, y1: cy - 250 });
+  const quad = (b: { x: number; y: number; rot: number; w: number; d: number }): Pt[] => {
+    const a = (b.rot * Math.PI) / 180;
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, w]) => v.pt({ x: b.x + ((u * b.w) / 2) * Math.cos(a) - ((w * b.d) / 2) * Math.sin(a), y: b.y + ((u * b.w) / 2) * Math.sin(a) + ((w * b.d) / 2) * Math.cos(a) }));
+  };
+  const boxOf = (q: readonly Pt[]): { x0: number; y0: number; x1: number; y1: number } => ({ x0: Math.min(...q.map((t) => t[0])), y0: Math.min(...q.map((t) => t[1])), x1: Math.max(...q.map((t) => t[0])), y1: Math.max(...q.map((t) => t[1])) });
+  for (const r of [x.d.plant.ground, x.d.plant.roof]) {
+    if (!r || r.levelId !== l.id) continue;
+    const t = r.tank;
+    const all = r.kind === 'ground' ? x.d.water : null;
+    if (r.drawn) v.c.b.polyline('P-SHFT', r.room.map((q) => v.pt(q)), true);
+    const body = quad(r.body);
+    if (t.round) for (const q of roundTanks(r)) { const [cx, cy] = v.pt(q); v.c.b.circle('P-EQPM', cx, cy, q.dia * 500); }
+    else {
+      v.c.b.polyline('P-EQPM', body, true);
+      v.c.b.polyline('P-EQPM', quad({ ...r.body, w: r.body.w - 2 * t.wall, d: r.body.d - 2 * t.wall }), true);
+      if (t.compartments > 1) { const m = quad({ ...r.body, w: 0.001 }); v.c.b.line('P-EQPM', m[0][0], m[0][1], m[3][0], m[3][1]); }
     }
-    v.P.callout([cx - length * 500, y1 - (width * M) / 2], lines, 2.5, [180, 200, 160, 0, 270, 225, 315, 135, 45]);
-  };
-  const pumps = (roof: boolean): { n: number; text: string[] } => {
-    const sets = [...(!roof && d.water.transfer ? [d.water.transfer] : []), ...d.water.zones.filter((z) => z.pumps && (z.kind === 'roof-booster') === roof).map((z) => z.pumps!)];
-    return { n: sets.reduce((a, q) => a + q.duty + q.standby, 0), text: sets.map((q) => `${q.tag}: ${q.duty}+${q.standby}`) };
-  };
-  if (isLow && d.water.totalUnits > 0 && p.shafts.length) {
-    const g = d.water.ground;
-    const q = pumps(false);
-    put(plantPoint(p, 'groundTank'), g.length, g.width, [`${g.tag}, ${g.volumeM3} m3`, ...q.text], q.n);
-  }
-  if (isTop && d.water.roof && p.shafts.length) {
-    const g = d.water.roof;
-    const q = pumps(true);
-    put(plantPoint(p, 'roofTank'), g.length, g.width, [`${g.tag}, ${g.volumeM3} m3`, ...q.text], q.n);
+    v.P.addHard(boxOf(body));
+    for (const b of r.blocks) {
+      if (!b.placed) continue;
+      for (const q of b.items) {
+        const [cx, cy] = v.pt(q);
+        if (b.kind === 'pumps' && !q.vessel) v.c.b.insert('P-PUMP', cx, cy, 90 - b.rot, {}, 400, 'P-EQPM');
+        else v.c.b.circle('P-EQPM', cx, cy, q.dia * 500);
+      }
+      v.P.addHard(boxOf(quad(b)));
+    }
+    v.pipes('P-DOMW-COLD', [...r.suction, ...balancePipes(r)].map((q) => ({ ...q, label: r.suctionPipe.label })));
+    const name = `${t.tag}, ${t.volumeM3} m3 ${TANK_FAMILIES[t.material].short}${t.round ? ` (${t.round} TANKS)` : ''}`;
+    v.P.callout([(body[0][0] + body[2][0]) / 2, (body[0][1] + body[2][1]) / 2], [name], 2.5, [180, 200, 160, 0, 270, 225, 315, 135, 45]);
+    const sets = [...(all?.transfer ? [all.transfer] : []), ...x.d.water.zones.flatMap((z) => [...(z.pumps ? [z.pumps] : [])])];
+    for (const b of r.blocks) if (b.placed) {
+      const s = sets.find((q) => q.tag === b.tag);
+      v.P.callout(v.pt(b), [s ? `${b.tag}: ${s.duty}+${s.standby}` : b.tag], 2.5, [90, 60, 120, 45, 135, 0, 180, 270, 300, 240]);
+    }
   }
 }
 
@@ -214,8 +223,10 @@ export function drawWaterPlan(c: SheetCtx, x: PlSheetData, l: PlLevel): void {
   const used = drawFixtures(v, l, (t) => FIXTURES[t].supplyIn > 0);
   const pipes = (d.floorPipes[l.id] ?? []).filter((q) => q.service === 'cold' || q.service === 'hot');
   for (const k of ['cold', 'hot'] as const) v.pipes(LAYER[k], pipes.filter((q) => q.service === k));
-  const mains = d.mains.filter((q) => q.levelId === l.id && q.service === 'cold');
-  v.pipes('P-DOMW-COLD', mains);
+  const mains = d.mains.filter((q) => q.levelId === l.id && WATER.has(q.service));
+  v.pipes('P-DOMW-COLD', mains.filter((q) => q.service === 'cold'));
+  v.pipes('P-DOMW-HOTW', mains.filter((q) => q.service === 'hot'));
+  v.pipes('P-DOMW-RETN', mains.filter((q) => q.service === 'return'));
   drawPlant(v, x, l);
   // isolating valve at the shaft
   for (const q of pipes) {
@@ -237,7 +248,7 @@ export function drawWaterPlan(c: SheetCtx, x: PlSheetData, l: PlLevel): void {
   mainLabels(v, mains);
   labels(v, pipes, (q) => q.label);
   const types = [...new Set(l.fixtures.map((f) => f.type))].filter((t) => FIXTURES[t].supplyIn > 0);
-  const hot = pipes.some((q) => q.service === 'hot');
+  const hot = pipes.some((q) => q.service === 'hot') || mains.some((q) => q.service === 'hot');
   const type = new Map(l.fixtures.map((f) => [f.id, f.type]));
   const size = (t: FixtureType, service: 'cold' | 'hot'): string => {
     if (FIXTURES[t].ipc[1][service === 'hot' ? 1 : 0] === 0 && !(t === 'heater' && service === 'cold')) return '-';
@@ -281,20 +292,44 @@ export function drawDrainPlan(c: SheetCtx, x: PlSheetData, l: PlLevel): void {
       v.P.callout([x0, cy + 500 * q.width], [`${q.tag} ${q.width.toFixed(1)} x ${q.width.toFixed(1)} x ${q.depth.toFixed(2)} DEEP`], 2.5, [135, 150, 120, 180, 90, 45, 225]);
     });
   }
+  const oi = d.drainage.interceptor;
+  if (oi && isLow) {
+    v.pipes('P-SANR-PIPE', d.mains.filter((q) => q.service === 'garage' && q.levelId === l.id), true);
+    const put = (q: Point, w: number, h: number, text: string): void => {
+      const [cx, cy] = v.pt(q);
+      const r = { x0: cx - w * 500, y0: cy - h * 500, x1: cx + w * 500, y1: cy + h * 500 };
+      c.b.rect('P-EQPM', r.x0, r.y0, w * M, h * M);
+      v.P.addHard(r);
+      v.P.callout([cx, r.y1], [text], 2.5, [90, 60, 120, 45, 135, 270, 0, 180]);
+    };
+    put(trapPoint(p), 0.6, 0.6, 'SAND TRAP 600 x 600');
+    put(interceptorPoint(p, oi.length), oi.length, oi.width, `${oi.tag} ${oi.volumeM3.toFixed(1)} m3`);
+  }
   const st = new Set(storeysOfLevel(x, l).map((q) => q.index));
   const above = !storeysOfLevel(x, l)[0].below;
   drawShafts(v, x, (tag) => (above ? d.drainage.stacks.filter((q) => q.shaftTag === tag).map((q) => `${q.tag} ${drainLabel(q.sizeIn)}${q.loads.some((n) => st.has(n.storey)) ? '' : ' (PASSING)'} + VENT ${drainLabel(q.ventIn)}`) : []));
-  if (d.drainage.storm && l.use === 'roof') l.fixtures.filter((f) => f.type === 'rd').forEach((f, i) => v.P.callout(v.pt(f), [`RL-${i + 1} ${drainLabel(d.drainage.storm!.leaderIn)}`], 2.5));
+  if (d.leaders.length && l.use !== 'garage') for (const q of d.leaders) {
+    // on the roof: the drain, the pipe under the slab and the leader; below: the leader that passes
+    const [cx, cy] = v.pt(q.at);
+    if (l.use === 'roof') {
+      const c1 = { x: q.at.x, y: q.drain.y };
+      v.pipes('P-STRM-PIPE', [{ a: q.drain, b: c1, label: '' }, { a: c1, b: q.at, label: '' }].filter((e) => Math.hypot(e.a.x - e.b.x, e.a.y - e.b.y) > 0.02), true);
+      if (q.id.startsWith('auto-')) c.b.insert(fixtureBlock('rd'), ...v.pt(q.drain), 0, {}, 1000, 'P-SANR-FIXT');
+    }
+    c.b.circle('P-STRM-PIPE', cx, cy, 80);
+    v.P.addHard({ x0: cx - 80, y0: cy - 80, x1: cx + 80, y1: cy + 80 });
+    v.P.callout([cx, cy], [`${q.tag} ${drainLabel(d.drainage.storm!.leaderIn)}`], 2.5);
+  }
   labels(v, pipes, (q) => `${q.label} ${q.slope}%`);
   const types = [...new Set(l.fixtures.map((f) => f.type))].filter((t) => FIXTURES[t].trapIn > 0);
   const garage = l.use === 'garage';
-  side(c, used, l.use === 'roof' ? [] : [['P-SANR-PIPE', garage ? 'GARAGE DRAIN' : 'SOIL AND WASTE']], garage ? [
+  side(c, used, l.use === 'roof' ? [['P-STRM-PIPE', 'RAIN WATER PIPE']] : [['P-SANR-PIPE', garage ? 'GARAGE DRAIN' : 'SOIL AND WASTE']], garage ? [
     `Garage drains run to the sand trap, the oil interceptor and the sump pit (${clause(p.code, p.settings, 'oil')}).`,
     'Lay the garage floor to a fall of at least 1 % towards the drains. Heavy duty covers.',
     'Provide cleanouts at changes of direction and at the end of each run.',
     'Pipe positions are diagrammatic. Coordinate them on site with the structure.'
   ] : l.use === 'roof' ? [
-    `Rainfall ${p.settings.rainfall} mm/h (${clause(p.code, p.settings, 'storm')}). Leaders are placed at the drains.`,
+    `Rainfall ${p.settings.rainfall} mm/h (${clause(p.code, p.settings, 'storm')}). The pipe from the drain to its leader hangs under the roof slab at 1 %.`,
     'Lay the roof to a fall of at least 1 % towards the drains.',
     'Provide overflow openings in the parapet 50 mm above the drain level.',
     'Rain water runs in its own pipes and does not enter the soil drain.'
@@ -312,7 +347,7 @@ const siteBase = (x: PlSheetData): Base => {
   const b = buildingBox(x.p);
   const l = x.p.levels.find((q) => !q.below) ?? x.p.levels[0];
   const inner = base(l.underlay, [{ x: b.x0, y: b.y0 }, { x: b.x1, y: b.y1 }, ...x.p.shafts]);
-  const far = [...x.d.drainage.chambers, sewerPoint(x.p)];
+  const far = [...x.d.drainage.chambers, sewerPoint(x.p), ...x.d.mains.filter((q) => q.service === 'storm').flatMap((q) => [q.a, q.b])];
   const a = inner.area;
   const area = { x0: Math.min(a.x0, ...far.map((q) => q.x - 1.5)), x1: Math.max(a.x1, ...far.map((q) => q.x + 1.5)), y0: Math.min(a.y0, ...far.map((q) => -q.y - 1.5)), y1: Math.max(a.y1, ...far.map((q) => -q.y + 1.5)) };
   // the grid belongs to the floor plans
@@ -327,7 +362,9 @@ export function drawSitePlan(c: SheetCtx, x: PlSheetData): void {
   sheetTitle(c, 28, 574, 'OUTSIDE DRAINAGE PLAN', `SCALE 1:${s}   LEVELS IN METRES FROM THE GROUND FLOOR`);
   const ch = d.drainage.chambers;
   const sewer = sewerPoint(p);
-  const mains = d.mains.filter((q) => q.service !== 'cold');
+  const mains = d.mains.filter((q) => q.service === 'drain' || q.service === 'pumped');
+  const storm = d.mains.filter((q) => q.service === 'storm');
+  v.pipes('P-STRM-PIPE', storm, true);
   v.pipes('P-SANR-PIPE', mains.filter((q) => q.service === 'drain'), true);
   v.pipes('P-SANR-PUMP', mains.filter((q) => q.service === 'pumped'));
   // each run between two chambers is its own straight pipe
@@ -347,6 +384,13 @@ export function drawSitePlan(c: SheetCtx, x: PlSheetData): void {
   const [sx, sy] = v.pt(sewer);
   c.b.circle('P-SITE', sx, sy, r);
   v.P.addHard({ x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r });
+  if (storm.length) {
+    const [ox, oy] = v.pt(outfallPoint(p));
+    c.b.circle('P-SITE', ox, oy, r);
+    v.P.addHard({ x0: ox - r, y0: oy - r, x1: ox + r, y1: oy + r });
+    v.P.callout([ox, oy], ['STORM OUTFALL', 'CONFIRM LEVEL ON SITE'], 2.5, [270, 0, 300, 45, 90, 180, 135]);
+    for (const q of d.leaders) v.P.callout(v.pt(q.at), [q.tag], 2.5);
+  }
   for (const q of ch) {
     const [cx, cy] = v.pt(q);
     v.P.callout([cx, cy - r], [`${q.tag}  ${q.size}`, `CL ${lvl(q.ground)}  IL ${lvl(q.invert)}`, `DEPTH ${q.depth.toFixed(2)} m`], 2.5, [270, 250, 290, 235, 305, 90, 45, 135, 0, 180]);
@@ -361,12 +405,13 @@ export function drawSitePlan(c: SheetCtx, x: PlSheetData): void {
     const t = `${drainLabel(q.next.sizeIn)}  ${q.next.slope}%  ${q.next.length.toFixed(1)} m`;
     if ((q.x !== to.x && q.y !== to.y) || !v.along({ a: q, b: to }, t)) v.P.callout(v.pt({ x: (q.x + to.x) / 2, y: (q.y + to.y) / 2 }), [t], 2.5, [45, 30, 60, 90, 135, 0, 270, 300]);
   });
-  mainLabels(v, mains.filter((q) => q.service === 'pumped'));
-  side(c, new Set(), [['P-SANR-PIPE', 'DRAIN'], ...(d.drainage.sumps.length ? [['P-SANR-PUMP', 'PUMPED DISCHARGE'] as [string, string]] : [])], [
+  mainLabels(v, [...mains.filter((q) => q.service === 'pumped'), ...storm]);
+  side(c, new Set(), [['P-SANR-PIPE', 'DRAIN'], ...(storm.length ? [['P-STRM-PIPE', 'RAIN WATER DRAIN'] as [string, string]] : []), ...(d.drainage.sumps.length ? [['P-SANR-PUMP', 'PUMPED DISCHARGE'] as [string, string]] : [])], [
     'Check the level and position of the public sewer on site before any work starts.',
     `Drain sizes and falls: ${clause(p.code, p.settings, 'drain')}.`,
     'Chamber sizes by depth are usual practice, not code values.',
     'Rain water runs in its own system and is not connected to these chambers.',
+    ...(storm.length ? ['Fit a gully or an inspection chamber at each foot and change of direction of the rain water drain.'] : []),
     'CL = cover level, IL = invert level.'
   ], mk('CHAMBER SCHEDULE', [['TAG', 'CL', 'IL', 'DEPTH', 'SIZE'], ...ch.slice(0, 26).map((q) => [q.tag, lvl(q.ground), lvl(q.invert), q.depth.toFixed(2), q.size])], 2.5));
 }

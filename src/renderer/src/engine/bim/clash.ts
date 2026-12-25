@@ -144,7 +144,7 @@ export function findClashes(m: BimModel, o: ClashOptions): Clash[] {
 
 /** Who gives way: gravity pipes and large ducts stay, small pressure pipes move. */
 const RANK: Record<SystemId, number> = {
-  SLAB: 0, COLUMN: 0, WALL: 0, DRAINAGE: 1, 'GARAGE-DRAIN': 1, STORM: 1, SANITARY: 1, 'HVAC-EQUIPMENT': 2, SUPPLY: 3, RETURN: 4, 'FIRE-PUMP': 4, STANDPIPE: 5, SPRINKLER: 6, AGENT: 6, 'HOT-WATER': 7, 'COLD-WATER': 7, REFRIGERANT: 8
+  SLAB: 0, COLUMN: 0, WALL: 0, DRAINAGE: 1, 'GARAGE-DRAIN': 1, STORM: 1, CONDENSATE: 1, SANITARY: 1, 'HVAC-EQUIPMENT': 2, SUPPLY: 3, RETURN: 4, 'FIRE-PUMP': 4, STANDPIPE: 5, SPRINKLER: 6, AGENT: 6, 'HOT-WATER': 7, 'COLD-WATER': 7, REFRIGERANT: 8
 };
 const label = (e: BimElement): string => `${SYSTEMS[e.system].name.toLowerCase()} ${e.cat.replace('-', ' ')} ${e.type}`;
 

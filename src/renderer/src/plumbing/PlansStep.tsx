@@ -10,6 +10,7 @@ import { RecognizeDialog } from '../recognition/RecognizeDialog'
 import { type PlTool, usePlumbingStore } from '../store/plumbingStore'
 import { FixtureGlyph } from './FixtureGlyph'
 import { PIPE_COLORS, PlumbingCanvas } from './PlumbingCanvas'
+import { PlantPanel } from './PlantPanel'
 import { btn, card, input } from './plUi'
 
 const SINGLE: FixtureType[] = ['wc', 'wcv', 'urinal', 'lav', 'shower', 'bath', 'bidet', 'sink', 'dw', 'wm', 'mop', 'hose', 'df', 'fd', 'heater', 'gd', 'rd']
@@ -112,15 +113,29 @@ export const PlansStep: React.FC = () => {
             {toolButton({ kind: 'guide-water' }, 'Water route', 'Point that the water pipes must pass')}
             {toolButton({ kind: 'guide-drain' }, 'Drain route', 'Point that the drains must pass')}
           </div>
-          <span className={head}>Site and plant</span>
+          {(level.id === ground.id || level.id === project.levels[0].id) && <span className={head}>Site and plant</span>}
           <div className="grid grid-cols-2 gap-1.5">
             {level.id === ground.id && <>{toolButton({ kind: 'chamber' }, 'Chamber')}{toolButton({ kind: 'sewer' }, 'Sewer')}</>}
-            {level.id === project.levels[0].id && <>{toolButton({ kind: 'groundTank' }, 'Tank room')}{toolButton({ kind: 'sump' }, 'Sump pit')}</>}
-            {level.id === top.id && toolButton({ kind: 'roofTank' }, 'Roof tank')}
+            {level.id === ground.id && toolButton({ kind: 'outfall' }, 'Storm outfall', 'End of the rain water drain')}
+            {level.id === project.levels[0].id && <>{toolButton({ kind: 'sump' }, 'Sump pit')}{toolButton({ kind: 'interceptor' }, 'Interceptor', 'Sand trap and oil interceptor of the garage')}</>}
           </div>
+          {(level.use !== 'roof' && level.count === 1 || level.id === top.id) && <span className={head}>Tank and pump room</span>}
+          {level.use !== 'roof' && level.count === 1 && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {toolButton({ kind: 'room-ground' }, 'Draw room', 'Draw the ground tank and pump room on this level')}
+              {toolButton({ kind: 'groundTank' }, 'Set place', 'A room of the needed size at this place')}
+            </div>
+          )}
+          {level.id === top.id && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {toolButton({ kind: 'room-roof' }, 'Draw roof area', 'Draw the area for the roof tank and its pumps')}
+              {toolButton({ kind: 'roofTank' }, 'Set place', 'An area of the needed size at this place')}
+            </div>
+          )}
           {project.site.chambers.length > 0 && level.id === ground.id && <button className={btn} onClick={() => s.setSite({ chambers: [] })}>Arrange chambers automatically</button>}
         </div>
         <div className="flex-1 min-w-0 flex flex-col gap-2">
+          <PlantPanel levelId={level.id} />
           <PlumbingCanvas />
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-neutral-400 min-h-8">
             {([['cold', 'Cold water'], ['hot', 'Hot water'], ['drain', 'Drainage']] as const).map(([k, t]) => <span key={k} className="flex items-center gap-1.5"><span className="w-5 h-1 rounded" style={{ background: PIPE_COLORS[k] }} />{t}</span>)}

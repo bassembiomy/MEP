@@ -1,9 +1,10 @@
 /** Moving parts of a plumbing project by hand: fixtures keep their back to the wall, line up with others and never stand on each other. */
 import { polygonsOverlap } from '../fireProtection/project/levelGeometry';
 import { FIXTURES } from './codes';
-import { chamberPoints, plantPoint, sewerPoint } from './drainage';
+import { chamberPoints, outfallPoint, plantPoint, sewerPoint, trapPoint } from './drainage';
+import { choiceOf, insideRoom, roomPoints } from './plantRoom';
 import { plId } from './plumbingFile';
-import type { Fixture, PlumbingProject, Point } from './plTypes';
+import type { Fixture, PlantKind, PlantLayout, PlumbingProject, Point, RainLeader } from './plTypes';
 import { snapToWall, type Seg } from './wallSnap';
 
 export interface PlumbingMove {
@@ -15,7 +16,26 @@ export interface MoveHelp {
   walls: readonly Seg[];
   /** Pull towards other parts, m; 0 = free. */
   pull: number;
+  /** The design before the move: rooms, tanks and leaders that the program placed. */
+  design?: { plant: Record<PlantKind, PlantLayout | null>; leaders: readonly RainLeader[] };
 }
+const KINDS: PlantKind[] = ['ground', 'roof'];
+/** Ids on the canvas: room:ground, tank:ground, corner:ground:2, leader:<drain>. */
+export const plantIds = { room: (k: PlantKind): string => `room:${k}`, tank: (k: PlantKind): string => `tank:${k}`, corner: (k: PlantKind, i: number): string => `corner:${k}:${i}`, leader: (id: string): string => `leader:${id}` };
+const flat = (pts: readonly Point[]): number[] => pts.flatMap((q) => [mm(q.x), mm(q.y)]);
+
+/** Two sides of the outline cross or touch each other. */
+export function crossed(pts: readonly Point[]): boolean {
+  const n = pts.length;
+  const side = (a: Point, b: Point, c: Point): number => Math.sign(Math.round(((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * 1e6));
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    const [a, b, c, d] = [pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]];
+    if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return true;
+  }
+  return false;
+}
+
 const PLANT = ['sewer', 'groundTank', 'roofTank', 'sump'] as const;
 const FLAT = new Set(['fd', 'gd', 'rd']);
 /** A fixture this near to a wall stands against it, m. */
@@ -45,6 +65,9 @@ const corners = (x: number, y: number, rot: number, w: number, d: number): numbe
   return [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].flatMap(([u, v]) => [x + u * Math.cos(a) - v * Math.sin(a), y + u * Math.sin(a) + v * Math.cos(a)]);
 };
 const bodyOf = (f: Fixture): number[] => corners(f.x, f.y, f.rot, FIXTURES[f.type].w, FIXTURES[f.type].d);
+
+/** The turn of the tank as it stands now, to keep it while it is moved. */
+export const turnAgainst = (r: PlantLayout): 0 | 90 => (Math.round(Math.abs(r.body.rot - r.rot) / 90) % 2 ? 90 : 0);
 
 /** The first pair that stands on each other because of the move. */
 function newClash(before: PlumbingProject, after: PlumbingProject, levelId: string, ids: ReadonlySet<string>): string | null {
@@ -112,6 +135,33 @@ export function movePlumbing(p: PlumbingProject, levelId: string, idList: readon
     if (!ids.has(k)) continue;
     const at = k === 'sewer' ? sewerPoint(p) : plantPoint(p, k);
     site[k] = { x: mm(at.x + shift.x), y: mm(at.y + shift.y) };
+  }
+  if (ids.has('interceptor')) { const t = trapPoint(p); site.interceptor = { x: mm(t.x + shift.x), y: mm(t.y + shift.y) }; }
+  if (ids.has('outfall')) { const t = outfallPoint(p); site.outfall = { x: mm(t.x + shift.x), y: mm(t.y + shift.y) }; }
+  for (const q of help.design?.leaders ?? []) if (ids.has(plantIds.leader(q.id))) site.leaders = { ...site.leaders, [q.id]: { x: mm(q.at.x + shift.x), y: mm(q.at.y + shift.y) } };
+  for (const k of KINDS) {
+    const r = help.design?.plant[k];
+    const c = choiceOf(p, k);
+    if (!r) continue;
+    const put = (v: Partial<typeof c>): void => { site.plant = { ...site.plant, [k]: { ...site.plant?.[k], ...v } }; };
+    const add = (q: Point): Point => ({ x: mm(q.x + shift.x), y: mm(q.y + shift.y) });
+    if (ids.has(plantIds.room(k))) {
+      if (c.outline) put({ outline: flat(roomPoints(c).map(add)), ...(c.tank ? { tank: add(c.tank) } : {}) });
+      else { const key = k === 'ground' ? 'groundTank' as const : 'roofTank' as const; site[key] = add(plantPoint(p, key)); }
+      continue;
+    }
+    const room = c.outline ? roomPoints(c) : r.room;
+    const next = room.map((q, i) => (ids.has(plantIds.corner(k, i)) ? add(q) : q));
+    if (next.some((q, i) => q !== room[i])) {
+      if (crossed(next)) return { project: p, problem: 'The sides of the room would cross.', guides: {} };
+      put({ outline: flat(next) });
+    }
+    if (ids.has(plantIds.tank(k))) {
+      const at = add(r.body);
+      const box = corners(at.x, at.y, r.body.rot, r.body.w, r.body.d);
+      if ([0, 2, 4, 6].some((i) => !insideRoom({ x: box[i], y: box[i + 1] }, room))) return { project: p, problem: 'The tank would stand outside its room.', guides: {} };
+      put({ outline: flat(room), tank: at, rot: turnAgainst(r) });
+    }
   }
   const project: PlumbingProject = {
     ...p,

@@ -5,9 +5,10 @@
  */
 import { FIXTURES, HOT_FACTORS, HOT_GPH, overflowIn, tankDrainIn } from './codes';
 import { plantPoint } from './drainage';
+import { choiceOf, maxDepth, plantLevel, tankSizes } from './plantRoom';
 import { type Loads, countsOf, floorLoss, levelLoads, shaftsOf } from './floors';
 import { BAR_PER_M, GPM, flowOf, pickWater, pumpSet } from './pipes';
-import type { FixtureType, FloorPipe, HeaterPlant, PipePick, PlumbingProject, Point, PressureZone, PumpSet, Riser, RiserSegment, Storey, StoreyPressure, Tank, WaterDesign } from './plTypes';
+import type { FixtureType, FloorPipe, HeaterPlant, PipePick, PlantKind, PlumbingProject, Point, PressureZone, PumpSet, Riser, RiserSegment, Storey, StoreyPressure, Tank, WaterDesign } from './plTypes';
 
 const OUTLET = 1; // m above the floor
 /** Valves, meter and strainer between the source and the riser, bar. */
@@ -15,18 +16,19 @@ const FIXED_LOSS = 0.1;
 
 const up = (v: number, step: number): number => Math.ceil(v / step - 1e-9) * step;
 
-export function makeTank(tag: string, volumeM3: number, depth: number, fillLs: number): Tank {
-  const area = volumeM3 / depth;
-  const width = Math.max(1, up(Math.sqrt(area / 1.5), 0.25));
+export function makeTank(p: PlumbingProject, k: PlantKind, tag: string, volumeM3: number, depth: number, fillLs: number, fit?: Tank | null): Tank {
+  const c = choiceOf(p, k);
+  // the size that fits the room, found by the layout of the room
+  const size = fit && fit.volumeM3 === volumeM3 ? fit : tankSizes(c.material, volumeM3, depth, maxDepth(p, k, c.material, c.buried), c.depth)[0];
   return {
-    tag, volumeM3, depth, width, length: Math.max(1, up(area / width, 0.25)), compartments: volumeM3 > 10 ? 2 : 1,
+    ...size, tag, volumeM3,
     overflowIn: overflowIn(fillLs / GPM), drainIn: tankDrainIn((volumeM3 * 264.172) / (volumeM3 > 10 ? 2 : 1))
   };
 }
 
 const dist = (a: Point | null, b: Point | null): number => (a && b ? Math.abs(a.x - b.x) + Math.abs(a.y - b.y) : 15);
 
-export function designWater(p: PlumbingProject, storeys: Storey[], pipes: Record<string, FloorPipe[]>): WaterDesign {
+export function designWater(p: PlumbingProject, storeys: Storey[], pipes: Record<string, FloorPipe[]>, fit?: { ground: Tank | null; roof: Tank | null }): WaterDesign {
   const s = p.settings;
   const g = BAR_PER_M;
   const shafts = shaftsOf(p);
@@ -55,9 +57,10 @@ export function designWater(p: PlumbingProject, storeys: Storey[], pipes: Record
   const fill = roofL / (s.fillHours * 3600);
   const roofStorey = storeys[storeys.length - 1];
   const roofFloor = roofStorey ? (roofStorey.use === 'roof' ? roofStorey.z : roofStorey.z + roofStorey.ftf) + s.roofTankStand : 0;
-  const groundFloor = Math.min(0, storeys[0]?.z ?? 0);
-  const ground = makeTank('GWT-1', Math.max(1, up((s.storageDays * dailyL - roofL) / 1000 + s.fireReserveM3, 0.5)), 2, Math.max(fill, 1));
-  const roof = roofL > 0 ? makeTank('RWT-1', Math.max(1, up(roofL / 1000, 0.5)), 1.5, fill) : null;
+  const plantId = plantLevel(p, 'ground').id;
+  const groundFloor = choiceOf(p, 'ground').levelId ? storeys.find((st) => st.levelId === plantId)?.z ?? 0 : Math.min(0, storeys[0]?.z ?? 0);
+  const ground = makeTank(p, 'ground', 'GWT-1', Math.max(1, up((s.storageDays * dailyL - roofL) / 1000 + s.fireReserveM3, 0.5)), 2, Math.max(fill, 1), fit?.ground);
+  const roof = roofL > 0 ? makeTank(p, 'roof', 'RWT-1', Math.max(1, up(roofL / 1000, 0.5)), 1.5, fill, fit?.roof) : null;
   let transfer: PumpSet | null = null;
   let transferMain: PipePick | null = null;
   if (roof) {

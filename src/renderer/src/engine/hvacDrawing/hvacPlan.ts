@@ -4,6 +4,7 @@ import { entitiesBBox } from '../fireProtection/drawing/drawingBuilder';
 import { type Box, FRAME, PX, PY, Placer, type SheetCtx, TBLK, clipLine, drawNotes, drawSymbolLegend, sheetBlocks, sheetTitle, textBox, textWidth } from '../fireProtection/drawing/sheetKit';
 import { flowForDisplay, flowUnit, pixelsPerFoot, supplyFlow, zoneLoads, type ZoneLoads } from './hvacData';
 import type { Pt } from '../ducts/ductGeometry';
+import type { CondensateDesign, CondensateLevel } from '../hvacCondensate';
 import { CONDENSER, refrigerantRoute, ductWidthMm as nominalWidth, terminalWidthMm as terminalWidth, unitHalf, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from './components';
 import { isReturn, outdoorTags, outdoorUnitsOf, sizeText, terminalKey, terminalMarks, terminalsOf, unitTags, unitsOf } from './tags';
 
@@ -30,6 +31,8 @@ export interface PlanModel extends HvacDrawingInput {
   cuTags: Map<string, string[]>;
   marks: Map<string, string>;
   loads: Map<string, ZoneLoads>;
+  /** Condensate drains of this level, and the riser of the building. */
+  condensate?: { design: CondensateDesign; level: CondensateLevel; lowest: boolean };
 }
 
 /** Paper area of the plan. */
@@ -225,7 +228,7 @@ function finish(v: View, title: string, notes: string[]): void {
   for (const i of [0, 2, 4]) c.b.text('FP-ANNO', x0 + part * i, y0 + 3.5 * s, 2, `${(part * i) / 1000}${i === 4 ? ' m' : ''}`, { align: 'center' });
   c.b.insert('M-NORTH', PX(c, 815), PY(c, 562), 0, {}, 16 * s, 'FP-ANNO');
   const used = sheetBlocks(c).filter((n) => n !== 'M-NORTH');
-  const layers: [string, string][] = ([['M-DUCT-SUPL', 'SUPPLY AIR DUCT'], ['M-DUCT-RETN', 'RETURN AIR DUCT'], ['M-DUCT-FLEX', 'FLEXIBLE DUCT / CANVAS CONNECTOR'], ['M-REFG-PIPE', 'REFRIGERANT LINE SET (LIQUID + GAS)'], ['A-ROOM', 'ROOM OUTLINE'], ['A-BKGD', 'ARCHITECTURAL BACKGROUND']] as [string, string][]).filter(([l]) => c.b.entities.some((e) => e.layer === l && 'x1' in e ? inSheet(c, e.x1) : e.layer === l && e.kind === 'polyline' && inSheet(c, e.points[0][0])));
+  const layers: [string, string][] = ([['M-DUCT-SUPL', 'SUPPLY AIR DUCT'], ['M-DUCT-RETN', 'RETURN AIR DUCT'], ['M-DUCT-FLEX', 'FLEXIBLE DUCT / CANVAS CONNECTOR'], ['M-REFG-PIPE', 'REFRIGERANT LINE SET (LIQUID + GAS)'], ['M-CNDS-PIPE', 'CONDENSATE DRAIN, ARROW TO THE RISER'], ['A-ROOM', 'ROOM OUTLINE'], ['A-BKGD', 'ARCHITECTURAL BACKGROUND']] as [string, string][]).filter(([l]) => c.b.entities.some((e) => e.layer === l && 'x1' in e ? inSheet(c, e.x1) : e.layer === l && e.kind === 'polyline' && inSheet(c, e.points[0][0])));
   const lg = drawSymbolLegend(c, TBLK.x0 + 3, 540, 87, { blocks: used, lines: layers });
   drawNotes(c, TBLK.x0 + 3, 540 - lg.h - 8, 174, 'NOTES', notes, 2.3);
 }
@@ -410,6 +413,38 @@ export function drawSettingOutPlan(c: SheetCtx, m: PlanModel): Placer {
   return v.P;
 }
 
+/** Condensate drains: dashed pipes with fall arrows and sizes, and the riser. */
+function drawCondensate(v: View): void {
+  const q = v.m.condensate;
+  if (!q?.level.drops.length) return;
+  const { b } = v.c;
+  const quads = v.m.zones.flatMap((z) => unitQuads(v, z));
+  const big = new Map<number, { len: number; at: Pt }>();
+  for (const e of q.level.pipes) {
+    const [p, o] = [v.at(e.a.x, e.a.y), v.at(e.b.x, e.b.y)];
+    const len = Math.hypot(o[0] - p[0], o[1] - p[1]);
+    if (len < 1) continue;
+    for (const [f, g] of outside(p, o, quads)) b.line('M-CNDS-PIPE', f[0], f[1], g[0], g[1]);
+    v.P.addSoft({ x0: Math.min(p[0], o[0]) - 0.5 * v.s, y0: Math.min(p[1], o[1]) - 0.5 * v.s, x1: Math.max(p[0], o[0]) + 0.5 * v.s, y1: Math.max(p[1], o[1]) + 0.5 * v.s });
+    const mid: Pt = [(p[0] + o[0]) / 2, (p[1] + o[1]) / 2];
+    if (len > 8 * v.s) {
+      // arrow towards the riser
+      const [ux, uy] = [(p[0] - o[0]) / len, (p[1] - o[1]) / len];
+      const s = 1.1 * v.s;
+      b.solid('M-CNDS-PIPE', [[mid[0] + ux * s, mid[1] + uy * s], [mid[0] - ux * s - uy * s * 0.45, mid[1] - uy * s + ux * s * 0.45], [mid[0] - ux * s + uy * s * 0.45, mid[1] - uy * s - ux * s * 0.45]]);
+    }
+    if (len > (big.get(e.mm)?.len ?? 6 * v.s)) big.set(e.mm, { len, at: [mid[0] + (o[0] - p[0]) * 0.2, mid[1] + (o[1] - p[1]) * 0.2] });
+  }
+  for (const [mm, { at }] of big) v.P.callout(at, [`CD Ø${mm} 1 %`], 2);
+  const r = v.at(q.design.riser.x, q.design.riser.y);
+  const rad = Math.max(60, 0.9 * v.s);
+  b.circle('M-CNDS-PIPE', r[0], r[1], rad);
+  b.circle('M-CNDS-PIPE', r[0], r[1], rad * 0.45);
+  v.P.addHard({ x0: r[0] - rad, y0: r[1] - rad, x1: r[0] + rad, y1: r[1] + rad });
+  const words = [`CDR-1 Ø${q.design.mm}`, q.lowest ? 'TO FLOOR DRAIN, AIR GAP' : 'DOWN'];
+  if (!v.P.callout(r, words, 2)) label(v, r, [rad, rad], words);
+}
+
 export function drawEquipmentPlan(c: SheetCtx, m: PlanModel): Placer {
   const v = openPlan(c, m);
   const { b } = c;
@@ -445,13 +480,18 @@ export function drawEquipmentPlan(c: SheetCtx, m: PlanModel): Placer {
     });
     if (m.cuTags.get(z.id)!.length) outdoorUnitsOf(z).forEach((p, i) => label(v, v.at(p.x, p.y), unitHalf(CONDENSER, wallTurn(z, p)), [m.cuTags.get(z.id)![i]]));
   }
+  drawCondensate(v);
   roomNames(v, () => []);
   finish(v, 'EQUIPMENT AND REFRIGERANT PIPING PLAN', [
     'Dimensions are in millimetres, from the inside face of the wall to the centre of the unit.',
     'Keep the manufacturer\'s service clearances around every unit. Provide an access panel below concealed units.',
     'Refrigerant line sizes, length and height limits: to the manufacturer\'s data for the selected unit. Insulate the gas and liquid lines.',
     'Refrigerant routes are schematic. Condensing unit positions are to be confirmed on site.',
-    'Condensate drain: 20 mm (3/4 in) minimum, 1 percent minimum slope to an approved place of disposal (IMC 307.2).',
+    ...(m.condensate?.level.drops.length ? [
+      `Condensate drains: uPVC, 1 percent minimum fall to riser CDR-1, sizes from the connected cooling load of ${m.condensate.level.tons.toFixed(1)} tons on this level (IMC 307.2, Table 307.2.2). Trap at each unit.`,
+      ...(m.condensate.level.drops.some((d) => d.lift === 'built-in pump') ? ['Cassette units lift the condensate with their built-in pump to the high end of the pipe.'] : []),
+      ...(m.condensate.level.drops.some((d) => d.lift === 'drain pump') ? ['High wall units need a condensate drain pump to reach the pipe above the ceiling, or a separate gravity drain through the wall.'] : [])
+    ] : ['Condensate drain: 20 mm (3/4 in) minimum, 1 percent minimum slope to an approved place of disposal (IMC 307.2).']),
     'Seal and fire stop all pipe and duct penetrations of rated walls and floors.'
   ]);
   return v.P;

@@ -11,6 +11,7 @@ import { useProjectStore } from '../store/projectStore';
 import { snapToGrid } from '../engine/geometry';
 import { refitZone } from '../engine/hvacEdit/moveParts';
 import { useHvacMove } from './useHvacMove';
+import { CondensateLayer } from './CondensateLayer';
 import { MoveOverlay } from './MoveOverlay';
 import { CadLayerManagerModal } from '../components/CadLayerManagerModal';
 import Konva from 'konva';
@@ -712,6 +713,7 @@ export const FloorPlanCanvas: React.FC = () => {
 
           <CanvasLabels zones={zones} project={project} stageScale={stageScale} visibility={annotationVisibility} selectedZoneId={selectedZoneId} />
           <MoveOverlay move={move.moving} selected={move.selected} zones={zones} project={project} stageScale={stageScale} />
+          {annotationVisibility.refrigerantPiping && <CondensateLayer stageScale={stageScale} canMove={lodTier >= 2 && drawMode === 'select' && !isSpacePressed} />}
 
           {/* Non-Destructive Deployment Ghost Preview Layer */}
           {activePreview && (

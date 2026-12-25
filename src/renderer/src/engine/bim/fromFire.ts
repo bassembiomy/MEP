@@ -3,6 +3,7 @@ import type { FireDesignResult } from '../fireProtection/fpTypes';
 import type { FireProject, Level } from '../fireProtection/project/fireProjectTypes';
 import { resolveLevel } from '../fireProtection/project/fireProjectModel';
 import { standpipeAnchor } from '../fireProtection/riser/riserPlanOverlay';
+import { tankParts } from './tankFamily';
 import { pumpRoomFrame, tankPolygonUnits } from '../fireProtection/project/pumpRoomPlacement';
 import { formatPipeSize } from '../fireProtection/standards/pipeData';
 import { type BimElement, type BimLevel, type LevelZones, type Part, type V2, type V3, box, rod } from './bimTypes';
@@ -180,7 +181,7 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
     const tank = tankPolygonUnits(p);
     if (tank) {
       const z0 = e0 + el.tankFloorM;
-      out.push({ ...base, id: 'F-tank', cat: 'tank', family: `Fire water tank, ${result.tank.material.replace(/-/g, ' ').replace(/^grp\b/, 'GRP')}`, type: `${result.tank.providedEffectiveM3.toFixed(0)} m3`, parts: [{ k: 'prism', pts: tank.map(([x, y]) => pf.at(x, y)), z0, z1: z0 + result.tank.totalInternalHeightM + result.tank.roofThicknessMm / 1000 }], nets: ['F-pump'], ref: 'NFPA 22', props: { 'Effective m3': Math.round(result.tank.providedEffectiveM3) } });
+      out.push({ ...base, id: 'F-tank', cat: 'tank', family: `Fire water tank, ${result.tank.material.replace(/-/g, ' ').replace(/^grp\b/, 'GRP')}`, type: `${result.tank.providedEffectiveM3.toFixed(0)} m3`, parts: tankParts(tank.map(([x, y]) => pf.at(x, y)), { material: result.tank.material, wall: result.tank.material === 'reinforced-concrete' ? result.tank.wallThicknessMm / 1000 : 0.05, z0, height: result.tank.totalInternalHeightM, base: 0, compartments: result.tank.compartments, module: result.tank.material === 'steel-bolted' ? 1.22 : 1 }), nets: ['F-pump'], ref: 'NFPA 22', props: { 'Effective m3': Math.round(result.tank.providedEffectiveM3) } });
     }
   }
   return out;

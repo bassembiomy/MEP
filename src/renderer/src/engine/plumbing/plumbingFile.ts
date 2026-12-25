@@ -1,6 +1,7 @@
 /** Defaults, fixture blocks and the .mepplumb project file. */
 import { FIXTURES, LITRES, PUBLIC } from './codes';
-import type { Fixture, FixtureType, Occupancy, PlLevel, PlSettings, PlumbingProject } from './plTypes';
+import { TANK_MATERIALS } from './plantRoom';
+import type { Fixture, FixtureType, Occupancy, PlLevel, PlSettings, PlSite, PlumbingProject, Point, TankMaterial } from './plTypes';
 
 export const PLUMBING_FORMAT = 'mep-plumbing-project';
 
@@ -74,5 +75,22 @@ export function parsePlumbing(json: string): PlumbingProject {
     return level;
   });
   if (q.shafts.some((x) => !num(x.x) || !num(x.y))) throw new Error('The project file is damaged: shafts.');
-  return { ...base, ...q, settings: settings as unknown as PlSettings, levels, shafts: q.shafts, site: { ...base.site, ...q.site } };
+  return { ...base, ...q, settings: settings as unknown as PlSettings, levels, shafts: q.shafts, site: readSite({ ...base.site, ...q.site }) };
+}
+/** Drops what a damaged file holds in the places of the plant. */
+function readSite(s: PlSite): PlSite {
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  const at = (q: unknown): Point | null => (q && typeof q === 'object' && num((q as Point).x) && num((q as Point).y) ? { x: (q as Point).x, y: (q as Point).y } : null);
+  const plant: PlSite['plant'] = {};
+  for (const k of ['ground', 'roof'] as const) {
+    const c = s.plant?.[k];
+    if (!c || typeof c !== 'object') continue;
+    plant[k] = {
+      outline: Array.isArray(c.outline) && c.outline.length >= 6 && c.outline.length % 2 === 0 && c.outline.every(num) ? c.outline : null,
+      levelId: typeof c.levelId === 'string' ? c.levelId : null, tank: at(c.tank), rot: c.rot === 0 || c.rot === 90 ? c.rot : null,
+      material: TANK_MATERIALS.includes(c.material as TankMaterial) ? c.material! : 'reinforced-concrete', depth: num(c.depth) && c.depth > 0 ? c.depth : null, buried: c.buried === true
+    };
+  }
+  const leaders = Object.fromEntries(Object.entries(s.leaders ?? {}).flatMap(([id, q]) => { const v = at(q); return v ? [[id, v]] : []; }));
+  return { ...s, chambers: (Array.isArray(s.chambers) ? s.chambers : []).filter((q) => at(q)), sewer: at(s.sewer), groundTank: at(s.groundTank), roofTank: at(s.roofTank), sump: at(s.sump), plant, leaders, interceptor: at(s.interceptor), outfall: at(s.outfall) };
 }

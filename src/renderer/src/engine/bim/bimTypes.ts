@@ -12,7 +12,7 @@ export type Part =
 
 export type Discipline = 'HVAC' | 'FIRE' | 'PLUMBING' | 'BUILDING';
 export type SystemId =
-  | 'SUPPLY' | 'RETURN' | 'REFRIGERANT' | 'HVAC-EQUIPMENT'
+  | 'SUPPLY' | 'RETURN' | 'REFRIGERANT' | 'CONDENSATE' | 'HVAC-EQUIPMENT'
   | 'SPRINKLER' | 'STANDPIPE' | 'AGENT' | 'FIRE-PUMP'
   | 'COLD-WATER' | 'HOT-WATER' | 'DRAINAGE' | 'GARAGE-DRAIN' | 'STORM' | 'SANITARY'
   | 'WALL' | 'COLUMN' | 'SLAB';
@@ -105,6 +105,7 @@ export const SYSTEMS: Record<SystemId, SystemStyle & { disc: Discipline }> = {
   SUPPLY: { name: 'Supply air', color: '#3b82f6', layer: 'M-DUCT-SUPL', aci: 5, disc: 'HVAC' },
   RETURN: { name: 'Return air', color: '#d946ef', layer: 'M-DUCT-RETN', aci: 6, disc: 'HVAC' },
   REFRIGERANT: { name: 'Refrigerant', color: '#f59e0b', layer: 'M-REFG-PIPE', aci: 30, disc: 'HVAC' },
+  CONDENSATE: { name: 'Condensate drain', color: '#22c55e', layer: 'M-CNDS-PIPE', aci: 92, disc: 'HVAC' },
   'HVAC-EQUIPMENT': { name: 'HVAC units', color: '#93c5fd', layer: 'M-HVAC-EQPM', aci: 151, disc: 'HVAC' },
   SPRINKLER: { name: 'Sprinklers', color: '#ef4444', layer: 'F-SPKL-PIPE', aci: 1, disc: 'FIRE' },
   STANDPIPE: { name: 'Standpipes and fire main', color: '#b91c1c', layer: 'F-STAN-PIPE', aci: 12, disc: 'FIRE' },

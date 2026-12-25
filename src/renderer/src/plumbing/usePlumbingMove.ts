@@ -16,6 +16,7 @@ interface Grab {
   base: PlumbingProject
   ids: string[]
   from: Point
+  design: PlumbingDesign
 }
 /** Above this time a large building is designed when the pointer rests, not at every step. */
 const FAST_MS = 60
@@ -59,7 +60,7 @@ export function usePlumbingMove(levelId: string, walls: readonly Seg[]): Plumbin
     const d = { x: to.x - g.from.x, y: to.y - g.from.y }
     const before = last.current
     if (!before && Math.hypot(d.x, d.y) < tolerance / 2) return
-    const r = movePlumbing(g.base, levelId, g.ids, d, { walls, pull: free ? 0 : tolerance })
+    const r = movePlumbing(g.base, levelId, g.ids, d, { walls, pull: free ? 0 : tolerance, design: g.design })
     const shownDesign = before?.design ?? usePlumbingStore.getState().design
     if (r.problem) {
       show({
@@ -112,7 +113,7 @@ export function usePlumbingMove(levelId: string, walls: readonly Seg[]): Plumbin
     active: () => !!grab.current,
     begin: (list, from) => {
       const own = withOwnChambers(usePlumbingStore.getState().project, list)
-      grab.current = { base: own.project, ids: own.ids, from }
+      grab.current = { base: own.project, ids: own.ids, from, design: usePlumbingStore.getState().design }
       last.current = null
     },
     move: (to, tolerance, free) => {
@@ -146,7 +147,7 @@ export function usePlumbingMove(levelId: string, walls: readonly Seg[]): Plumbin
     nudge: (list, d) => {
       const st = usePlumbingStore.getState()
       const own = withOwnChambers(st.project, list)
-      const r = movePlumbing(own.project, levelId, own.ids, d, { walls: [], pull: 0 })
+      const r = movePlumbing(own.project, levelId, own.ids, d, { walls: [], pull: 0, design: st.design })
       if (!r.problem) {
         st.change(() => r.project)
         st.setSelection(own.ids)

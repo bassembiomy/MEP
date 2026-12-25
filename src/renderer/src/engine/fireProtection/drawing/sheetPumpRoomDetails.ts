@@ -6,7 +6,7 @@
 import { formatPipeSize } from '../standards/pipeData';
 import { ballValve, checkValve, gateValve, pressureGauge } from './symbols';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, dimBoxes, drawNotes, drawTag } from './sheetKit';
-import { odOf, westWallMm } from './sheetGeom';
+import { isPanelTank, odOf, westWallMm } from './sheetGeom';
 
 type Pt = [number, number];
 
@@ -104,8 +104,8 @@ export function pumpRoomDetailNotes(c: Ctx): string[] {
   const ds = room.drainageSump;
   const tr = room.trench;
   return [
-    `Water-retaining tank wall: every pipe passes through a cast-in puddle flange (water stop) - flange OD = pipe OD + 200 mm (rounded up to 10 mm)${pf ? `, here ${pf.puddleFlangeOdMm} mm` : ''}, 10 mm thick, centred in the wall and welded all round to the pipe. Wall sleeves are not used in the tank wall (ACI 350, BS EN 1992-3, NFPA 22).`,
-    'Place the puddle-flange pipe spool before the wall is cast; keep the flange 75 mm minimum clear of reinforcement and fix the pipe against displacement. Hydrostatic test of the tank before backfill and commissioning (NFPA 22).',
+    ...(isPanelTank(r) ? ['Panel tank: every pipe leaves through a flanged nozzle that is bolted to the panel with gaskets and the backing plate of the tank maker. The pump room wall behind it has a steel sleeve with link seal and firestop. Panels are not cut on site without the approval of the tank maker (NFPA 22).', 'Support each suction pipe so that no load acts on the panel. Hydrostatic test of the tank before commissioning (NFPA 22).'] : [`Water-retaining tank wall: every pipe passes through a cast-in puddle flange (water stop) - flange OD = pipe OD + 200 mm (rounded up to 10 mm)${pf ? `, here ${pf.puddleFlangeOdMm} mm` : ''}, 10 mm thick, centred in the wall and welded all round to the pipe. Wall sleeves are not used in the tank wall (ACI 350, BS EN 1992-3, NFPA 22).`,
+    'Place the puddle-flange pipe spool before the wall is cast; keep the flange 75 mm minimum clear of reinforcement and fix the pipe against displacement. Hydrostatic test of the tank before backfill and commissioning (NFPA 22).']),
     'Other wall and slab penetrations: steel sleeve with ID = pipe OD + 50 mm (rounded up to 10 mm), mechanical link-type seal at both faces, annular space firestopped with a tested system giving the wall rating (IBC 714, UL 1479 / ASTM E814).',
     `Pressure sensing line (NFPA 20-2019 4.32 / 10.5.2.1): one 1/2 in brass, copper or series 300 stainless line per controller, tapped between the pump discharge check valve and the discharge isolation valve, never from the suction side or a shared header.`,
     'Each sensing line has two check valves not less than 5 ft (1.5 m) apart, each with a 3/32 in (2.4 mm) orifice in the clapper, followed by a pressure gauge and a test connection at the controller (NFPA 20-2019 10.5.2.1).',
@@ -146,7 +146,7 @@ export function drawPumpRoomDetailsSheet(c: Ctx): void {
   {
     const x0 = 24;
     const w = 200;
-    const bounds = panel(c, x0, ROW1.y0, w, ROW1.h, 1, 'PUDDLE FLANGE DETAIL', 'SCALE 1:10');
+    const bounds = panel(c, x0, ROW1.y0, w, ROW1.h, 1, isPanelTank(r) ? 'TANK NOZZLE DETAIL' : 'PUDDLE FLANGE DETAIL', 'SCALE 1:10');
     const P = new Placer(c, bounds);
     const sk = new Sk(c, P, s / 10, PX(c, x0 + 70), PY(c, ROW1.y0 + ROW1.h - 72));
     const pipeIn = pfPen?.sizeIn ?? sp.suctionPipeIn;
@@ -155,18 +155,29 @@ export function drawPumpRoomDetailsSheet(c: Ctx): void {
     const t = wTank;
     const hh = fod / 2 + 220;
     const stub = 380;
+    const thin = isPanelTank(r);
+    const hole = thin ? od / 2 + 35 : od / 2;
     // wall (with hole for the pipe) – section
-    sk.conc(0, od / 2, t, hh - od / 2);
-    sk.conc(0, -hh, t, hh - od / 2);
+    sk.conc(0, hole, t, hh - hole);
+    sk.conc(0, -hh, t, hh - hole);
+    // panel of the tank with its two nozzle flanges
+    if (thin) for (const sg of [1, -1]) {
+      sk.rect('FP-TANK', -140, sg > 0 ? od / 2 : -hh, 12, hh - od / 2);
+      for (const x of [-152, -128]) sk.rect('FP-WALL', x, sg > 0 ? od / 2 : -fod / 2, 12, fod / 2 - od / 2);
+      sk.line('FP-CNTR', -175, sg * (fod / 2 - 30), -95, sg * (fod / 2 - 30));
+      sk.line('FP-WALL', 0, sg * hole, t, sg * hole);
+    }
     // pipe
     sk.pipe('FP-PIPE-SUCT', [[-stub, 0], [t + stub, 0]], od, true);
     sk.line('FP-WALL', 0, od / 2, t, od / 2);
     sk.line('FP-WALL', 0, -od / 2, t, -od / 2);
     // flange plate (10 mm, centred)
-    sk.rect('FP-WALL', t / 2 - 5, -fod / 2, 10, fod - od);
-    sk.rect('FP-WALL', t / 2 - 5, od / 2, 10, fod / 2 - od / 2);
+    if (!thin) {
+      sk.rect('FP-WALL', t / 2 - 5, -fod / 2, 10, fod - od);
+      sk.rect('FP-WALL', t / 2 - 5, od / 2, 10, fod / 2 - od / 2);
+    }
     // fillet welds
-    for (const sg of [1, -1]) {
+    if (!thin) for (const sg of [1, -1]) {
       for (const dx of [-1, 1]) {
         const px = t / 2 + dx * 5;
         const py = sg * od / 2;
@@ -175,15 +186,17 @@ export function drawPumpRoomDetailsSheet(c: Ctx): void {
     }
     sk.breakV(-stub, -od / 2 - 40, od / 2 + 40, 'FP-ANNO');
     sk.breakV(t + stub, -od / 2 - 40, od / 2 + 40, 'FP-ANNO');
-    sk.text(-stub / 2 - 30, od / 2 + 60 + 40, 2.2, 'TANK (WATER) SIDE', { align: 'center', vAlign: 'bottom' });
+    sk.text(thin ? -stub - 40 : -stub / 2 - 30, od / 2 + 60 + 40, 2.2, 'TANK (WATER) SIDE', { align: 'center', vAlign: 'bottom' });
     sk.text(t + stub / 2 + 30, od / 2 + 60 + 40, 2.2, 'PUMP ROOM SIDE', { align: 'center', vAlign: 'bottom' });
     sk.reg(-stub - 300, od / 2 + 60, t + stub + 300, od / 2 + 200);
     // dimensions
     sk.dim(t, -fod / 2, t, fod / 2, -15, String(fod)); // flange OD, right of the wall
-    sk.dim(0, -hh, t / 2 - 5, -hh, -8, String(Math.round(t / 2 - 5)));
-    sk.dim(t / 2 + 5, -hh, t, -hh, -8, String(Math.round(t / 2 - 5)));
+    if (!thin) {
+      sk.dim(0, -hh, t / 2 - 5, -hh, -8, String(Math.round(t / 2 - 5)));
+      sk.dim(t / 2 + 5, -hh, t, -hh, -8, String(Math.round(t / 2 - 5)));
+    }
     sk.dim(0, -hh, t, -hh, -17, String(t));
-    sk.dim(t / 2 - 5, fod / 2, t / 2 + 5, fod / 2, 8, '10');
+    if (!thin) sk.dim(t / 2 - 5, fod / 2, t / 2 + 5, fod / 2, 8, '10');
     sk.dim(-stub + 60, -od / 2, -stub + 60, od / 2, 8, `OD ${Math.round(od)}`);
     // front view: pipe + flange circles
     const fv = new Sk(c, P, s / 10, PX(c, x0 + 52), PY(c, ROW1.y0 + ROW1.h - 160));
@@ -197,11 +210,18 @@ export function drawPumpRoomDetailsSheet(c: Ctx): void {
     P.text('FP-ANNO', PX(c, x0 + 52), PY(c, ROW1.y0 + ROW1.h - 160 - 36), 2.2, 'VIEW ON FLANGE FROM TANK SIDE', { align: 'center', vAlign: 'middle' });
     // callouts
     P.setBounds({ x0: PX(c, x0 + 3), y0: PY(c, ROW1.y0 + 3), x1: PX(c, x0 + w - 3), y1: PY(c, ROW1.y0 + ROW1.h - 12) });
+    if (thin) {
+      sk.callout(-134, fod / 2 - 10, ['NOZZLE FLANGES ON BOTH FACES', `${fod} OD, GASKETS + BACKING PLATE`], [135, 120, 150, 180]);
+      sk.callout(-134, -hh + 60, ['TANK PANEL'], [180, 200, 225, 160]);
+      sk.callout(t / 2, hole, ['SLEEVE + LINK SEAL + FIRESTOP', 'SEE DETAIL 2'], [60, 45, 90]);
+      sk.callout(t, hh - 120, [`PUMP ROOM WALL ${t} THK`], [0, 45, 315]);
+    } else {
     sk.callout(t / 2, fod / 2 - 50, ['CAST-IN PUDDLE FLANGE', `${fod} OD x 10 THK, CENTRED IN WALL`], [90, 45, 135]);
     sk.callout(t / 2 + 5, od / 2 + 15, ['CONTINUOUS FILLET WELD', 'BOTH SIDES TO PIPE'], [90, 60, 120]);
     sk.callout(0, hh - 120, [`TANK WALL ${t} THK (ACI 350)`, 'WATER-RETAINING CONCRETE'], [180, 135, 225]);
+    }
     // specification block
-    const spec = [`PIPE ${formatPipeSize(pipeIn)} (OD ${Math.round(od)}) - TAG PF-nn`, 'FLANGE OD = PIPE OD + 200 (ROUND UP 10)', 'MATERIAL: STEEL, HOT-DIP GALVANISED (OR SS)', 'NO WALL SLEEVE IN WATER-RETAINING WALL'];
+    const spec = thin ? [`PIPE ${formatPipeSize(pipeIn)} (OD ${Math.round(od)}) - TAG PF-nn`, 'NOZZLE BY THE TANK MAKER, DRILLED TO THE PIPE FLANGE', 'KEEP THE BOLTING SPACE OF THE TANK MAKER', 'PIPE SUPPORT WITHIN 500 OF THE NOZZLE'] : [`PIPE ${formatPipeSize(pipeIn)} (OD ${Math.round(od)}) - TAG PF-nn`, 'FLANGE OD = PIPE OD + 200 (ROUND UP 10)', 'MATERIAL: STEEL, HOT-DIP GALVANISED (OR SS)', 'NO WALL SLEEVE IN WATER-RETAINING WALL'];
     spec.forEach((ln, i) => P.text('FP-ANNO', PX(c, x0 + 78), PY(c, ROW1.y0 + 60 - i * 4.6), 2.2, ln, { vAlign: 'middle' }));
   }
 

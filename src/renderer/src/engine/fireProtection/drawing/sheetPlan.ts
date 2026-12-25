@@ -23,7 +23,7 @@ import {
   reliefValve
 } from './symbols';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, autoCols, drawNotes, drawSymbolLegend, drawTable, drawTag, sheetTitle, splitInterval, textWidth, wrapText } from './sheetKit';
-import { type PipeDraw, drawPipeNetwork, layerOfService, odOf, tankLayout, westWallMm } from './sheetGeom';
+import { drawPipeNetwork, isPanelTank, layerOfService, odOf, tankLayout, type PipeDraw, westWallMm } from './sheetGeom';
 
 /** Extents (room mm) and paper footprint needed by the plan at scale `s`. */
 export function planFit(c: Pick<Ctx, 'r'>, s: number): { widthP: number; heightP: number } {
@@ -823,7 +823,7 @@ export function drawPlanSheet(c: Ctx): void {
     y2 -= kt.h + 8;
     const pr: string[][] = [['TAG', 'SERVICE', 'SIZE', 'WALL', 'EL (m)', 'DETAIL']];
     for (const q of room.penetrations) {
-      pr.push([q.tag, q.service.toUpperCase(), formatPipeSize(q.sizeIn), q.wall === 'west' ? 'TANK WALL' : q.wall.toUpperCase(), (q.elevationM >= 0 ? '+' : '-') + Math.abs(q.elevationM).toFixed(3), q.kind === 'puddle-flange' ? `PUDDLE FLANGE OD ${q.puddleFlangeOdMm} x 10 THK (FP-110 / 1)` : `SLEEVE ID ${q.sleeveIdMm} + LINK SEAL + FIRESTOP (FP-110 / 2)`]);
+      pr.push([q.tag, q.service.toUpperCase(), formatPipeSize(q.sizeIn), q.wall === 'west' ? 'TANK WALL' : q.wall.toUpperCase(), (q.elevationM >= 0 ? '+' : '-') + Math.abs(q.elevationM).toFixed(3), q.kind === 'puddle-flange' ? `${isPanelTank(c.r) ? 'TANK NOZZLE, FLANGE' : 'PUDDLE FLANGE'} OD ${q.puddleFlangeOdMm}${isPanelTank(c.r) ? '' : ' x 10 THK'} (FP-110 / 1)` : `SLEEVE ID ${q.sleeveIdMm} + LINK SEAL + FIRESTOP (FP-110 / 2)`]);
     }
     drawTable(c, lx, y2, autoCols(pr, 2.3, [12, 18, 14, 22, 14, 70]), pr, { title: 'WALL PENETRATION SCHEDULE', th: 2.3 });
   }

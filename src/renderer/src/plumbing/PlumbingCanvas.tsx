@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { usePlumbingStore } from '../store/plumbingStore'
 import { FIXTURES } from '../engine/plumbing/codes'
-import { buildingBox, chamberPoints, insertChamber, plantPoint, sewerPoint } from '../engine/plumbing/drainage'
+import { buildingBox, chamberPoints, insertChamber, outfallPoint, plantPoint, sewerPoint, trapPoint } from '../engine/plumbing/drainage'
+import { crossed, plantIds, turnAgainst } from '../engine/plumbing/moveParts'
+import { insideRoom, TANK_FAMILIES } from '../engine/plumbing/plantRoom'
+import { PlantShape } from './PlantShape'
 import { FIXTURE_BLOCKS, placeBlock, plId } from '../engine/plumbing/plumbingFile'
 import { drawPipes, odOfLabel, type PipeLine } from '../engine/pipes/pipeGeometry'
 import type { Fixture, FloorPipe, PlUnderlay, Point } from '../engine/plumbing/plTypes'
@@ -67,25 +70,27 @@ export const PlumbingCanvas: React.FC = () => {
   const [cursor, setCursor] = useState<Point | null>(null)
   const [turn, setTurn] = useState(0)
   const [drag, setDrag] = useState<Drag | null>(null)
+  /** Corners of the tank room that is being drawn. */
+  const [corners, setCorners] = useState<Point[]>([])
   const [alignFrom, setAlignFrom] = useState<Point | null>(null)
 
   const isGround = level.id === (project.levels.find((l) => !l.below) ?? project.levels[0]).id
   const isLowest = level.id === project.levels[0].id
   const isTop = level.id === project.levels[project.levels.length - 1].id
 
-  const plant = (['groundTank', 'sump', 'roofTank'] as const).filter((k) => project.shafts.length > 0 && (k === 'groundTank' ? isLowest && design.water.totalUnits > 0 : k === 'sump' ? isLowest && design.drainage.sumps.length > 0 : isTop && !!design.water.roof))
+  const plant = isLowest && project.shafts.length > 0 && design.drainage.sumps.length > 0 ? (['sump'] as const) : []
 
   const fit = useCallback(() => {
-    const p = usePlumbingStore.getState().project
+    const { project: p, design: d } = usePlumbingStore.getState()
     const b = buildingBox(p)
-    const e = isGround ? sewerPoint(p) : { x: b.x1, y: b.y1 }
-    const x0 = Math.min(b.x0, e.x) - 2
-    const y0 = Math.min(b.y0, e.y) - 2
-    const w = Math.max(b.x1, e.x) + 2 - x0
-    const h = Math.max(b.y1, e.y) + 2 - y0
+    const all = [{ x: b.x0, y: b.y0 }, { x: b.x1, y: b.y1 }, ...(isGround ? [sewerPoint(p)] : []), ...[d.plant.ground, d.plant.roof].flatMap((r) => (r?.levelId === s.activeLevelId ? r.room : []))]
+    const x0 = Math.min(...all.map((q) => q.x)) - 2
+    const y0 = Math.min(...all.map((q) => q.y)) - 2
+    const w = Math.max(...all.map((q) => q.x)) + 2 - x0
+    const h = Math.max(...all.map((q) => q.y)) + 2 - y0
     const k = Math.min(size.w / w, size.h / h)
     setView({ x: x0 - (size.w / k - w) / 2, y: y0 - (size.h / k - h) / 2, k })
-  }, [size, isGround])
+  }, [size, isGround, s.activeLevelId])
   useEffect(() => {
     const el = box.current
     if (!el) return
@@ -97,7 +102,7 @@ export const PlumbingCanvas: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/set-state-in-effect
   useEffect(fit, [size, s.activeLevelId, level.underlay])
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { setAlignFrom(null); setTurn(0) }, [tool])
+  useEffect(() => { setAlignFrom(null); setTurn(0); setCorners([]) }, [tool, s.activeLevelId])
 
   const moveRef = useRef(move)
   useLayoutEffect(() => { moveRef.current = move })
@@ -118,7 +123,10 @@ export const PlumbingCanvas: React.FC = () => {
       }
       else if (k === 'delete' || k === 'backspace') st.removeSelected()
       else if (k === 'r') {
-        if (st.selection.length) {
+        const kind = (['ground', 'roof'] as const).find((q) => st.selection.includes(plantIds.tank(q)))
+        const r = kind && st.design.plant[kind]
+        if (r) st.setPlant(kind, { outline: r.room.flatMap((q) => [q.x, q.y]), tank: { x: r.body.x, y: r.body.y }, rot: turnAgainst(r) ? 0 : 90 })
+        else if (st.selection.length) {
           const sel = new Set(st.selection)
           st.change((p) => ({ ...p, levels: p.levels.map((l) => ({ ...l, fixtures: l.fixtures.map((f) => (sel.has(f.id) ? { ...f, rot: (f.rot + 90) % 360 } : f)) })) }))
         } else setTurn((t) => (t + 90) % 360)
@@ -149,8 +157,43 @@ export const PlumbingCanvas: React.FC = () => {
   }
   const preview = cursor ? candidates(cursor) : []
 
+  const rooms = [design.plant.ground, design.plant.roof].filter((r) => !!r && r.levelId === level.id && project.shafts.length > 0) as NonNullable<typeof design.plant.ground>[]
+  const leaders = isTop || isGround ? design.leaders : []
+  const garage = isLowest && !!design.drainage.interceptor
+  const roomKind = tool.kind === 'room-ground' ? 'ground' as const : tool.kind === 'room-roof' ? 'roof' as const : null
+  /** A corner of the drawn room: on a wall end when one is near, else in line with the corners before it. */
+  const cornerAt = (p: Point): Point => {
+    const reach = 10 / view.k
+    const near = (q: Point): boolean => Math.hypot(q.x - p.x, q.y - p.y) < reach
+    if (corners.length > 2 && near(corners[0])) return corners[0]
+    const end = walls.flatMap((w) => [{ x: w[0], y: w[1] }, { x: w[2], y: w[3] }]).filter(near).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0]
+    if (end) return { x: Math.round(end.x * 1000) / 1000, y: Math.round(end.y * 1000) / 1000 }
+    const q = round(p)
+    for (const k of ['x', 'y'] as const) {
+      const line = [corners[corners.length - 1], corners[0]].find((c) => c && Math.abs(c[k] - p[k]) < reach)
+      if (line) q[k] = line[k]
+    }
+    return q
+  }
+  const closeRoom = (list: Point[]): void => {
+    if (!roomKind) return
+    if (list.length < 3 || crossed(list)) return setNote('The sides of the room cross. Draw it again.'), setCorners([])
+    s.setPlant(roomKind, { outline: list.flatMap((q) => [q.x, q.y]), tank: null, rot: null, levelId: roomKind === 'ground' ? level.id : null })
+    s.setTool({ kind: 'select' })
+    setSelection([plantIds.room(roomKind)])
+  }
+
   const hit = (p: Point): string | null => {
     const near = (q: Point, r: number): boolean => Math.hypot(q.x - p.x, q.y - p.y) <= Math.max(r, 7 / view.k)
+    for (const r of rooms) {
+      // corners can be taken once the room is selected
+      const i = selection.some((id) => id.startsWith(`room:${r.kind}`) || id.startsWith(`corner:${r.kind}`)) ? r.room.findIndex((q) => near(q, 0)) : -1
+      if (i >= 0) return plantIds.corner(r.kind, i)
+    }
+    const leader = leaders.find((q) => near(q.at, 0.12))
+    if (leader) return plantIds.leader(leader.id)
+    if (garage && near(trapPoint(project), 0.6)) return 'interceptor'
+    if (isGround && leaders.length && near(outfallPoint(project), 0.5)) return 'outfall'
     if (isGround) {
       const c = chamberPoints(project).find((q) => near(q, 0.4))
       if (c) return c.id
@@ -162,7 +205,14 @@ export const PlumbingCanvas: React.FC = () => {
     const shaft = project.shafts.find((q) => near(q, 0.35))
     const f = level.fixtures.map((q) => ({ q, d: Math.hypot(q.x - p.x, q.y - p.y) })).filter(({ q }) => near(q, Math.max(FIXTURES[q.type].w, FIXTURES[q.type].d) / 2)).sort((a, b) => a.d - b.d)[0]
     if (shaft && (!f || Math.hypot(shaft.x - p.x, shaft.y - p.y) < f.d)) return shaft.id
-    return f?.q.id ?? null
+    if (f) return f.q.id
+    for (const r of rooms) {
+      const a = (-r.body.rot * Math.PI) / 180
+      const [dx, dy] = [p.x - r.body.x, p.y - r.body.y]
+      if (Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) < r.body.w / 2 && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) < r.body.d / 2) return r.drawn ? plantIds.tank(r.kind) : plantIds.room(r.kind)
+      if (insideRoom(p, r.room)) return plantIds.room(r.kind)
+    }
+    return null
   }
 
   const place = (p: Point): void => {
@@ -179,11 +229,25 @@ export const PlumbingCanvas: React.FC = () => {
       case 'chamber':
         return change((pr) => ({ ...pr, site: { ...pr.site, chambers: insertChamber(pr, { id: plId(), ...q }).map((c) => ({ ...c, id: c.id.startsWith('auto-') ? plId() : c.id })) } }))
       case 'sewer':
-      case 'groundTank':
-      case 'roofTank':
       case 'sump':
+      case 'outfall':
+      case 'interceptor':
         s.setSite({ [tool.kind]: q })
         return s.setTool({ kind: 'select' })
+      case 'groundTank':
+      case 'roofTank': {
+        const kind = tool.kind === 'groundTank' ? 'ground' as const : 'roof' as const
+        change((pr) => ({ ...pr, site: { ...pr.site, [tool.kind]: q, plant: { ...pr.site.plant, [kind]: { ...pr.site.plant?.[kind], outline: null, tank: null, rot: null, levelId: kind === 'ground' ? level.id : null } } } }))
+        s.setTool({ kind: 'select' })
+        return setSelection([plantIds.room(kind)])
+      }
+      case 'room-ground':
+      case 'room-roof': {
+        const c = cornerAt(p)
+        if (corners.length > 2 && c === corners[0]) return closeRoom(corners)
+        if (corners.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < 0.05)) return
+        return setCorners([...corners, c])
+      }
       case 'align':
         if (!alignFrom) return setAlignFrom(p)
         s.moveUnderlay(p.x - alignFrom.x, p.y - alignFrom.y)
@@ -278,7 +342,7 @@ export const PlumbingCanvas: React.FC = () => {
         </g>
         <g pointerEvents="none">
           {design.mains.filter((q) => q.levelId === level.id).map((q, i) => (
-            <line key={i} x1={q.a.x} y1={q.a.y} x2={q.b.x} y2={q.b.y} stroke={COLORS[q.service === 'cold' ? 'cold' : 'drain']} strokeWidth={3} strokeDasharray="10 5" vectorEffect="non-scaling-stroke"><title>{q.label}</title></line>
+            <line key={i} x1={q.a.x} y1={q.a.y} x2={q.b.x} y2={q.b.y} stroke={q.service === 'storm' ? '#2dd4bf' : COLORS[q.service]} strokeWidth={3} strokeDasharray="10 5" vectorEffect="non-scaling-stroke"><title>{q.label}</title></line>
           ))}
         </g>
         {isGround && chambers.length > 0 && (
@@ -294,9 +358,26 @@ export const PlumbingCanvas: React.FC = () => {
             <text x={0.42} y={-0.32} fontSize={12 * px} fill={sel.has(q.id) ? '#fbbf24' : '#10b981'}>{q.tag}</text>
           </g>
         ))}
+        {rooms.map((r) => <PlantShape key={r.kind} r={r} px={px} selected={sel} name={TANK_FAMILIES[r.tank.material].short} />)}
+        {leaders.map((q) => (
+          <g key={q.id} data-testid="pl-leader" stroke={sel.has(plantIds.leader(q.id)) ? '#fbbf24' : '#2dd4bf'} fill="none" strokeWidth={1.6 * px}>
+            {isTop && <line x1={q.drain.x} y1={q.drain.y} x2={q.at.x} y2={q.at.y} strokeDasharray={`${5 * px} ${3 * px}`} />}
+            <circle cx={q.at.x} cy={q.at.y} r={Math.max(0.08, 5 * px)} />
+            <text x={q.at.x + 8 * px} y={q.at.y - 6 * px} fontSize={11 * px} stroke="none" fill={sel.has(plantIds.leader(q.id)) ? '#fbbf24' : '#2dd4bf'}>{q.tag}</text>
+          </g>
+        ))}
+        {garage && marker('interceptor', trapPoint(project), 'Sand trap and oil interceptor', '#a3a34a', 'box')}
+        {isGround && leaders.length > 0 && marker('outfall', outfallPoint(project), 'Storm outfall', '#2dd4bf', 'circle')}
+        {corners.length > 0 && cursor && (
+          <g>
+            <polyline points={[...corners, cornerAt(cursor)].map((q) => `${q.x},${q.y}`).join(' ')} fill="rgba(56,189,248,.08)" stroke="#38bdf8" strokeWidth={2 * px} />
+            {corners.map((q, i) => <circle key={i} cx={q.x} cy={q.y} r={(i ? 3 : 6) * px} fill="#38bdf8" />)}
+            <text x={cornerAt(cursor).x + 10 * px} y={cornerAt(cursor).y - 10 * px} fontSize={12 * px} fill="#fde047">{Math.hypot(cornerAt(cursor).x - corners[corners.length - 1].x, cornerAt(cursor).y - corners[corners.length - 1].y).toFixed(2)} m</text>
+          </g>
+        )}
         {chambers.map((c, i) => marker(c.id, c, design.drainage.chambers[i]?.tag ?? 'IC', '#a3a34a', 'box'))}
         {isGround && marker('sewer', sewer, 'Sewer', '#f59e0b', 'circle')}
-        {plant.map((k) => marker(k, plantPoint(project, k), k === 'groundTank' ? 'Tank and pumps' : k === 'sump' ? 'Sump' : 'Roof tank', k === 'sump' ? '#a3a34a' : '#38bdf8', 'box'))}
+        {plant.map((k) => marker(k, plantPoint(project, k), 'Sump', '#a3a34a', 'box'))}
         {move.state?.guides.x !== undefined && <line x1={move.state.guides.x} x2={move.state.guides.x} y1={view.y} y2={view.y + size.h / view.k} stroke="#22c55e" strokeWidth={px} strokeDasharray={`${6 * px} ${4 * px}`} pointerEvents="none" />}
         {move.state?.guides.y !== undefined && <line y1={move.state.guides.y} y2={move.state.guides.y} x1={view.x} x2={view.x + size.w / view.k} stroke="#22c55e" strokeWidth={px} strokeDasharray={`${6 * px} ${4 * px}`} pointerEvents="none" />}
         {preview.map((f) => fixture(f, true))}
@@ -320,6 +401,10 @@ function hint(kind: string, second: boolean): string {
     case 'guide-water': return 'Click a point that the water pipes of this level must pass.'
     case 'guide-drain': return 'Click a point that the drains of this level must pass.'
     case 'chamber': return 'Click to add an inspection chamber to the outside drain.'
+    case 'room-ground':
+    case 'room-roof': return 'Click the inside corners of the room, then the first corner again. The corners snap to the walls. Esc ends.'
+    case 'groundTank':
+    case 'roofTank': return 'Click the place. The program makes a room of the needed size around it.'
     case 'align': return second ? 'Click the place where this point belongs.' : 'Click a point of the plan, a column corner for example.'
     case 'select': return 'Drag any part to move it: the pipes follow. Arrow keys: 50 mm, with Shift 500 mm. Alt: no snap. Shift+drag selects an area, R rotates, Delete removes, Ctrl+Z undoes.'
     default: return 'Click the location.'

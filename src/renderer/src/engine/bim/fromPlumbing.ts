@@ -1,13 +1,35 @@
 /** Plumbing families: fixtures, water pipes with drops, sloped drains, stacks and vents, chambers, tanks, pumps, sump pits. */
 import { FIXTURES } from '../plumbing/codes';
 import { roofTankFloor } from '../plumbing/design';
-import { chamberPoints, plantPoint, sewerPoint } from '../plumbing/drainage';
+import { chamberPoints, interceptorPoint, plantPoint, sewerPoint, trapPoint } from '../plumbing/drainage';
+import { TANK_FAMILIES, balancePipes, roundTanks } from '../plumbing/plantRoom';
+import { tankParts } from './tankFamily';
 import { port, riserPoint, shaftOf } from '../plumbing/floors';
-import type { Fixture, FloorPipe, PipePick, PlumbingDesign, PlumbingProject, Point, Tank } from '../plumbing/plTypes';
+import type { Fixture, FloorPipe, MainPipe, PipePick, PlantBlock, PlantLayout, PlumbingDesign, PlumbingProject, Point } from '../plumbing/plTypes';
 import { type BimElement, type BimLevel, type LevelZones, type ModelNote, type Part, type V3, box, rod } from './bimTypes';
 import type { ToWorld } from './fromHvac';
+import { drainLabel } from '../plumbing/pipes';
 import { type PipeEdge, type PipeMaterial, buildPipes, steelOd } from './pipeFamilies';
 
+/** Corners of a turned rectangle. */
+const rectPts = (x: number, y: number, w: number, d: number, deg: number): [number, number][] => {
+  const a = (deg * Math.PI) / 180;
+  return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([u, v]) => [x + (u * w * Math.cos(a) - v * d * Math.sin(a)) / 2, y + (u * w * Math.sin(a) + v * d * Math.cos(a)) / 2]);
+};
+/** The pipes of one line put in order from its start. */
+function inOrder(m: readonly MainPipe[], from: Point): MainPipe[] {
+  const rest = [...m];
+  const out: MainPipe[] = [];
+  let at = from;
+  const d = (q: Point): number => Math.hypot(q.x - at.x, q.y - at.y);
+  while (rest.length) {
+    const i = rest.reduce((k, q, j) => (Math.min(d(q.a), d(q.b)) < Math.min(d(rest[k].a), d(rest[k].b)) ? j : k), 0);
+    const q = rest.splice(i, 1)[0];
+    out.push(d(q.a) <= d(q.b) ? q : { ...q, a: q.b, b: q.a });
+    at = out[out.length - 1].b;
+  }
+  return out;
+}
 interface Floor { level: BimLevel; zones: LevelZones; at: ToWorld; below: { level: BimLevel; zones: LevelZones } | null; index: number }
 const COPPER: Record<number, number> = { 0.5: 15.9, 0.75: 22.2, 1: 28.6, 1.25: 34.9, 1.5: 41.3, 2: 54, 2.5: 66.7, 3: 79.4, 4: 104.8, 6: 155.6 };
 /** Outside diameter, m. PPR and uPVC carry it in their label. */
@@ -101,7 +123,7 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
   const riserAt = (shaftId: string, service: 'cold' | 'hot', zone: number): Point => {
     const s = p.shafts.find((q) => q.id === shaftId)!;
     const r = riserPoint(s, service);
-    return { x: r.x, y: r.y - 0.16 * zone };
+    return { x: r.x, y: zone && service === 'hot' ? s.y - 0.14 - 0.13 * zone : r.y - 0.13 * zone };
   };
 
   for (const f of floors) {
@@ -118,7 +140,7 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
       const sh = p.shafts.length ? shaftOf(q, p.shafts).id : '';
       const def = FIXTURES[q.type];
       const drain = q.type === 'fd' || q.type === 'gd' || q.type === 'rd';
-      out.push({ ...base, id: `P-${f.level.id}-fx-${q.id}`, system: q.type === 'rd' ? 'STORM' : q.type === 'gd' ? 'GARAGE-DRAIN' : 'SANITARY', cat: drain ? 'drain' : 'fixture', family: def.label, type: def.tag, parts: fixtureParts(q, x, y, elev), nets: [netOf('cold', sh), netOf('hot', sh), netOf('drain', sh), netOf('garage', ''), `P-fx-${q.id}`], ref: 'Typical fixture dimensions; rough-in from the approved submittal', props: { Tag: def.tag } });
+      out.push({ ...base, id: `P-${f.level.id}-fx-${q.id}`, system: q.type === 'rd' ? 'STORM' : q.type === 'gd' ? 'GARAGE-DRAIN' : 'SANITARY', cat: drain ? 'drain' : 'fixture', family: def.label, type: def.tag, parts: fixtureParts(q, x, y, elev), nets: [netOf('cold', sh), netOf('hot', sh), netOf('drain', sh), netOf('garage', ''), `P-fx-${q.id}`, ...(q.type === 'rd' ? ['P-storm'] : [])], ref: 'Typical fixture dimensions; rough-in from the approved submittal', props: { Tag: def.tag } });
     }
     for (const service of ['cold', 'hot'] as const) {
       for (const shaftId of new Set(pipes.filter((q) => q.service === service).map((q) => q.shaftId))) {
@@ -162,8 +184,8 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
           const trap = FIXTURES[fx.type].trapIn || e.sizeIn;
           edges.push({ id: `d-${fx.id}`, a: V(f, at, elev - 0.02), b: V(f, at, zAt(at)), od: Math.min(pipeOd(e, 'upvc'), Math.max(0.05, trap * 0.0275)), nominalIn: trap, label: e.label, props: { Fixture: FIXTURES[fx.type].tag } });
         }
-        if (service === 'garage' && d.drainage.sumps[0]) {
-          const at = plantPoint(p, 'sump');
+        if (service === 'garage' && (d.drainage.sumps[0] || d.drainage.interceptor)) {
+          const at = d.drainage.interceptor ? trapPoint(p) : plantPoint(p, 'sump');
           const e = mine.find((q) => key(q.a) === key(at)) ?? mine[0];
           edges.push({ id: 'to-sump', a: V(f, at, zAt(at)), b: V(f, at, first.level.elev - 0.6), od: pipeOd(e, 'upvc'), nominalIn: e.sizeIn, label: e.label });
         }
@@ -172,6 +194,7 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
     }
   }
   const sys = { disc: 'PLUMBING' as const };
+  const disc: PipeEdge[] = [];
   // water risers of each pressure zone
   d.water.zones.forEach((z, zi) => z.risers.forEach((r) => {
     const s = p.shafts.find((q) => q.tag === r.shaftTag);
@@ -251,53 +274,224 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
   });
   // headers from the plant to the shafts
   const W = d.water;
-  const heads = [...(W.transfer ? [{ tag: 'TP', pick: W.transferMain!, zone: -1 }] : []), ...W.zones.map((z, i) => ({ tag: z.tag, pick: z.main, zone: i }))];
-  for (const h of heads) {
-    const mine = d.mains.filter((m) => m.service === 'cold' && m.label.startsWith(`${h.tag} `));
-    if (!mine.length) continue;
-    const isLow = mine[0].levelId === p.levels[0].id;
-    const f = isLow ? first : last;
-    // headers of different services lie side by side on the plan
-    const z = isLow ? waterZ(f).cold : f.level.elev + 0.35;
-    const od = pipeOd(h.pick, mat);
-    const e = { od, nominalIn: h.pick.sizeIn, label: h.pick.label, props: { Service: h.tag } };
-    const edges = mine.map((m, i): PipeEdge => ({ id: `${i}`, a: V(f, m.a, z), b: V(f, m.b, z), ...e }));
-    const nets = ['P-riser-cold', 'P-plant'];
-    for (const s of p.shafts) {
+  const allCold = p.shafts.flatMap((s) => floors.flatMap((q) => [`P-${q.level.id}-cold-${s.id}`, `P-${q.level.id}-hot-${s.id}`]));
+  const nets = ['P-riser-cold', 'P-riser-hot', 'P-plant', ...allCold];
+  const floorOf = (levelId: string): Floor => floors.find((f) => d.storeys[f.index].levelId === levelId) ?? first;
+  /** Height of the main pipes on the level of the plant: under the slab, or on supports on the roof. */
+  const mainZ = (f: Floor, l: PlantLayout | null | undefined, k: number): number => (l?.kind === 'roof' ? f.level.elev + 0.5 + k * 0.2 : waterZ(f).cold);
+  const main = (label: string, service: MainPipe['service'], zone: number, pick: { od: number; nominalIn: number; label: string }, l: PlantLayout | null, from: { at: Point; z: number }[], ends: { at: Point; z: number }[] = [], lane = 0): void => {
+    const mine = d.mains.filter((m) => m.service === service && m.label === label);
+    if (!mine.length) return;
+    const f = floorOf(mine[0].levelId);
+    const z = mainZ(f, l, lane) - (service === 'cold' || l?.kind === 'roof' ? 0 : pick.od + 0.1);
+    const e = { ...pick, props: { Service: label.split(' ')[0] } };
+    const edges: PipeEdge[] = mine.map((m, i) => ({ id: `${i}`, a: V(f, m.a, z), b: V(f, m.b, z), ...e }));
+    [...from, ...ends].forEach((q, i) => Math.abs(q.z - z) > 0.03 && edges.push({ id: `n${i}`, a: V(f, q.at, q.z), b: V(f, q.at, z), ...e }));
+    if (zone >= 0) for (const s of p.shafts) {
       const end = mine.map((m) => m.b).filter((q) => Math.abs(q.x - s.x) < 0.6 && Math.abs(Math.abs(q.y - s.y) - 0.3) < 0.02)[0];
       if (!end) continue;
-      const to = h.zone >= 0 ? riserAt(s.id, 'cold', h.zone) : { x: end.x, y: end.y + Math.sign(end.y - s.y) * 0.06 };
-      if (h.zone >= 0) {
-        edges.push({ id: `l-${s.id}`, a: V(f, end, z), b: V(f, { x: end.x, y: to.y }, z), ...e }, { id: `m-${s.id}`, a: V(f, { x: end.x, y: to.y }, z), b: V(f, to, z), ...e });
-        const reach = W.zones[h.zone].risers.filter((r) => r.shaftTag === s.tag && r.service === 'cold').flatMap((r) => r.segments.flatMap((g) => [mapZ(g.from), mapZ(g.to)]));
-        const near = reach.reduce((a, q) => (Math.abs(q - z) < Math.abs(a - z) ? q : a), reach[0] ?? z);
-        if (Math.abs(near - z) > 0.05 && !(Math.min(...reach) < z && Math.max(...reach) > z)) edges.push({ id: `v-${s.id}`, a: V(f, to, z), b: V(f, to, near), ...e });
-      } else if (W.roof) edges.push({ id: `tl-${s.id}`, a: V(f, end, z), b: V(f, to, z), ...e }, { id: `tp-${s.id}`, a: V(f, to, z), b: V(last, to, mapZ(roofTankFloor(p, d.storeys)) + W.roof.depth), ...e });
+      const to = service === 'return' ? { x: riserPoint(s, 'return').x, y: riserAt(s.id, 'hot', zone).y } : riserAt(s.id, service as 'cold' | 'hot', zone);
+      edges.push({ id: `l-${s.id}`, a: V(f, end, z), b: V(f, { x: end.x, y: to.y }, z), ...e }, { id: `m-${s.id}`, a: V(f, { x: end.x, y: to.y }, z), b: V(f, to, z), ...e });
+      const reach = W.zones[zone].risers.filter((r) => r.shaftTag === s.tag && r.service === (service === 'return' ? 'hot' : service)).flatMap((r) => r.segments.flatMap((g) => [mapZ(g.from), mapZ(g.to)]));
+      if (service === 'return') {
+        // the return riser joins the hot riser at its far end
+        const far = reach.reduce((a, q) => (Math.abs(q - z) > Math.abs(a - z) ? q : a), reach[0] ?? z);
+        if (Math.abs(far - z) > 0.1) edges.push({ id: `v-${s.id}`, a: V(f, to, z), b: V(f, to, far), ...e }, { id: `j-${s.id}`, a: V(f, to, far), b: V(f, riserAt(s.id, 'hot', zone), far), ...e });
+        continue;
+      }
+      const near = reach.reduce((a, q) => (Math.abs(q - z) < Math.abs(a - z) ? q : a), reach[0] ?? z);
+      if (Math.abs(near - z) > 0.05 && !(Math.min(...reach) < z && Math.max(...reach) > z)) edges.push({ id: `v-${s.id}`, a: V(f, to, z), b: V(f, to, near), ...e });
     }
-    out.push(...buildPipes(edges, { prefix: `P-main-${h.tag}-`, ...sys, system: 'COLD-WATER', levelId: f.level.id, material: mat, nets: [...nets, ...p.shafts.flatMap((s) => floors.map((q) => `P-${q.level.id}-cold-${s.id}`))], ...(isLow ? { soffit: f.zones.soffit } : {}) }));
-  }
-  const tank = (t: Tank, at: Point, f: Floor, z: number): void => {
-    const [x, y] = f.at(at.x, at.y);
-    out.push({ ...sys, id: `P-${t.tag}`, system: 'SANITARY', cat: 'tank', family: `Water tank, ${t.compartments} compartments`, type: `${t.volumeM3.toFixed(0)} m3, ${t.length}x${t.width}x${t.depth} m`, levelId: f.level.id, parts: [box(x - t.length / 2 - 0.6, y, t.length + 0.3, t.width + 0.3, z, z + t.depth + 0.3)], nets: ['P-plant'], ref: 'Water demand calculation; the tank position is schematic', props: { Tag: t.tag } });
+    out.push(...buildPipes(edges, { prefix: `P-main-${label.replace(/[^\w]+/g, '-')}-${service}-`, ...sys, system: service === 'cold' ? 'COLD-WATER' : 'HOT-WATER', levelId: f.level.id, material: mat, nets, ...(service === 'cold' ? {} : { ins: HOT_INS }), ...(l?.kind === 'roof' ? {} : { soffit: f.zones.soffit }) }));
   };
-  const pumps = (q: PlumbingDesign['water']['transfer'], at: Point, f: Floor, i: number, z: number): void => {
-    if (!q) return;
-    for (let j = 0; j < q.duty + q.standby; j++) {
-      const [x, y] = f.at(at.x + 0.4 + j * 0.6, at.y + 0.8 + i * 1.1);
-      out.push({ ...sys, id: `P-${q.tag}-${j}`, system: 'SANITARY', cat: 'pump', family: 'Vertical multistage pump on plinth', type: `${q.flowEach.toFixed(1)} L/s, ${q.headM.toFixed(0)} m, ${q.motorKw} kW`, levelId: f.level.id, parts: [box(x, y, 0.4, 0.5, z, z + 0.1), rod([x, y, z + 0.1], [x, y, z + 0.95], 0.11), box(x, y, 0.3, 0.16, z + 0.12, z + 0.28)], nets: ['P-plant'], ref: 'Pump duty from the design; size typical, confirm with the submittal', props: { Tag: q.tag } });
+  const pickOf = (q: Pick<PipePick, 'sizeIn' | 'label'>): { od: number; nominalIn: number; label: string } => ({ od: pipeOd(q, mat), nominalIn: q.sizeIn, label: q.label });
+  const OUT_Z = 1.2;
+  if (W.transfer && W.transferMain) {
+    const l = d.plant.ground;
+    const b = l?.blocks.find((q) => q.tag === W.transfer!.tag);
+    const f = floorOf(l?.levelId ?? p.levels[0].id);
+    main(`TP ${W.transferMain.label}`, 'cold', -1, pickOf(W.transferMain), l, b?.placed ? [{ at: b.out, z: f.level.elev + OUT_Z }] : []);
+    // the riser of the transfer pumps and its run over the roof into the tank
+    const s = p.shafts[0];
+    const end = d.mains.filter((m) => m.service === 'cold' && m.label === `TP ${W.transferMain!.label}`).map((m) => m.b).find((q) => s && Math.abs(q.x - s.x) < 0.6 && Math.abs(Math.abs(q.y - s.y) - 0.3) < 0.02);
+    const fill = s ? inOrder(d.mains.filter((m) => m.service === 'cold' && m.label.startsWith('FILL ')), s) : [];
+    if (s && end && fill.length && d.plant.roof) {
+      const r = d.plant.roof;
+      const zf = mainZ(f, l, 0);
+      const zr = last.level.elev + 0.65;
+      const tankZ = mapZ(roofTankFloor(p, d.storeys)) + r.tank.base;
+      const rim = tankZ + r.tank.height - 0.12;
+      const e = { ...pickOf(W.transferMain), props: { Service: 'TP' } };
+      const up = { x: end.x, y: end.y + Math.sign(end.y - s.y) * 0.06 };
+      const t = fill[fill.length - 1].b;
+      const a = fill[0].a;
+      const n = Math.hypot(r.body.x - t.x, r.body.y - t.y) || 1;
+      const side = (r.body.rot * Math.PI) / 180;
+      // straight into the wall behind the riser
+      const dirs = [[Math.cos(side), Math.sin(side)], [-Math.sin(side), Math.cos(side)]].flatMap(([u, v]) => [[u, v], [-u, -v]]);
+      const dir = dirs.reduce((m, q) => { const hit = (w: number[]): boolean => { const k = { x: t.x + w[0] * 0.3, y: t.y + w[1] * 0.3 }; const [dx, dy] = [k.x - r.body.x, k.y - r.body.y]; return Math.abs(dx * Math.cos(side) + dy * Math.sin(side)) < r.body.w / 2 && Math.abs(-dx * Math.sin(side) + dy * Math.cos(side)) < r.body.d / 2; }; return hit(q) && !hit(m) ? q : m; }, [(r.body.x - t.x) / n, (r.body.y - t.y) / n]);
+      const edges: PipeEdge[] = [
+        { id: 'in', a: V(f, end, zf), b: V(f, up, zf), ...e }, { id: 'up', a: V(f, up, zf), b: V(last, up, zr), ...e },
+        { id: 'x', a: V(last, up, zr), b: V(last, { x: up.x, y: a.y }, zr), ...e }, { id: 'y', a: V(last, { x: up.x, y: a.y }, zr), b: V(last, a, zr), ...e },
+        ...fill.map((m, i): PipeEdge => ({ id: `f${i}`, a: V(last, m.a, zr), b: V(last, m.b, zr), ...e })),
+        { id: 'top', a: V(last, t, zr), b: V(last, t, rim), ...e }, { id: 'into', a: V(last, t, rim), b: V(last, { x: t.x + dir[0] * 0.3, y: t.y + dir[1] * 0.3 }, rim), ...e }
+      ].filter((q) => Math.hypot(q.a[0] - q.b[0], q.a[1] - q.b[1], q.a[2] - q.b[2]) > 0.01);
+      out.push(...buildPipes(edges, { prefix: 'P-transfer-', ...sys, system: 'COLD-WATER', levelId: last.level.id, material: mat, nets }));
     }
-  };
-  const gt = plantPoint(p, 'groundTank');
-  tank(W.ground, gt, first, first.level.elev);
-  pumps(W.transfer, gt, first, 0, first.level.elev);
-  W.zones.forEach((z, i) => z.kind === 'booster' && pumps(z.pumps, gt, first, i + 1, first.level.elev));
-  if (W.roof) {
-    const rt = plantPoint(p, 'roofTank');
-    tank(W.roof, rt, last, mapZ(roofTankFloor(p, d.storeys)));
-    W.zones.forEach((z, i) => z.kind === 'roof-booster' && pumps(z.pumps, rt, last, i, last.level.elev));
   }
-  if (d.drainage.storm) notes.push({ status: 'WARN', text: `${d.drainage.storm.leaders} storm water leaders are in the drainage design but have no place on the plans, so they are not in the model.` });
-  if (d.drainage.interceptor) notes.push({ status: 'WARN', text: `Interceptor ${d.drainage.interceptor.tag} has no place on the plans, so it is not in the model.` });
-  if (W.zones.some((z) => z.heater)) notes.push({ status: 'WARN', text: 'Central water heaters have no place on the plans, so they are not in the model.' });
+  W.zones.forEach((z, zi) => {
+    const l = z.kind === 'booster' ? d.plant.ground : d.plant.roof;
+    if (!l) return;
+    const f = floorOf(l.levelId);
+    const e0 = l.kind === 'roof' ? last.level.elev : f.level.elev;
+    const b = l.blocks.find((q) => q.tag === z.pumps?.tag);
+    const h = l.blocks.find((q) => q.tag === z.heater?.tag);
+    const floorZ = l.kind === 'roof' ? mapZ(roofTankFloor(p, d.storeys)) + l.tank.base : 0;
+    const from = b?.placed ? [{ at: b.out, z: e0 + OUT_Z }] : z.pumps ? [] : [{ at: l.outlet, z: floorZ + 0.2 }];
+    main(`${z.tag} ${z.main.label}`, 'cold', zi, pickOf(z.main), l, from, [], zi % 3);
+    const hot = z.risers.filter((r) => r.service === 'hot').flatMap((r) => r.segments);
+    if (!z.heater || !h?.placed || !hot.length) return;
+    const big = hot.reduce((a, q) => (q.idMm > a.idMm ? q : a));
+    main(`${h.tag} FEED ${big.label}`, 'cold', -1, pickOf(big), l, from.map((q) => ({ ...q })), [{ at: h.suction, z: e0 + 0.4 }], zi % 3);
+    main(`${h.tag} ${big.label}`, 'hot', zi, pickOf(big), l, [{ at: h.out, z: e0 + 1.6 }], [], 1 + (zi % 3));
+    main(`${z.heater.pump.tag} ${z.heater.returnLabel}`, 'return', zi, { od: pipeOd({ sizeIn: 0.75, label: z.heater.returnLabel }, mat), nominalIn: 0.75, label: z.heater.returnLabel }, l, [{ at: { x: h.out.x + 0.15, y: h.out.y }, z: e0 + 0.7 }], [], 2 + (zi % 3));
+  });
+  for (const l of [d.plant.ground, d.plant.roof]) if (l) {
+    const f = floorOf(l.levelId);
+    const roofed = l.kind === 'roof';
+    const e0 = roofed ? last.level.elev : f.level.elev;
+    const tf = roofed ? mapZ(roofTankFloor(p, d.storeys)) : e0;
+    const buried = !roofed && !!p.site.plant?.ground?.buried;
+    const z0 = buried ? e0 - l.tank.height - (l.tank.material === 'reinforced-concrete' ? 0.2 : 0.06) : tf + l.tank.base;
+    const g = { ...sys, levelId: (roofed ? last : f).level.id, nets: ['P-plant'] };
+    const deg = l.body.rot;
+    const [cx, cy] = f.at(l.body.x, l.body.y);
+    const t = l.tank;
+    const fam = TANK_FAMILIES[t.material];
+    const parts: Part[] = t.round
+      ? roundTanks(l).flatMap((q) => { const [x, y] = f.at(q.x, q.y); return [rod([x, y, z0 - t.base], [x, y, z0 - 0.01], q.dia / 2 + 0.05), rod([x, y, z0], [x, y, z0 + t.height], q.dia / 2), rod([x, y, z0 + t.height], [x, y, z0 + t.height + 0.08], 0.25)]; })
+      : tankParts(rectPts(l.body.x, l.body.y, l.body.w, l.body.d, deg).map(([x, y]) => f.at(x, y)), { material: t.material, wall: t.wall, z0, height: t.height, base: buried ? 0 : t.base, compartments: t.compartments, module: fam.module });
+    // the stand of a raised roof tank
+    if (roofed && tf - e0 > 0.15) for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [0, 1]]) { const c = Math.cos((deg * Math.PI) / 180); const s = -Math.sin((deg * Math.PI) / 180); const [a, b] = [(u * (l.body.w - 0.3)) / 2, (v * (l.body.d - 0.3)) / 2]; parts.push(box(cx + a * c - b * s, cy + a * s + b * c, 0.3, 0.3, e0, tf, -deg)); }
+    out.push({ ...g, id: `P-${t.tag}`, system: 'SANITARY', cat: 'tank', family: `Water tank, ${fam.name}`, type: `${t.volumeM3.toFixed(1)} m3, ${t.round ? `${t.round} round tanks` : `${t.length}x${t.width} m`}, water ${t.depth.toFixed(2)} m`, parts, ref: `Water demand calculation. ${fam.note}`, props: { Tag: t.tag, Material: fam.name, 'Volume m3': t.volumeM3, Compartments: t.compartments, Position: l.drawn ? 'Room drawn by the designer' : 'Automatic' } });
+    const pick = pickOf(l.suctionPipe);
+    const zs = e0 + 0.25;
+    const zo = z0 + 0.2;
+    const e1 = { ...pick, props: { Service: 'Suction' } };
+    const low = l.suction.map((q, i): PipeEdge => ({ id: `${i}`, a: V(f, q.a, zs), b: V(f, q.b, zs), ...e1 }));
+    balancePipes(l).forEach((q, i) => low.push({ id: `q${i}`, a: V(f, q.a, zo), b: V(f, q.b, zo), ...e1 }));
+    // a raised tank: the outlet drops beside its wall
+    const wall = (q: Point): Point | null => {
+      const a = (deg * Math.PI) / 180;
+      const [u, v] = [(q.x - l.body.x) * Math.cos(a) + (q.y - l.body.y) * Math.sin(a), -(q.x - l.body.x) * Math.sin(a) + (q.y - l.body.y) * Math.cos(a)];
+      const [du, dv] = [Math.abs(u) - l.body.w / 2, Math.abs(v) - l.body.d / 2];
+      if (Math.max(du, dv) > 0.2 || Math.min(du, dv) > 0) return null;
+      const [x, y] = du > dv ? [Math.sign(u) * (l.body.w / 2 - 0.05), v] : [u, Math.sign(v) * (l.body.d / 2 - 0.05)];
+      return { x: l.body.x + x * Math.cos(a) - y * Math.sin(a), y: l.body.y + x * Math.sin(a) + y * Math.cos(a) };
+    };
+    if (Math.abs(zo - zs) > 0.06) {
+      const ends = l.suction.flatMap((q) => [q.a, q.b]);
+      ends.filter((q) => ends.filter((t) => Math.hypot(t.x - q.x, t.y - q.y) < 0.01).length === 1).forEach((q, i) => { const w = wall(q); if (w) low.push({ id: `o${i}`, a: V(f, q, zs), b: V(f, q, zo), ...e1 }, { id: `w${i}`, a: V(f, q, zo), b: V(f, w, zo), ...e1 }); });
+    }
+    const turnBy = (b: PlantBlock, q: Point, n: number): Point => { const a = (b.rot * Math.PI) / 180; return { x: q.x - Math.sin(a) * n, y: q.y + Math.cos(a) * n }; };
+    for (const b of l.blocks) {
+      if (!b.placed) continue;
+      const set = [W.transfer, ...W.zones.map((z) => z.pumps)].find((q) => q?.tag === b.tag);
+      const zone = W.zones.find((z) => z.heater?.tag === b.tag);
+      b.items.forEach((q, i) => {
+        const [x, y] = f.at(q.x, q.y);
+        const id = `P-${b.tag}-${i}`;
+        if (b.kind === 'heater') out.push({ ...g, id, system: 'HOT-WATER', cat: 'equipment', family: 'Storage water heater', type: `${Math.round((zone?.heater?.storageL ?? 0) / b.items.length)} L`, parts: [rod([x, y, e0], [x, y, e0 + 0.1], q.dia / 2 - 0.05), rod([x, y, e0 + 0.1], [x, y, e0 + 1.85], q.dia / 2)], ref: 'ASHRAE Handbook, HVAC Applications; size typical, confirm with the submittal', props: { Tag: b.tag, 'Power kW': zone?.heater?.powerKw ?? 0 } });
+        else if (q.vessel) out.push({ ...g, id, system: 'SANITARY', cat: 'equipment', family: 'Pressure vessel with membrane', type: `${set?.vesselL ?? 0} L`, parts: [rod([x, y, e0 + 0.15], [x, y, e0 + 1.55], q.dia / 2), rod([x, y, e0], [x, y, e0 + 0.15], q.dia / 3)], ref: 'Volume from the design; size typical, confirm with the submittal', props: { Tag: b.tag } });
+        else out.push({ ...g, id, system: 'SANITARY', cat: 'pump', family: 'Vertical multistage pump on plinth', type: `${(set?.flowEach ?? 0).toFixed(1)} L/s, ${(set?.headM ?? 0).toFixed(0)} m, ${set?.motorKw ?? 0} kW`, parts: [box(x, y, 0.4, 0.5, e0, e0 + 0.1, -b.rot), rod([x, y, e0 + 0.1], [x, y, e0 + 0.95], 0.11), box(x, y, 0.16, 0.3, e0 + 0.14, e0 + 0.34, -b.rot)], ref: 'Pump duty from the design; size typical, confirm with the submittal', props: { Tag: b.tag } });
+      });
+      if (b.kind === 'heater' && zone && b.items.length > 1) {
+        // headers of the heaters, with a branch to each one
+        const segs = zone.risers.filter((r) => r.service === 'hot').flatMap((r) => r.segments);
+        const op = segs.length ? pickOf(segs.reduce((a, q) => (q.idMm > a.idMm ? q : a))) : pickOf(zone.main);
+        for (const [service, from, z, dir] of [['cold', b.suction, e0 + 0.4, -1], ['hot', b.out, e0 + 1.6, 1]] as const) {
+          let at: Point = from;
+          const edges = b.items.flatMap((q, i): PipeEdge[] => { const n = turnBy(b, q, dir * (0.13 + q.dia / 2)); const e = { ...op, props: { Service: b.tag } }; const r = [{ id: `h${i}`, a: V(f, at, z), b: V(f, n, z), ...e }, { id: `b${i}`, a: V(f, n, z), b: V(f, turnBy(b, q, dir * (q.dia / 2 - 0.03)), z), ...e }]; at = n; return r; });
+          out.push(...buildPipes(edges, { prefix: `P-${b.tag}-${service}-`, ...g, system: service === 'hot' ? 'HOT-WATER' : 'COLD-WATER', material: mat, ...(service === 'hot' ? { ins: HOT_INS } : {}) }));
+        }
+      }
+      if (b.kind !== 'pumps' || !set) continue;
+      // headers of the set, a branch to and from each pump
+      const zp = e0 + 0.24;
+      const items = b.items.filter((q) => !q.vessel);
+      const [sv, ov] = [-0.5, b.d - 0.77];
+      const vessel = b.items.find((q) => q.vessel);
+      const mains = W.transfer === set ? W.transferMain! : W.zones.find((z) => z.pumps === set)!.main;
+      const op = pickOf(mains);
+      const small = { ...op, od: Math.min(op.od, 0.063) };
+      let s0 = b.suction;
+      let o0 = b.out;
+      items.forEach((q, i) => {
+        const [si, oi] = [turnBy(b, q, sv), turnBy(b, q, ov)];
+        low.push({ id: `s-${b.tag}-${i}`, a: V(f, s0, zs), b: V(f, si, zs), ...pick, props: { Service: 'Suction' } });
+        const e = { ...small, props: { Service: b.tag } };
+        const outs: PipeEdge[] = [{ id: `h${i}`, a: V(f, o0, e0 + OUT_Z), b: V(f, oi, e0 + OUT_Z), ...op, props: { Service: b.tag } }, { id: `u${i}`, a: V(f, oi, zp), b: V(f, oi, e0 + OUT_Z), ...e }, { id: `p${i}`, a: V(f, turnBy(b, q, 0.12), zp), b: V(f, oi, zp), ...e }];
+        disc.push(...outs.map((k) => ({ ...k, id: `${b.tag}-${k.id}` })));
+        low.push({ id: `b-${b.tag}-${i}`, a: V(f, si, zs), b: V(f, si, zp), ...small, props: { Service: 'Suction' } }, { id: `c-${b.tag}-${i}`, a: V(f, si, zp), b: V(f, turnBy(b, q, -0.12), zp), ...small, props: { Service: 'Suction' } });
+        [s0, o0] = [si, oi];
+      });
+      if (vessel) disc.push({ id: `${b.tag}-v`, a: V(f, o0, e0 + OUT_Z), b: V(f, turnBy(b, vessel, Math.max(vessel.dia / 2 - 0.05, 0.1)), e0 + OUT_Z), ...small, props: { Service: b.tag } });
+    }
+    const real = (q: PipeEdge): boolean => Math.hypot(q.a[0] - q.b[0], q.a[1] - q.b[1], q.a[2] - q.b[2]) > 0.02;
+    out.push(...buildPipes(low.filter(real), { prefix: `P-suction-${l.kind}-`, ...g, system: 'COLD-WATER', material: mat }));
+    out.push(...buildPipes(disc.splice(0).filter(real), { prefix: `P-discharge-${l.kind}-`, ...g, system: 'COLD-WATER', material: mat }));
+    if (l.problems.length) notes.push(...l.problems.map((q) => ({ status: 'WARN' as const, text: `${t.tag}: ${q}` })));
+  }
+  // a main pipe may touch the plant only where it ends there
+  for (const e of out) if (/^P-(main|transfer)-/.test(e.id) && !/-(n\d+|top|into)(-|$)|support/.test(e.id)) e.nets = e.nets.filter((q) => q !== 'P-plant');
+  // rain water: drain, pipe under the roof slab, leader, drain round the building
+  const storm = d.drainage.storm;
+  if (storm) {
+    const label = drainLabel(storm.leaderIn);
+    const od = pipeOd({ sizeIn: storm.leaderIn, label }, 'upvc');
+    const drain = d.mains.filter((m) => m.service === 'storm');
+    // inverts from the outfall upwards at the fall of the design
+    const fall = Math.max(1, p.settings.sewerSlope) / 100;
+    const long = new Map<string, number>();
+    for (const m of [...drain].reverse()) long.set(key(m.a), (long.get(key(m.b)) ?? 0) + Math.hypot(m.a.x - m.b.x, m.a.y - m.b.y));
+    for (let again = true; again; ) { again = false; for (const m of drain) { const v = (long.get(key(m.b)) ?? 0) + Math.hypot(m.a.x - m.b.x, m.a.y - m.b.y); if (Math.abs((long.get(key(m.a)) ?? 0) - v) > 1e-6) { long.set(key(m.a), v); again = true; } } }
+    const far = Math.max(0, ...long.values());
+    const top = zGround + p.settings.siteLevel - 0.45;
+    const z = (q: Point): number => top - (far - (long.get(key(q)) ?? 0)) * fall;
+    const roofF = floors.find((f) => d.storeys[f.index].use === 'roof') ?? last;
+    const under = (roofF.below?.zones.soffit ?? roofF.level.elev - 0.25) - 0.08 - od / 2;
+    const net = ['P-storm', 'P-site'];
+    const auto = d.leaders.some((q) => q.id.startsWith('auto-'));
+    for (const q of d.leaders) {
+      const c = { x: q.at.x, y: q.drain.y };
+      const [l1, l2] = [Math.abs(q.drain.x - c.x), Math.abs(c.y - q.at.y)];
+      const e = { od, nominalIn: storm.leaderIn, label, props: { Tag: q.tag } };
+      const edges: PipeEdge[] = [
+        { id: 'd', a: V(roofF, q.drain, roofF.level.elev - 0.02), b: V(roofF, q.drain, under), ...e }, { id: 'h1', a: V(roofF, q.drain, under), b: V(roofF, c, under - l1 * 0.01), ...e }, { id: 'h2', a: V(roofF, c, under - l1 * 0.01), b: V(roofF, q.at, under - (l1 + l2) * 0.01), ...e },
+        { id: 'v', a: V(roofF, q.at, under - (l1 + l2) * 0.01), b: V(ground, q.at, z(q.at)), ...e }
+      ].filter((k) => Math.hypot(k.a[0] - k.b[0], k.a[1] - k.b[1], k.a[2] - k.b[2]) > 0.01);
+      out.push(...buildPipes(edges, { prefix: `P-${q.tag}-`, ...sys, system: 'STORM', levelId: roofF.level.id, material: 'upvc', nets: net }));
+      if (q.id.startsWith('auto-')) { const [x, y] = roofF.at(q.drain.x, q.drain.y); out.push({ ...sys, id: `P-${q.tag}-rd`, system: 'STORM', cat: 'drain', family: 'Roof drain with dome strainer', type: label, levelId: roofF.level.id, parts: [rod([x, y, roofF.level.elev - 0.02], [x, y, roofF.level.elev + 0.03], 0.15), rod([x, y, roofF.level.elev + 0.03], [x, y, roofF.level.elev + 0.13], 0.1, 0.03)], nets: net, ref: 'Storm water design', props: { Tag: q.tag } }); }
+    }
+    const edges = drain.map((m, i): PipeEdge => { const o = pipeOd({ sizeIn: m.sizeIn ?? 4, label: drainLabel(m.sizeIn ?? 4) }, 'upvc'); return { id: `${i}`, a: V(ground, m.a, z(m.a)), b: V(ground, m.b, z(m.b)), od: o, nominalIn: m.sizeIn ?? 4, label: `Ø${Math.round(o * 1000)}`, props: { Slope: `${(fall * 100).toFixed(1)}%` } }; });
+    out.push(...buildPipes(edges, { prefix: 'P-storm-', ...sys, system: 'STORM', levelId: ground.level.id, material: 'upvc', nets: net }));
+    notes.push({ status: 'INFO', text: `Rain water: ${d.leaders.length} leaders ${label}${auto ? ' at automatic places, because the roof plan has no roof drains' : ''}. The outfall is at ${(top - far * fall - zGround).toFixed(2)} m from the ground floor. Confirm the storm sewer level on site.` });
+  }
+  // sand trap and oil interceptor on the way to the sump
+  const oi = d.drainage.interceptor;
+  if (oi) {
+    const trap = trapPoint(p);
+    const at = interceptorPoint(p, oi.length);
+    const e0 = first.level.elev;
+    const net = ['P-stack', 'P-site', ...floors.map((f) => `P-${f.level.id}-garage-`)];
+    const g = { ...sys, system: 'GARAGE-DRAIN' as const, levelId: first.level.id, nets: net };
+    const pit = (q: Point, w: number, h: number, depth: number): Part[] => { const [x, y] = first.at(q.x, q.y); const t = 0.15; return [box(x, y, w + 2 * t, h + 2 * t, e0 - depth - t, e0 - depth), box(x, y - (h + t) / 2, w + 2 * t, t, e0 - depth, e0 - 0.05), box(x, y + (h + t) / 2, w + 2 * t, t, e0 - depth, e0 - 0.05), box(x - (w + t) / 2, y, t, h, e0 - depth, e0 - 0.05), box(x + (w + t) / 2, y, t, h, e0 - depth, e0 - 0.05), box(x, y, w + 2 * t, h + 2 * t, e0 - 0.05, e0)]; };
+    out.push({ ...g, id: 'P-sand-trap', cat: 'chamber', family: 'Sand trap', type: `${oi.sandTrap} mm`, parts: pit(trap, 0.6, 0.6, 0.9), ref: 'IPC 1003.4 or UPC 1017', props: { Tag: 'ST-1' } }, { ...g, id: `P-${oi.tag}`, cat: 'chamber', family: 'Oil interceptor', type: `${oi.volumeM3.toFixed(1)} m3`, parts: pit(at, oi.length, oi.width, oi.depth + 0.5), ref: 'IPC 1003.4 or UPC 1017', props: { Tag: oi.tag } });
+    const m = inOrder(d.mains.filter((q) => q.service === 'garage'), trap);
+    const size = m[0]?.sizeIn ?? 4;
+    const od = pipeOd({ sizeIn: size, label: drainLabel(size) }, 'upvc');
+    let z = e0 - 0.55;
+    out.push(...buildPipes(m.map((q, i): PipeEdge => { const a = z; z -= Math.hypot(q.a.x - q.b.x, q.a.y - q.b.y) * 0.01; return { id: `${i}`, a: V(first, q.a, a), b: V(first, q.b, z), od, nominalIn: size, label: `Ø${Math.round(od * 1000)}` }; }), { prefix: 'P-oi-', ...g, material: 'upvc' }));
+  }
   return out;
 }

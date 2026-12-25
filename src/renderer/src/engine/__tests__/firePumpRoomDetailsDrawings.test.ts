@@ -32,6 +32,8 @@ function check(input: FireDesignInput, label: string): void {
   const nums = d.sheets.map((s) => s.number);
   assert(nums[nums.length - 1] === 'FP-110', `${label}: FP-110 is the last sheet (${nums})`);
   const room = r.room;
+  // a pipe is cast into a concrete tank and bolted to a panel tank
+  const through = r.tank.material === 'reinforced-concrete' ? 'PUDDLE FLANGE' : 'TANK NOZZLE';
   const wall = room.wallThicknessMm;
 
   // FP-101 plan
@@ -46,7 +48,7 @@ function check(input: FireDesignInput, label: string): void {
   assert(pd.length >= 20, `${label}: plan is fully dimensioned (${pd.length} dims)`);
   assert(has(p, `TANK INTERNAL`), `${label}: tank size note on plan`);
   for (const pen of room.penetrations) assert(p.some((t) => t.text === pen.tag || t.text.startsWith(pen.tag + ' ')), `${label}: penetration ${pen.tag} tagged`);
-  assert(has(p, 'PUDDLE FLANGE'), `${label}: puddle flange callout`);
+  assert(has(p, r.tank.material === 'reinforced-concrete' ? 'PUDDLE FLANGE' : 'SLEEVE'), `${label}: wall penetration callout`);
   assert(p.filter((t) => /SENSING LINE/i.test(t.text)).length >= 1 && has(p, '3/32'), `${label}: sensing line callout`);
   for (const s of room.sensingLines) assert(has(p, s.controllerTag), `${label}: controller ${s.controllerTag}`);
   assert(d.entities.filter((e) => e.layer === 'FP-PIPE-SENS').length >= room.sensingLines.length * 2, `${label}: sensing lines drawn`);
@@ -58,7 +60,7 @@ function check(input: FireDesignInput, label: string): void {
 
   // FP-102 section
   const sec = sheetTexts(d, 'FP-102');
-  assert(has(sec, 'PUDDLE FLANGE PF-01') && has(sec, 'ANTI-VORTEX'), `${label}: section puddle flange & anti-vortex`);
+  assert(has(sec, `${through} PF-01`) && has(sec, 'ANTI-VORTEX'), `${label}: section puddle flange & anti-vortex`);
 
   // FP-103 tank
   const t = sheetTexts(d, 'FP-103');
@@ -70,7 +72,7 @@ function check(input: FireDesignInput, label: string): void {
 
   // FP-110 details
   const det = sheetTexts(d, 'FP-110');
-  for (const s of ['PUDDLE FLANGE DETAIL', 'WALL SLEEVE', 'ANTI-VORTEX PLATE DETAIL', 'PRESSURE SENSING LINE DETAIL', 'DRAINAGE SUMP PIT DETAIL', 'TRENCH SECTION DETAIL', 'PUMP ROOM DETAIL NOTES', 'NFPA 20', 'IPC', 'IBC', '3/32', 'OFF', 'LEAD', 'LAG', 'ALARM']) {
+  for (const s of [`${through} DETAIL`, 'WALL SLEEVE', 'ANTI-VORTEX PLATE DETAIL', 'PRESSURE SENSING LINE DETAIL', 'DRAINAGE SUMP PIT DETAIL', 'TRENCH SECTION DETAIL', 'PUMP ROOM DETAIL NOTES', 'NFPA 20', 'IPC', 'IBC', '3/32', 'OFF', 'LEAD', 'LAG', 'ALARM']) {
     assert(has(det, s), `${label}: FP-110 contains "${s}"`);
   }
   const dd = dims(det);

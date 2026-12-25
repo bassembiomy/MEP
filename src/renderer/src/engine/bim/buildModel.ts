@@ -8,6 +8,7 @@ import { mmPerPixel } from '../hvacDrawing/components';
 import { type BimSettings, type BimSources, type DiscKey, fireUsed, placeBands } from './bimLevels';
 import { type Band, type BimElement, type BimLevel, type BimModel, type LevelZones, type ModelNote, type Opening, type V2, boundsOf, dist3 } from './bimTypes';
 import { boxOf, planElements, type Line } from './fromPlans';
+import { designCondensate } from '../hvacCondensate';
 import { type ToWorld, ductsCross, hvacDepths, hvacElements, unitHeight } from './fromHvac';
 import { fireDepth, fireElements } from './fromFire';
 import { drainDepth, plumbingElements, waterDepth } from './fromPlumbing';
@@ -86,6 +87,8 @@ function build(s: BimSources, set: BimSettings): BimModel {
     return { ...z, needed: need };
   });
 
+  const cds = designCondensate(s.hvac.levels, s.hvac.project);
+  let cdsFoot: number | null = null;
   levels.forEach((l, i) => {
     // walls and columns from the first plan that has them
     const h = hv(l);
@@ -106,7 +109,7 @@ function build(s: BimSources, set: BimSettings): BimModel {
       const at = place.hvac(h.id).at;
       h.zones.forEach((z) => rooms.push({ levelId: l.id, name: z.name, pts: Array.from({ length: z.points.length / 2 }, (_, k) => at(z.points[2 * k], z.points[2 * k + 1])) }));
       const top = i === levels.length - 1 || (levels[i + 1].ceiling === null && levels[i + 1].beam === 0 && !hv(levels[i + 1])?.zones.length);
-      elements.push(...hvacElements(h, s.hvac.levels, s.hvac.project, at, zones[i], { elev: l.elev, id: l.id, top, slabTop: l.elev + l.height }, notes));
+      elements.push(...hvacElements(h, s.hvac.levels, s.hvac.project, at, zones[i], { elev: l.elev, id: l.id, top, slabTop: l.elev + l.height }, notes, cds ? { design: cds, below: cdsFoot, done: (z) => { cdsFoot = z; } } : undefined));
       for (const z of h.zones) for (const t of new Set(layoutClashes(z, s.hvac.project).map((c) => c.text))) notes.push({ status: 'WARN', text: `${z.name}: ${t[0].toLowerCase()}${t.slice(1)}. Move the part, choose another system or enlarge the space in the HVAC tab.` });
       if (Math.abs(h.elevation - l.elev) > 0.01) notes.push({ status: 'WARN', text: `${l.name} is at ${l.elev.toFixed(2)} m here and at ${h.elevation.toFixed(2)} m in the HVAC project.` });
     }

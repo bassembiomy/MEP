@@ -1,8 +1,9 @@
 /** Building drainage: stacks and vents, storm water, garage drainage, sump pits and the outside chambers. */
 import { FIXTURES, buildingDrainIn, demandGpm, minSlope, stackIn, tableSet, ventIn } from './codes';
+import { centroid, choiceOf, roomPoints } from './plantRoom';
 import { levelLoads, shaftsOf } from './floors';
 import { GPM, drainIdMm, drainVelocity, pumpSet } from './pipes';
-import type { Chamber, DrainageDesign, PlumbingProject, Point, Stack, Storey, SumpPit } from './plTypes';
+import type { Chamber, DrainageDesign, PlumbingProject, Point, RainLeader, Stack, Storey, SumpPit } from './plTypes';
 
 /** Vertical leader running one third full (Dawson and Hunter), L/s. */
 const leaderFlow = (sizeIn: number): number => 27.8 * (1 / 3) ** (5 / 3) * (drainIdMm(sizeIn) / 25.4) ** (8 / 3) * GPM;
@@ -26,12 +27,81 @@ export const sewerPoint = (p: PlumbingProject): Point => {
 
 /** Tank room, roof tank and sump pit: the place chosen by the user, or a default one. */
 export function plantPoint(p: PlumbingProject, k: 'groundTank' | 'roofTank' | 'sump'): Point {
+  if (k !== 'sump') {
+    const c = choiceOf(p, k === 'groundTank' ? 'ground' : 'roof');
+    if (c.outline) return c.tank ?? centroid(roomPoints(c));
+  }
   const own = p.site[k];
   if (own) return own;
   const b = buildingBox(p);
   const first = p.shafts[0] ?? { x: b.x0 + 3, y: b.y0 + 3 };
   if (k === 'roofTank') return { x: Math.min(first.x + 4, b.x1), y: Math.min(first.y + 3, b.y1) };
   return k === 'groundTank' ? { x: Math.min(b.x0 + 5, (b.x0 + b.x1) / 2), y: Math.max(b.y1 - 6, (b.y0 + b.y1) / 2) } : { x: b.x1 - 2, y: b.y1 - 2 };
+}
+
+/** Sand trap of the garage drains, and the oil interceptor behind it on the way to the sump. */
+export function trapPoint(p: PlumbingProject): Point {
+  const s = plantPoint(p, 'sump');
+  return p.site.interceptor ?? { x: s.x - 5, y: s.y };
+}
+export function interceptorPoint(p: PlumbingProject, length: number): Point & { dir: 1 | -1 } {
+  const t = trapPoint(p);
+  const dir = plantPoint(p, 'sump').x >= t.x ? 1 : -1;
+  return { x: Math.round((t.x + dir * (0.9 + length / 2)) * 1000) / 1000, y: t.y, dir };
+}
+export const outfallPoint = (p: PlumbingProject): Point => {
+  const q = sewerPoint(p);
+  return p.site.outfall ?? { x: q.x, y: q.y + 3 };
+};
+const RING = 0.6;
+/** Roof drains of the plan, or drains spread over the roof, each with its leader at the nearest outside wall. */
+export function rainLeaders(p: PlumbingProject, count: number): RainLeader[] {
+  const roof = p.levels.filter((l) => l.use === 'roof');
+  const placed: (Point & { id: string })[] = roof.flatMap((l) => l.fixtures.filter((f) => f.type === 'rd'));
+  const b = buildingBox(p);
+  const cols = Math.max(1, Math.ceil(count / 2));
+  const drains = placed.length ? placed : Array.from({ length: count }, (_, i) => ({ id: `auto-rd-${i}`, x: b.x0 + ((b.x1 - b.x0) * ((i % cols) + 0.5)) / cols, y: i < cols ? b.y0 + (b.y1 - b.y0) * 0.2 : b.y1 - (b.y1 - b.y0) * 0.2 }));
+  const r = (v: number): number => Math.round(v * 1000) / 1000;
+  return drains.map((q, i) => {
+    const side = [q.x - b.x0, b.x1 - q.x, q.y - b.y0, b.y1 - q.y];
+    const k = side.indexOf(Math.min(...side));
+    const at = [{ x: b.x0 - 0.15, y: q.y }, { x: b.x1 + 0.15, y: q.y }, { x: q.x, y: b.y0 - 0.15 }, { x: q.x, y: b.y1 + 0.15 }][k];
+    const own = p.site.leaders?.[q.id];
+    return { id: q.id, tag: `RL-${i + 1}`, drain: { x: r(q.x), y: r(q.y) }, at: own ?? { x: r(at.x), y: r(at.y) } };
+  });
+}
+/** Storm drain round the building to the outfall: every leader takes the shorter way. Points run with the flow. */
+export function stormDrain(p: PlumbingProject, leaders: readonly RainLeader[], flow: number): { a: Point; b: Point; sizeIn: number }[] {
+  if (!leaders.length) return [];
+  const o = buildingBox(p);
+  const b = { x0: o.x0 - RING, y0: o.y0 - RING, x1: o.x1 + RING, y1: o.y1 + RING };
+  const [w, h] = [b.x1 - b.x0, b.y1 - b.y0];
+  const L = 2 * (w + h);
+  const at = (s0: number): Point => { const s = ((s0 % L) + L) % L; return s < w ? { x: b.x0 + s, y: b.y0 } : s < w + h ? { x: b.x1, y: b.y0 + s - w } : s < 2 * w + h ? { x: b.x1 - (s - w - h), y: b.y1 } : { x: b.x0, y: b.y1 - (s - 2 * w - h) }; };
+  const foot = (q: Point): number => {
+    const [x, y] = [Math.min(b.x1, Math.max(b.x0, q.x)), Math.min(b.y1, Math.max(b.y0, q.y))];
+    return [[Math.abs(q.y - b.y0), x - b.x0], [Math.abs(q.x - b.x1), w + y - b.y0], [Math.abs(q.y - b.y1), w + h + b.x1 - x], [Math.abs(q.x - b.x0), 2 * w + h + b.y1 - y]].reduce((m, n) => (n[0] < m[0] ? n : m))[1];
+  };
+  const out: { a: Point; b: Point; sizeIn: number }[] = [];
+  const r = (q: Point): Point => ({ x: Math.round(q.x * 1000) / 1000, y: Math.round(q.y * 1000) / 1000 });
+  const size = (n: number): number => SIZES.find((d) => d >= 4 && pipeFull(d, Math.max(1, p.settings.sewerSlope)) >= (flow * n) / leaders.length) ?? 15;
+  const add = (a0: Point, b0: Point, n: number): void => { const [a, c] = [r(a0), r(b0)]; if (Math.hypot(a.x - c.x, a.y - c.y) > 0.01) out.push({ a, b: c, sizeIn: size(n) }); };
+  const end = outfallPoint(p);
+  const s0 = foot(end);
+  const list = leaders.map((q) => { const s = foot(q.at); const d = (((s - s0) % L) + L) % L; add(q.at, at(s), 1); return d <= L / 2 ? { d, dir: 1 } : { d: L - d, dir: -1 }; });
+  const corners = [0, w, w + h, 2 * w + h];
+  for (const dir of [1, -1]) {
+    const mine = list.filter((q) => q.dir === dir && q.d > 0.005).sort((m, n) => n.d - m.d);
+    if (!mine.length) continue;
+    const stops = [...new Set([...mine.map((q) => q.d), ...corners.map((c) => ((((c - s0) * dir) % L) + L) % L).filter((d) => d < mine[0].d && d > 0.005), 0])].sort((m, n) => n - m);
+    for (let i = 1; i < stops.length; i++) add(at(s0 + dir * stops[i - 1]), at(s0 + dir * stops[i]), mine.filter((q) => q.d >= stops[i - 1] - 1e-6).length);
+  }
+  const m = at(s0);
+  const flat = m.y === b.y0 || m.y === b.y1;
+  const c = flat ? { x: m.x, y: end.y } : { x: end.x, y: m.y };
+  add(m, c, leaders.length);
+  add(c, end, leaders.length);
+  return out;
 }
 
 /** Chambers along the side of the building that faces the sewer: one per shaft, no more than 15 m apart. */

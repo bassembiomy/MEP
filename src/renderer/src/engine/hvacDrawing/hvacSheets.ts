@@ -8,6 +8,7 @@ import { drawFittingDetails, drawHvacDetails } from './hvacDetails';
 import { fittingSchedule } from '../ducts/ductGeometry';
 import { mmPerPixel, zoneDuctGeometry } from './components';
 import { HVAC_SYMBOLS, M_LAYERS, layerName, renameLayers } from './hvacKit';
+import { designCondensate } from '../hvacCondensate';
 import { type HvacDrawingInput, type HvacPlanLevel, type PlanModel, drawDuctPlan, drawEquipmentPlan, drawSettingOutPlan, pickHvacScale, planModel } from './hvacPlan';
 import { outdoorUnitsOf, sizeText, terminalKey, terminalsOf, unitsOf } from './tags';
 
@@ -42,9 +43,11 @@ export function generateHvacDrawings(input: HvacSetInput | HvacDrawingInput, dat
     return { b, sheet };
   };
   drawFrontSheet(open('M-001', 'HVAC LEGEND, DESIGN CRITERIA & GENERAL NOTES', 10, 'NTS'), m);
+  const condensate = designCondensate(levels.map((l, i) => ({ id: String(i), zones: l.zones })), input.project);
   let sheetNo = 101;
   for (const level of levels) {
     const lm = planModel({ project: input.project, zones: level.zones, background: level.background }, m.zones);
+    if (condensate) lm.condensate = { design: condensate, level: condensate.levels[levels.indexOf(level)], lowest: condensate.levels.findIndex((q) => q.drops.length) === levels.indexOf(level) };
     const scale = pickHvacScale(lm);
     const plan = (title: string, draw: (c: SheetCtx, model: PlanModel) => unknown): void => {
       draw(open(`M-${sheetNo++}`, several ? `${title} - ${level.name.toUpperCase()}` : title, scale), lm);

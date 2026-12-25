@@ -144,9 +144,11 @@ export class Detail {
     this.c.b.insert(block, ...this.at(x, y), rot, tag ? { TAG: tag } : {}, size, layer);
     this.P.addHard({ x0: this.x0 + x - size / 2, y0: this.y0 + y - size / 2, x1: this.x0 + x + size / 2, y1: this.y0 + y + size / 2 });
   }
-  note(x: number, y: number, lines: string[], prefer: number[] = UP): void {
+  /** `short` stands there when there is no room for the full note. */
+  note(x: number, y: number, lines: string[], prefer: number[] = UP, short?: string[]): void {
     const p = this.at(x, y);
-    if (!this.P.callout(p, lines, 2.5, prefer) && !this.P.callout(p, lines, 2.5, [...UP, ...DOWN])) Detail.dropped.push(lines.join(' '));
+    for (const text of short ? [lines, short] : [lines]) if (this.P.callout(p, text, 2.5, prefer) || this.P.callout(p, text, 2.5, [...UP, ...DOWN])) return;
+    Detail.dropped.push(lines.join(' '));
   }
   down(x: number, y: number, lines: string[]): void {
     this.note(x, y, lines, DOWN);

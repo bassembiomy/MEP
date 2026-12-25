@@ -189,6 +189,8 @@ export interface ProjectMetadata {
   building?: { uWall?: number; uRoof?: number; uGlass?: number; dailyRange?: number; mass?: 'light' | 'medium' | 'heavy'; finish?: 'dark' | 'light' };
   /** How return air comes back to ducted units; ducted when absent. */
   returnAir?: ReturnAir;
+  /** Condensate riser, canvas units; automatic when absent. */
+  condensateRiser?: { x: number; y: number };
   /** Prices and percentages of the cost estimate. */
   pricing?: PricingSettings;
 }

@@ -1,6 +1,6 @@
 /** Storeys of the building, fixture counts and the pipes of each floor plan. */
 import { FIXTURES, branchDrainIn, dfuOf, minSlope, tableSet, wsfuOf } from './codes';
-import { drainForFlow, plantPoint } from './drainage';
+import { drainForFlow, plantPoint, trapPoint } from './drainage';
 import { drainLabel, drainIdMm, drainVelocity, flowOf, pickWater } from './pipes';
 import type { Fixture, FixtureType, FloorPipe, PipeService, PlLevel, PlumbingProject, Point, Shaft, Storey } from './plTypes';
 import { type RouteTarget, lengthOf, routeTree } from './routing';
@@ -72,7 +72,7 @@ export function port(f: Fixture, service: PipeService): Point {
 }
 
 const RISER_OFFSET: Record<PipeService, number> = { cold: 0.12, hot: -0.12, return: -0.3, drain: 0, garage: 0 };
-export const riserPoint = (s: Shaft, service: PipeService): Point => ({ x: s.x + RISER_OFFSET[service], y: s.y + (service === 'drain' ? 0.2 : -0.1) });
+export const riserPoint = (s: Shaft, service: PipeService): Point => ({ x: s.x + RISER_OFFSET[service], y: s.y + (service === 'drain' ? 0.2 : service === 'cold' ? -0.14 : 0) });
 
 export function floorPipes(p: PlumbingProject, l: PlLevel): FloorPipe[] {
   if (l.fixtures.length === 0) return [];
@@ -125,7 +125,7 @@ export function floorPipes(p: PlumbingProject, l: PlLevel): FloorPipe[] {
     // every drain gets its share of the garage flow, and no less than 1 L/s
     const all = p.levels.reduce((a, q) => a + q.count * q.fixtures.filter((f) => f.type === 'gd').length, 0);
     const share = Math.max(1, (s.garageFlow + (s.rampArea * s.rainfall) / 3600) / all);
-    for (const e of routeTree(plantPoint(p, 'sump'), l.guides.filter((g) => g.service === 'drain'), gd.map((f) => ({ id: f.id, x: f.x, y: f.y })))) {
+    for (const e of routeTree(p.levels.some((q) => q.use === 'garage' && q.areaM2 > 0) ? trapPoint(p) : plantPoint(p, 'sump'), l.guides.filter((g) => g.service === 'drain'), gd.map((f) => ({ id: f.id, x: f.x, y: f.y })))) {
       const flow = share * e.ids.length;
       const sizeIn = drainForFlow(flow, 1, 4);
       out.push({ service: 'garage', shaftId: '', a: e.a, b: e.b, length: lengthOf(e), flow, units: 0, slope: 1, ends: e.ids.length, sizeIn, label: drainLabel(sizeIn), idMm: drainIdMm(sizeIn), velocity: drainVelocity(sizeIn, 1), lossPaPerM: 0 });

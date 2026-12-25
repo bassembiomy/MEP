@@ -130,7 +130,7 @@ export function drawWaterRiser(c: SheetCtx, x: PlSheetData, shafts: Shaft[]): vo
   const xOf = (i: number): number => 146 + i * step;
   const roofY = f.y(rows.length) + 34;
   // tanks
-  f.tank(30, 88, 46, 30, [w.ground.tag, `${w.ground.volumeM3} m3`]);
+  f.tank(30, 88, 46, 30, [w.ground.tag, `${w.ground.volumeM3} m3`, ...(d.plant.ground && d.plant.ground.levelId !== p.levels[0].id ? [`ON ${(p.levels.find((l) => l.id === d.plant.ground!.levelId)?.name ?? '').toUpperCase()}`] : [])]);
   if (w.roof) f.tank(30, roofY - 12, 46, 24, [w.roof.tag, `${w.roof.volumeM3} m3`]);
   const low: { set: PumpSet; done: (y: number) => void }[] = [];
   const pumpOn = (px: number, y: number, set: PumpSet): void => {

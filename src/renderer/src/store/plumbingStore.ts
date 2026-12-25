@@ -4,13 +4,15 @@ import type { BoundingBox, DxfEntity } from './projectStore'
 import { guessCadUnit, placeUnderlay, rescaleUnderlay, type CadUnit } from '../engine/hvacProject/underlay'
 import { designPlumbing } from '../engine/plumbing/design'
 import { chamberPoints } from '../engine/plumbing/drainage'
+import { choiceOf, roomPoints } from '../engine/plumbing/plantRoom'
+import { plantIds } from '../engine/plumbing/moveParts'
 import { newLevel, newProject, parsePlumbing, plId, serializePlumbing } from '../engine/plumbing/plumbingFile'
-import type { Fixture, FixtureType, PlLevel, PlSettings, PlSite, PlumbingDesign, PlumbingProject } from '../engine/plumbing/plTypes'
+import type { Fixture, FixtureType, PlantChoice, PlantKind, PlLevel, PlSettings, PlSite, PlumbingDesign, PlumbingProject } from '../engine/plumbing/plTypes'
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO'
 
 export type PlStep = 'project' | 'plans' | 'design' | 'drawings'
 export type PlTool =
-  | { kind: 'select' | 'shaft' | 'guide-water' | 'guide-drain' | 'chamber' | 'sewer' | 'groundTank' | 'roofTank' | 'sump' | 'align' }
+  | { kind: 'select' | 'shaft' | 'guide-water' | 'guide-drain' | 'chamber' | 'sewer' | 'groundTank' | 'roofTank' | 'sump' | 'align' | 'outfall' | 'interceptor' | 'room-ground' | 'room-roof' }
   | { kind: 'fixture'; type: FixtureType }
   | { kind: 'block'; id: string }
 
@@ -36,6 +38,8 @@ interface PlumbingState {
   setInfo: (v: Partial<PlumbingProject>) => void
   setSettings: (v: Partial<PlSettings>) => void
   setSite: (v: Partial<PlSite>) => void
+  /** Room, place and material of a tank. */
+  setPlant: (kind: PlantKind, v: Partial<PlantChoice>) => void
   updateLevel: (id: string, v: Partial<PlLevel>) => void
   addLevel: (position: 'below' | 'above', use?: PlLevel['use']) => void
   copyLevel: (id: string) => void
@@ -96,6 +100,7 @@ export const usePlumbingStore = create<PlumbingState>((set, get) => {
     setInfo: (v) => change((p) => ({ ...p, ...v })),
     setSettings: (v) => change((p) => ({ ...p, settings: { ...p.settings, ...v } })),
     setSite: (v) => change((p) => ({ ...p, site: { ...p.site, ...v } })),
+    setPlant: (kind, v) => change((p) => ({ ...p, site: { ...p.site, plant: { ...p.site.plant, [kind]: { ...p.site.plant?.[kind], ...v } } } })),
     updateLevel: level,
     addLevel: (position, use = position === 'below' ? 'garage' : 'occupied') => {
       const p = get().project
@@ -152,6 +157,20 @@ export const usePlumbingStore = create<PlumbingState>((set, get) => {
     removeSelected: () => {
       const gone = new Set(get().selection)
       if (gone.size === 0) return
+      /** Rooms and tanks go back to the automatic place; a corner goes out of the outline. */
+      const plant = (p: PlumbingProject): PlSite['plant'] => {
+        const out = { ...p.site.plant }
+        for (const k of ['ground', 'roof'] as const) {
+          const c = choiceOf(p, k)
+          if (gone.has(plantIds.room(k))) out[k] = { ...out[k], outline: null, tank: null, rot: null }
+          else if (gone.has(plantIds.tank(k))) out[k] = { ...out[k], tank: null, rot: null }
+          else {
+            const left = roomPoints(c).filter((_, i) => !gone.has(plantIds.corner(k, i)))
+            if (c.outline && left.length >= 3 && left.length * 2 < c.outline.length) out[k] = { ...out[k], outline: left.flatMap((q) => [q.x, q.y]) }
+          }
+        }
+        return out
+      }
       change((p) => ({
         ...p,
         shafts: p.shafts.filter((q) => !gone.has(q.id)),
@@ -163,7 +182,9 @@ export const usePlumbingStore = create<PlumbingState>((set, get) => {
         site: {
           ...p.site,
           chambers: chamberPoints(p).some((q) => gone.has(q.id)) ? chamberPoints(p).filter((q) => !gone.has(q.id)) : p.site.chambers,
-          ...Object.fromEntries((['sewer', 'groundTank', 'roofTank', 'sump'] as const).filter((k) => gone.has(k)).map((k) => [k, null]))
+          plant: plant(p),
+          leaders: Object.fromEntries(Object.entries(p.site.leaders ?? {}).filter(([id]) => !gone.has(plantIds.leader(id)))),
+          ...Object.fromEntries((['sewer', 'groundTank', 'roofTank', 'sump', 'interceptor', 'outfall'] as const).filter((k) => gone.has(k)).map((k) => [k, null]))
         }
       }))
       set({ selection: [] })

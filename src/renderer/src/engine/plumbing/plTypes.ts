@@ -96,6 +96,25 @@ export interface PlSettings {
 }
 
 export interface Point { x: number; y: number }
+export type TankMaterial = 'reinforced-concrete' | 'grp-sectional' | 'steel-bolted' | 'stainless' | 'polyethylene';
+/** What the user decided about a tank room. */
+export interface PlantChoice {
+  /** Clear inside outline of the room, flat [x0, y0, …], m; null = an area of its own size at the marked place. */
+  outline: number[] | null;
+  /** Level of the ground tank; null = the lowest one. */
+  levelId: string | null;
+  /** Centre of the tank placed by hand; null = automatic. */
+  tank: Point | null;
+  /** Turn of the tank against the room, degrees; null = automatic. */
+  rot: 0 | 90 | null;
+  material: TankMaterial;
+  /** Water depth, m; null = automatic. */
+  depth: number | null;
+  /** The tank stands under the floor of the room. */
+  buried: boolean;
+}
+export type PlantKind = 'ground' | 'roof';
+
 export interface PlSite {
   /** In flow order; empty = automatic. */
   chambers: (Point & { id: string })[];
@@ -103,6 +122,13 @@ export interface PlSite {
   groundTank: Point | null;
   roofTank: Point | null;
   sump: Point | null;
+  plant?: Partial<Record<PlantKind, Partial<PlantChoice>>>;
+  /** Sand trap and oil interceptor. */
+  interceptor?: Point | null;
+  /** Rain water leaders moved by hand, by roof drain. */
+  leaders?: Record<string, Point>;
+  /** Connection to the storm sewer. */
+  outfall?: Point | null;
 }
 
 export interface PlumbingProject {
@@ -140,7 +166,7 @@ export type PipeService = 'cold' | 'hot' | 'return' | 'drain' | 'garage';
 export interface FloorPipe extends PipePick { service: PipeService; shaftId: string; a: Point; b: Point; length: number; flow: number; units: number; slope: number; /** Outlets behind the pipe. */ ends: number; fixtureId?: string }
 
 /** Pipe between plant, shafts and chambers. */
-export interface MainPipe { levelId: string; service: 'cold' | 'drain' | 'pumped'; a: Point; b: Point; label: string; to?: string }
+export interface MainPipe { levelId: string; service: 'cold' | 'hot' | 'return' | 'drain' | 'pumped' | 'garage' | 'storm'; a: Point; b: Point; label: string; to?: string; sizeIn?: number }
 
 export interface PumpSet { tag: string; service: string; duty: number; standby: number; flowEach: number; headM: number; motorKw: number; vesselL: number }
 
@@ -164,7 +190,11 @@ export interface PressureZone {
   pressures: StoreyPressure[];
 }
 
-export interface Tank { tag: string; volumeM3: number; length: number; width: number; depth: number; compartments: number; overflowIn: number; drainIn: number }
+export interface Tank { tag: string; volumeM3: number; length: number; width: number; depth: number; compartments: number; overflowIn: number; drainIn: number; material: TankMaterial;
+  /** Inside height, wall and height of the tank floor above the room floor, m. */
+  height: number; wall: number; base: number;
+  /** Round tanks beside each other; 0 = one rectangular tank. */
+  round: number }
 
 export interface WaterDesign {
   people: number;
@@ -230,6 +260,40 @@ export interface DrainageDesign {
   chambers: Chamber[];
 }
 
+/** A pump set or the heaters of a zone, placed in the room. Local axes: u along the row, v from the wall side to the front. */
+export interface PlantBlock {
+  tag: string;
+  kind: 'pumps' | 'heater';
+  x: number; y: number; rot: number; w: number; d: number;
+  /** Pumps, cylinders and the pressure vessel. */
+  items: (Point & { dia: number; vessel?: boolean })[];
+  suction: Point;
+  out: Point;
+  /** False: there is no free place in the room. */
+  placed: boolean;
+}
+export interface PlantLayout {
+  kind: PlantKind;
+  levelId: string;
+  /** The room was drawn by the user. */
+  drawn: boolean;
+  room: Point[];
+  rot: number;
+  tank: Tank;
+  /** Outer body of the tank. */
+  body: { x: number; y: number; rot: number; w: number; d: number };
+  blocks: PlantBlock[];
+  /** Suction pipes on the floor, from the tank to the sets. */
+  suction: { a: Point; b: Point }[];
+  /** Size of the common suction header. */
+  suctionPipe: PipePick;
+  /** Outlet of a gravity zone. */
+  outlet: Point;
+  problems: string[];
+}
+
+export interface RainLeader { id: string; tag: string; drain: Point; at: Point }
+
 export interface CalcRow { item: string; basis: string; value: string }
 export interface CalcSection { title: string; rows: CalcRow[] }
 
@@ -240,6 +304,8 @@ export interface PlumbingDesign {
   /** Per level id. */
   floorPipes: Record<string, FloorPipe[]>;
   mains: MainPipe[];
+  plant: { ground: PlantLayout | null; roof: PlantLayout | null };
+  leaders: RainLeader[];
   checks: CheckItem[];
   calc: CalcSection[];
 }

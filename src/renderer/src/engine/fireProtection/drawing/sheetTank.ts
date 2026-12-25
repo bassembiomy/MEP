@@ -5,7 +5,7 @@
 import { ballValve, northArrow } from './symbols';
 import { formatPipeSize } from '../standards/pipeData';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, autoCols, dimBoxes, drawNotes, drawTable, drawTag, sheetTitle, wrapText } from './sheetKit';
-import { odOf, tankLayout, westWallMm } from './sheetGeom';
+import { isPanelTank, odOf, tankLayout, tankPipeWords, westWallMm } from './sheetGeom';
 
 /** 1:50, or 1:75 / 1:100 for large tanks, so that plan and Section B-B stay inside their zones. */
 export function pickTankScale(c: Pick<Ctx, 'r'>): number {
@@ -291,8 +291,10 @@ export function drawTankSheet(c: Ctx): void {
       b.levelMark(bx(xm), bz(zz), zz / 1000, lab);
       seg('FP-LEVL', xm + 14 * s, zz, 0, zz);
     }
-    b.text('FP-ANNO', bx(xm) - 2 * s, bz(zNWL - 450), 2.2, `OFL +${(zOFL / 1000).toFixed(3)}`, { align: 'left', vAlign: 'middle' });
-    b.text('FP-ANNO', bx(xm) - 2 * s, bz(zNWL - 450) - 3.4 * s, 2.2, `NWL +${(zNWL / 1000).toFixed(3)}`, { align: 'left', vAlign: 'middle' });
+    // between the marks of the top and the low water level
+    const zNote = Math.max(bz(zNWL - 450), (bz(zTWL) + bz(zTF)) / 2 + 2.4 * s);
+    b.text('FP-ANNO', bx(xm) - 2 * s, zNote, 2.2, `OFL +${(zOFL / 1000).toFixed(3)}`, { align: 'left', vAlign: 'middle' });
+    b.text('FP-ANNO', bx(xm) - 2 * s, zNote - 3.4 * s, 2.2, `NWL +${(zNWL / 1000).toFixed(3)}`, { align: 'left', vAlign: 'middle' });
     // callouts
     const pb = new Placer(c, { x0: bx(xm) - 4 * s, y0: bz(zFound) - 28 * s, x1: PX(c, 482), y1: bz(zTR + tRoof) + 28 * s });
     pb.addRect(bx(-tw), bz(zFound), Wt + tw + wW, zTR + tRoof - zFound + 700);
@@ -333,15 +335,26 @@ export function drawTankSheet(c: Ctx): void {
     const pL = sp.pitLengthMm;
     const wall = 300;
     const slabT = tFloor;
+    const thin = isPanelTank(r);
     const drc = (x1: number, z1: number, x2: number, z2: number): void => {
       b.rect('FP-TANK', dx(x1), dz(z1), (x2 - x1) * f, (z2 - z1) * f);
       b.hatchRect(dx(x1), dz(z1), (x2 - x1) * f, (z2 - z1) * f, 1.6);
     };
     b.text('FP-ANNO', PX(c, bxL + 5), PY(c, byB + bh - 20), 3.5, 'SECTION THROUGH SUCTION CENTRE-LINE', { vAlign: 'middle' });
-    drc(0, -slabT, wall, dd + 300); // common wall
-    drc(-pL, -slabT, 0, 0); // pit slab
-    drc(-pL - wall, -slabT, -pL, dd); // pit west wall
-    drc(-pL - wall - 250, dd - slabT, -pL - wall, dd); // raft stub
+    if (thin) {
+      const plate = (x1: number, z1: number, x2: number, z2: number): void => b.rect('FP-TANK', dx(x1), dz(z1), (x2 - x1) * f, (z2 - z1) * f);
+      plate(-40, -40, 0, dd + 300); // panel wall
+      plate(-pL, -40, -40, 0); // panel sump
+      plate(-pL - 40, -40, -pL, dd);
+      plate(-pL - wall - 250, dd - 40, -pL - 40, dd); // floor panel
+      drc(-pL - wall - 100, dd - 40 - 250, -pL - wall + 100, dd - 40); // plinth
+      drc(0, -slabT, wall, dd + 300); // wall of the pump room
+    } else {
+      drc(0, -slabT, wall, dd + 300); // common wall
+      drc(-pL, -slabT, 0, 0); // pit slab
+      drc(-pL - wall, -slabT, -pL, dd); // pit west wall
+      drc(-pL - wall - 250, dd - slabT, -pL - wall, dd); // raft stub
+    }
     b.line('FP-TANK', dx(-pL - wall - 250), dz(dd - slabT - 60), dx(-pL - wall - 250), dz(dd + 60));
     b.line('FP-WATR', dx(-pL - wall - 250), dz(dd + 200), dx(0), dz(dd + 200));
     b.text('FP-ANNO', dx(-pL - wall - 200), dz(dd + 200) + 1 * s, 2.2, 'LWL = TANK FLOOR + 0', { vAlign: 'bottom' });
@@ -369,7 +382,7 @@ export function drawTankSheet(c: Ctx): void {
     const lines: string[] = [];
     lines.push('(1) ANTI-VORTEX PLATE', `    ${pl} x ${pl} x 10 THK, GRP / SS 316 ON LEGS`, '');
     lines.push('(2) SUCTION ELBOW TURNED DOWN', `    OPEN END ${sp.inletAboveSumpFloorMm} ABOVE SUMP FLOOR`, '');
-    lines.push('(3) PUDDLE FLANGE PF-01', `    OD ${pfOd} x 10 THK, CAST IN (NO SLEEVE)`, '');
+    lines.push(isPanelTank(r) ? '(3) TANK NOZZLE PF-01' : '(3) PUDDLE FLANGE PF-01', `    ${tankPipeWords(r, pfOd)}`, '');
     lines.push(`D = ${formatPipeSize(sp.suctionPipeIn)} SUCTION PIPE (OD ${Math.round(od)})`);
     let yy = byB + bh - 30;
     for (const t of lines) {
@@ -446,7 +459,7 @@ export function drawTankSheet(c: Ctx): void {
     const x3 = x2 + cc.reduce((a, v) => a + v, 0) + 8;
     void t1;
     void t2;
-    const matNotes = [...tank.materialSpec, 'Interior surfaces suitable for potable / fire water (WRAS / NSF 61 where required). Tank to be tested watertight before commissioning.', 'Tank to be isolated from the pump room by the common wall; suction penetrations through cast-in puddle flanges (PF-nn, see FP-110).'];
+    const matNotes = [...tank.materialSpec, 'Interior surfaces suitable for potable / fire water (WRAS / NSF 61 where required). Tank to be tested watertight before commissioning.', isPanelTank(r) ? 'The pump room wall is separate from the tank. Suction pipes leave through flanged nozzles on the panels (PF-nn, see FP-110) and pass the wall in sealed sleeves. Keep the bolting space of the tank maker round the panels.' : 'Tank to be isolated from the pump room by the common wall; suction penetrations through cast-in puddle flanges (PF-nn, see FP-110).'];
     drawNotes(c, x3, y0, 831 - x3 - 6, 'MATERIAL SPECIFICATION & NOTES', matNotes);
   }
 }

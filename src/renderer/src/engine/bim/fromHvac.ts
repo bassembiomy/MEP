@@ -7,6 +7,7 @@ import { catalogOf } from '../hvacDrawing/hvacData';
 import { isReturn, outdoorTags, outdoorUnitsOf, terminalMarks, terminalsOf, unitTags, unitsOf } from '../hvacDrawing/tags';
 import { type Band, type BimElement, type LevelZones, type ModelNote, type Part, type V2, type V3, box, lerp, rod } from './bimTypes';
 import { convexPieces, overlap2, polyDist } from './geom2';
+import { CONDENSATE_FALL, type CondensateDesign, condensateSize } from '../hvacCondensate';
 import { type PipeEdge, buildPipes } from './pipeFamilies';
 
 export type ToWorld = (x: number, y: number) => V2;
@@ -55,7 +56,7 @@ const FAMILY: Partial<Record<DuctPiece['kind'], string>> = {
 };
 const size = (p: DuctPiece): string => (p.round ? `Ø${Math.round(p.widthMm)}` : `${Math.round(p.widthMm)}x${Math.round(p.heightMm)}`);
 
-export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project: ProjectMetadata, at: ToWorld, zones: LevelZones, floor: { elev: number; id: string; top: boolean; slabTop: number }, notes: ModelNote[]): BimElement[] {
+export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project: ProjectMetadata, at: ToWorld, zones: LevelZones, floor: { elev: number; id: string; top: boolean; slabTop: number }, notes: ModelNote[], condensate?: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; done: (z: number) => void }): BimElement[] {
   const out: BimElement[] = [];
   const all = levels.flatMap((q) => q.zones);
   const tags = unitTags(all);
@@ -99,7 +100,7 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
       }
       const names: Record<string, string> = { cassette: 'Four way cassette unit', 'high-wall': 'High wall unit', packaged: roofUnit ? 'Packaged rooftop unit on curb' : 'Packaged unit', ahu: 'Air handling unit on plinth' };
       out.push({
-        ...base, id: `${net}-u${i}`, system: 'HVAC-EQUIPMENT', cat: 'unit', family: names[z.systemType ?? ''] ?? 'Concealed ducted unit', type: z.catalogModel || 'Model not selected', parts, nets: [net],
+        ...base, id: `${net}-u${i}`, system: 'HVAC-EQUIPMENT', cat: 'unit', family: names[z.systemType ?? ''] ?? 'Concealed ducted unit', type: z.catalogModel || 'Model not selected', parts, nets: [net, `${net}-cd`],
         ref: sure ? 'Manufacturer catalogue dimensions' : 'Typical dimensions, confirm with the approved submittal', props: { Tag: tag, ...room, 'Height mm': Math.round(h * 1000), 'Hanging access': hung ? 'IMC 306.1: keep the space below free' : '' }
       });
       if (big) {
@@ -252,6 +253,54 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
     });
   }
 
+  if (condensate) out.push(...condensateElements(l, condensate, all, floor, zones, at, notes));
   return out;
+}
+const TRAP = 0.05;
+/** Sloped drains above the ceiling with a drop and a trap at each unit, and the riser with its air gap. */
+function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; done: (z: number) => void }, all: readonly Zone[], floor: { elev: number; id: string }, zones: LevelZones, at: ToWorld, notes: ModelNote[]): BimElement[] {
+  const d = c.design;
+  const mine = d.levels.find((q) => q.levelId === l.id);
+  if (!mine?.drops.length) return [];
+  const ceiling = zones.ceiling ?? floor.elev + 2.6;
+  const unitOf = (id: string): Zone => all.find((z) => z.id === id)!;
+  const S = zones.bands.find((q) => q.band === 'supply')?.z ?? zones.beamBottom - 0.2;
+  /** Drain spigot of the unit. */
+  const portZ = (id: string): number => {
+    const z = unitOf(id);
+    const { h } = unitHeight(z);
+    return z.systemType === 'high-wall' ? floor.elev + Math.min(2.3, ceiling - floor.elev - 0.35) + 0.05 : z.systemType === 'cassette' ? ceiling + h - 0.05 : Math.min(S, zones.beamBottom - 0.03 - h / 2) - h / 2 + 0.05;
+  };
+  const od = d.mm / 1000;
+  const gravity = mine.drops.filter((q) => q.lift === 'gravity');
+  // the end at the riser is the lowest point of the level
+  const low = ceiling + 0.03 + od / 2;
+  const want = gravity.length ? Math.min(...gravity.map((q) => portZ(q.zoneId) - TRAP - q.run * CONDENSATE_FALL)) : low + 0.05;
+  const root = Math.max(want, low);
+  if (want < low - 0.005) notes.push({ status: 'WARN', text: `${l.name}: the condensate drain is ${Math.round((low - want) * 1000)} mm too long for its fall above the ceiling. Move the riser nearer to the units, add a second riser, or fit a drain pump.` });
+  const V = (p: { x: number; y: number }, z: number): V3 => { const [x, y] = at(p.x, p.y); return [x, y, z]; };
+  const edges: PipeEdge[] = mine.pipes.map((q, i) => ({ id: `${i}`, a: V(q.a, root + q.toA * CONDENSATE_FALL), b: V(q.b, root + q.toB * CONDENSATE_FALL), od: q.mm / 1000, nominalIn: q.sizeIn, label: `Ø${q.mm}`, props: { Slope: '1 %', 'Load tons': Math.round(q.tons * 10) / 10 } }));
+  mine.drops.forEach((q, i) => {
+    const z = root + q.run * CONDENSATE_FALL;
+    if (Math.abs(portZ(q.zoneId) - z) > 0.03) edges.push({ id: `u${i}`, a: V(q.at, portZ(q.zoneId)), b: V(q.at, z), od: condensateSize(q.tons).mm / 1000, nominalIn: 0.75, label: `Ø${condensateSize(q.tons).mm}`, props: { Lift: q.lift === 'gravity' && z > portZ(q.zoneId) + 0.03 ? 'drain pump' : q.lift } });
+  });
+  const e = { od, nominalIn: d.sizeIn, label: `Ø${d.mm}`, props: { Tag: 'CDR-1' } };
+  c.done(root);
+  const foot = c.below ?? floor.elev + 0.1;
+  edges.push({ id: 'riser', a: V(d.riser, root), b: V(d.riser, foot), ...e });
+  if (c.below === null) {
+    const [x, y] = at(d.riser.x, d.riser.y);
+    return [...build(edges), { id: 'H-cds-fd', disc: 'HVAC', system: 'CONDENSATE', cat: 'drain', family: 'Floor drain with funnel, air gap', type: 'Ø110', levelId: floor.id, parts: [rod([x, y, floor.elev - 0.01], [x, y, floor.elev + 0.02], 0.09, 0.11)], nets: ['H-cds'], ref: 'IMC 307.2.1, IPC 802', props: { Tag: 'CDR-1' } }];
+  }
+  return build(edges);
+  /** Only the pipe that ends at a unit may touch that unit. */
+  function touch(id: string): string[] {
+    const i = id.slice(`H-cds-${l.id}-`.length).split(/[-~]/)[0];
+    const e = edges.find((q) => q.id === i);
+    return e ? mine!.drops.filter((q) => { const [x, y] = at(q.at.x, q.at.y); return [e.a, e.b].some((v) => Math.hypot(v[0] - x, v[1] - y) < 0.02); }).map((q) => `H-${q.zoneId}-cd`) : [];
+  }
+  function build(list: PipeEdge[]): BimElement[] {
+    return buildPipes(list, { prefix: `H-cds-${l.id}-`, disc: 'HVAC', system: 'CONDENSATE', levelId: floor.id, material: 'upvc', nets: ['H-cds'], soffit: zones.soffit }).map((q) => ({ ...q, nets: [...q.nets, ...touch(q.id)], ref: q.cat === 'support' ? q.ref : 'IMC 307.2 and Table 307.2.2; insulate against sweating' }));
+  }
 }
 const pairs = (p: readonly number[]): V2[] => Array.from({ length: Math.floor(p.length / 2) }, (_, i) => [p[2 * i], p[2 * i + 1]]);

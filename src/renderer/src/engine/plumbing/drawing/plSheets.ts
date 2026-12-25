@@ -1,4 +1,5 @@
 /** Plumbing drawing set. */
+import { TANK_FAMILIES } from '../plantRoom';
 import { DrawingBuilder } from '../../fireProtection/drawing/drawingBuilder';
 import type { Drawing, SheetInfo } from '../../fireProtection/drawing/drawingTypes';
 import { type SheetCtx, type Tbl, drawNotes, drawSymbolLegend, drawTable, fitsSheet, notesHeight, packTables, wrapText } from '../../fireProtection/drawing/sheetKit';
@@ -137,7 +138,7 @@ export function scheduleTables(x: PlSheetData): Tbl[] {
     ...g.sumps.map((q) => [q.pumps, 'LOWEST LEVEL'] as [PumpSet, string])
   ];
   if (pumps.length) out.push(...chunk('PUMP SCHEDULE', ['TAG', 'SERVICE', 'LOCATION', 'DUTY +\nSTANDBY', 'FLOW EACH\nL/s', 'HEAD\nm', 'MOTOR\nkW', 'VESSEL\nL'], pumps.map(([q, at]) => [q.tag, q.service.toUpperCase(), at, `${q.duty} + ${q.standby}`, q.flowEach.toFixed(2), n1(q.headM), String(q.motorKw), q.vesselL ? String(q.vesselL) : '-'])));
-  out.push(mk('TANK SCHEDULE', [['TAG', 'NET VOLUME\nm3', 'LENGTH x WIDTH x WATER DEPTH\nm', 'COMPARTMENTS', 'OVERFLOW', 'DRAIN'], ...[w.ground, ...(w.roof ? [w.roof] : [])].map((t) => [t.tag, n1(t.volumeM3), `${t.length.toFixed(2)} x ${t.width.toFixed(2)} x ${t.depth.toFixed(2)}`, String(t.compartments), drainLabel(t.overflowIn), drainLabel(t.drainIn)])]));
+  out.push(mk('TANK SCHEDULE', [['TAG', 'MATERIAL', 'NET VOLUME\nm3', 'LENGTH x WIDTH x WATER DEPTH\nm', 'COMPARTMENTS', 'OVERFLOW', 'DRAIN'], ...[w.ground, ...(w.roof ? [w.roof] : [])].map((t) => [t.tag, TANK_FAMILIES[t.material].name.toUpperCase(), n1(t.volumeM3), t.round ? `${t.round} TANKS, ${t.depth.toFixed(2)} DEEP` : `${t.length.toFixed(2)} x ${t.width.toFixed(2)} x ${t.depth.toFixed(2)}`, String(t.compartments), drainLabel(t.overflowIn), drainLabel(t.drainIn)])]));
   out.push(mk('PRESSURE ZONES', [['ZONE', 'SUPPLY', 'FLOORS', 'WSFU', 'FLOW\nL/s', 'MAIN', 'MAX. STATIC\nbar', 'MIN. FLOW PRESSURE\nbar'], ...w.zones.map((z) => [z.tag, z.kind === 'gravity' ? 'GRAVITY, ROOF TANK' : z.kind === 'booster' ? 'BOOSTER, GROUND TANK' : 'BOOSTER, ROOF TANK', wrapText(range(d, z.storeys).toUpperCase(), 34).join('\n'), n1(z.units), z.flow.toFixed(2), z.main.label, Math.max(...z.pressures.map((q) => q.staticBar)).toFixed(2), Math.min(...z.pressures.map((q) => q.residualBar)).toFixed(2)])]));
   const heat = w.zones.filter((z) => z.heater).map((z) => [z.heater!.tag, z.tag, String(z.heater!.storageL), z.heater!.powerKw.toFixed(0), z.heater!.recoveryLph.toFixed(0), z.heater!.returnLabel]);
   if (heat.length) out.push(mk('CENTRAL WATER HEATERS', [['TAG', 'ZONE', 'STORAGE\nL', 'POWER\nkW', 'RECOVERY\nL/h', 'RETURN'], ...heat]));
