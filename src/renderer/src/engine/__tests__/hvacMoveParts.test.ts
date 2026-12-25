@@ -17,6 +17,12 @@ const room = (id: string, systemType: Zone['systemType'], points: number[]): Zon
 const rect = (w: number, h: number): number[] => P(0, 0, w, 0, w, h, 0, h);
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+// ── an L-shaped room: no grille on a diffuser, no two taps at one place
+{
+  const l = room('ell', 'concealed', P(0, 0, 17.2, 0, 17.2, 8, 7.8, 8, 7.8, 4, 0, 4));
+  assert.deepEqual(layoutClashes(l, project).map((c) => c.text), [], 'the design of an L-shaped room is clean');
+}
+
 // ── one unit of several moves alone
 const hall = room('hall', 'concealed', rect(24, 12));
 assert(hall.unitPositions!.length > 1);

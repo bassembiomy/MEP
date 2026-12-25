@@ -3,7 +3,7 @@
  * by the rules of the design; everything else stays. A place where the drawing would be wrong is refused with the reason,
  * and the part stays at the nearest place that works.
  */
-import type { DuctSegment, ProjectMetadata, Zone } from '../../store/projectStore';
+import type { DuctSegment, ProjectMetadata, ReturnAir, Zone } from '../../store/projectStore';
 import { sizeDuctAcoustically, verifyDuctSectionAcoustics } from '../acousticDuctEngine';
 import { sizeDuctNetwork } from '../ducts/aerodynamicDuctSizer';
 import type { RouteSection } from '../ducts/orthogonalRoute';
@@ -120,7 +120,7 @@ function sizer(z: Zone, project: ProjectMetadata, fresh = false): (s: RouteSecti
 }
 
 /** Routes the ducts of the given units again. `own` tells which terminals each unit feeds. */
-export function reroute(z: Zone, project: ProjectMetadata, own: Owned, indexes: readonly number[], fresh = false): Zone {
+export function reroute(z: Zone, project: ProjectMetadata, own: Owned, indexes: readonly number[], fresh = false, returnAir?: ReturnAir): Zone {
   if (!isDucted(z)) return z;
   const mm = mmPerPixel(project);
   const units = unitsOf(z);
@@ -152,14 +152,19 @@ export function reroute(z: Zone, project: ProjectMetadata, own: Owned, indexes: 
     // return: a collar into the ceiling void, or ducts to the grilles, whichever the room has
     const back = old.filter((d) => d.type === 'return');
     const grilles = mine.filter((t) => t.ret);
+    const collarOf = (cfm: number): DuctSegment => {
+      const s: RouteSection = { type: 'trunk', points: [unit.x, unit.y, unit.x, unit.y], cfm, offAxis: 0 };
+      return { ...size(s, 'return'), id: `RDS-${z.id}-${i}`, type: 'return', points: [...s.points] };
+    };
     const supplyBands = [...foreign, ...(supply?.sections ?? []).map(bandOf)];
-    const reaches = back.some((d) => [0, d.points.length - 2].some((k) => grilles.some((g) => Math.hypot(d.points[k] - g.x, d.points[k + 1] - g.y) <= NEAR_MM / mm)))
+    const reaches = returnAir ? returnAir === 'ducted' && grilles.length > 0 : back.some((d) => [0, d.points.length - 2].some((k) => grilles.some((g) => Math.hypot(d.points[k] - g.x, d.points[k + 1] - g.y) <= NEAR_MM / mm)))
       || (back.length > 0 && own.terminals.size > 0 && back.some((d) => /^duct-(return-.*-\d+|.*-r\d+)$/.test(d.id)) && grilles.length > 0);
     if (reaches) {
       const plan = planUnitRoute(input('return', grilles), null, DIRS.filter((d) => d[0] !== dir[0] || d[1] !== dir[1]), (s) => cross(s, supplyBands, 4000 / mm));
       made.push(...(plan?.sections ?? []).map((s, n): DuctSegment => ({ ...size(s, 'return'), id: `duct-${z.id}-${i}-r${n + 1}`, type: 'return', points: [...s.points] })));
     } else {
-      back.forEach((d) => {
+      const collars = returnAir && grilles.length ? [collarOf(grilles.reduce((a, t) => a + t.cfm, 0))] : back;
+      collars.forEach((d) => {
         const reach = Math.max(lengthOf({ points: [d.points[0], d.points[1], d.points[d.points.length - 2], d.points[d.points.length - 1]] }), space.halfWidth + 300 / mm);
         const half = ductWidthMm(d) / 2 / mm;
         const side: Dir = [Math.abs(dir[1]), Math.abs(dir[0])];
@@ -179,6 +184,21 @@ export function reroute(z: Zone, project: ProjectMetadata, own: Owned, indexes: 
     for (const d of made) own.ducts.set(d.id, i);
   }
   return { ...z, ducts };
+}
+
+/** Return air of a ducted room: ducts to every return grille, or a collar at the unit that draws from the ceiling void. The supply side stays as it is. Return ducts that do not fit in the room fall back to the collar. */
+export function withReturnAir(z: Zone, project: ProjectMetadata, returnAir: ReturnAir): Zone {
+  if (!isDucted(z) || !z.diffusers.some(isReturn) || !z.ducts.some((d) => d.type !== 'return')) return z;
+  const made = (mode: ReturnAir): Zone => {
+    const next = reroute(z, project, ownership(z, project), unitsOf(z).map((_, i) => i), false, mode);
+    return { ...z, ducts: [...z.ducts.filter((d) => d.type !== 'return'), ...next.ducts.filter((d) => d.type === 'return')] };
+  };
+  if (returnAir === 'plenum') return made('plenum');
+  const ducted = made('ducted');
+  const collar = made('plenum');
+  const faults = (q: Zone): number => layoutClashes(q, project).length;
+  // a room too narrow for a second duct run keeps the ceiling void as its return path
+  return faults(ducted) > faults(collar) ? collar : ducted;
 }
 
 /** Everything in a room that cannot be built or drawn properly. `rooms`: all rooms of the level. */

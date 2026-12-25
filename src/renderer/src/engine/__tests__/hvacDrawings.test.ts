@@ -1,3 +1,4 @@
+import { layoutClashes, withReturnAir } from '../hvacEdit/moveParts';
 import { useProjectStore } from '../../store/projectStore';
 import { designAirDistributionForZone } from '../zoneAirDistribution';
 import { writeDxf } from '../fireProtection/drawing/dxfWriter';
@@ -46,7 +47,12 @@ const out = l.diffusers.filter((q) => !isPointInPolygon(q.x, q.y, l.points));
 check('terminals stay inside an L-shaped room', l.diffusers.length > 2 && out.length === 0, JSON.stringify(out.map((q) => [q.type, q.x, q.y])));
 const big = generateHvacDrawings({ project, zones: [l] }, '2026-01-01');
 check('L room: no text over text', textCollisions(big).length === 0, textCollisions(big).slice(0, 4).join(' ; '));
-check('return collar is not on the supply duct', designed.every((z) => z.ducts.filter((q) => q.type === 'return').every((q) => q.points[0] === q.points[2])));
+// return air: every grille on a duct by default, or a collar beside the supply duct
+const onReturn = (z: (typeof designed)[number]): boolean => z.diffusers.filter((q) => q.type === 'return').every((g) => z.ducts.some((q) => q.type === 'return' && [0, 2].some((i) => Math.hypot(q.points[i] - g.x, q.points[i + 1] - g.y) < 4)));
+check('return ducts reach every return grille', designed.every(onReturn), designed.filter((z) => !onReturn(z)).map((z) => z.name));
+check('return ducts bring no new layout faults', designed.every((z) => layoutClashes(z as never, project).length <= layoutClashes(withReturnAir(z as never, project, 'plenum'), project).length));
+const collar = designed.map((z) => withReturnAir(z as never, project, 'plenum'));
+check('plenum return: collar beside the supply duct', collar.every((z) => z.ducts.filter((q) => q.type === 'return').length === (z.unitPositions?.length ?? 1) && z.ducts.filter((q) => q.type === 'return').every((q) => q.points[0] === q.points[2])));
 const cass = designAirDistributionForZone(zones.find((z) => z.systemType === 'cassette')!, project).payload;
 check('a room given ductwork becomes a ducted system', cass.systemType === 'concealed' && cass.ducts.length > 0);
 const text = generateHvacDrawings({ project, zones }, '2026-01-01').entities.flatMap((e) => (e.kind === 'text' ? [e.text] : [])).join(' ');

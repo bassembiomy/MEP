@@ -6,6 +6,7 @@ import type { ProjectMetadata, Zone } from '../store/projectStore';
 import { convertDesignResultToZonePayload, executeAirDistributionDesign, type AirDistributionDesignResult } from './airDistributionEngine';
 import { calculateZoneLoad, zoneLoadInIp } from './loadCalc';
 import { pixelsPerFoot } from './units';
+import { withReturnAir } from './hvacEdit/moveParts';
 
 const ODU_CLEARANCE_FT = 4;
 const ODU_SPACING_FT = 5;
@@ -46,9 +47,7 @@ export function designAirDistributionForZone(zone: Zone, project: ProjectMetadat
     x: Math.round(minX + (ODU_SPACING_FT / 2 + i * ODU_SPACING_FT) * px),
     y: Math.round(maxY + ODU_CLEARANCE_FT * px)
   }));
-  return {
-    design,
-    payload: {
+  const payload = {
       ...ft,
       systemType,
       diffusers: ft.diffusers.map((d) => ({ ...d, ...p(d) })),
@@ -57,6 +56,8 @@ export function designAirDistributionForZone(zone: Zone, project: ProjectMetadat
       unitPositions: ft.unitPositions.map((q) => p(q)),
       outdoorUnitPositions,
       outdoorUnitPos: outdoorUnitPositions[0]
-    }
   };
+  // return grilles get their own ductwork unless the project takes return air through the ceiling void
+  const built = withReturnAir({ ...zone, ...payload }, project, zone.returnAir ?? project.returnAir ?? 'ducted');
+  return { design, payload: { ...payload, ducts: built.ducts as typeof ft.ducts } };
 }

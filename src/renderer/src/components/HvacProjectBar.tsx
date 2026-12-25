@@ -19,7 +19,7 @@ export const HvacProjectBar: React.FC = () => {
   const rooms = levels.flatMap((l) => l.zones)
   const open = rooms.filter((z) => unitsOf(z).length === 0).length
   const active = levels.find((l) => l.id === s.activeLevelId)!
-  const { project, setProject } = s
+  const { project, setProject, setReturnAir } = s
   const metric = project.units === 'metric'
   const setBuilding = (b: NonNullable<ProjectMetadata['building']>): void => setProject({ building: { ...project.building, ...b } })
 
@@ -52,6 +52,13 @@ export const HvacProjectBar: React.FC = () => {
               <input value={project[k] ?? ''} onChange={(e) => setProject({ [k]: e.target.value })} className={`${input} w-40`} />
             </label>
           ))}
+          <label className="flex flex-col gap-1">
+            Return air
+            <select value={project.returnAir ?? 'ducted'} onChange={(e) => setReturnAir(e.target.value as 'ducted' | 'plenum')} className={`${input} w-52`} data-testid="return-air">
+              <option value="ducted">Ducted to every return grille</option>
+              <option value="plenum">Ceiling void (plenum) return</option>
+            </select>
+          </label>
           <label className="flex flex-col gap-1">
             Latitude, degrees north
             <input type="number" min={0} max={65} placeholder="30" value={project.latitude ?? ''} onChange={(e) => setProject({ latitude: e.target.value === '' ? undefined : Math.min(65, Math.max(0, parseFloat(e.target.value) || 0)) })} className={`${input} w-28`} />

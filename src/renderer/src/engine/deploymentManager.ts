@@ -1,3 +1,4 @@
+import { withReturnAir } from './hvacEdit/moveParts';
 import { SystemDesignCandidate, CriticalPathResult } from './types';
 import {
   DeploymentManifest,
@@ -108,6 +109,11 @@ export function buildDeploymentManifest(
       );
       deployedDiffusers = ductPlan.diffusers;
       deployedDucts = ductPlan.ducts;
+      const returnAir = zone.returnAir ?? project.returnAir ?? 'ducted';
+      if (returnAir === 'ducted' && !deployedDucts.some((d) => d.type === 'return')) {
+        const draft = { ...zone, systemType: candidate.systemType as Zone['systemType'], diffusers: deployedDiffusers, ducts: deployedDucts, unitPos: indoorUnitComp.position, unitPositions: undefined };
+        deployedDucts = withReturnAir(draft, project, returnAir).ducts;
+      }
       diagnostics.push(...ductPlan.diagnostics);
     }
     diagnostics.push(...iuPlan.diagnostics);

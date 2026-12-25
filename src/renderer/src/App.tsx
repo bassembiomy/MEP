@@ -17,9 +17,11 @@ import { useFireProtectionStore } from './store/fireProtectionStore';
 import { useFireProjectStore } from './store/fireProjectStore';
 import { FireWorkspace } from './fire/FireWorkspace';
 import { usePlumbingStore } from './store/plumbingStore';
+import { BimWorkspace } from './bim/BimWorkspace';
+import { useBimStore } from './store/bimStore';
 import { PlumbingWorkspace } from './plumbing/PlumbingWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Droplets, Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler, FilePlus, LayoutList, Coins } from 'lucide-react';
+import { Boxes, Droplets, Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler, FilePlus, LayoutList, Coins } from 'lucide-react';
 
 function App(): React.JSX.Element {
   const { project, setProject, activeTab, setActiveTab, dirty: hvacDirty, fileError: hvacError, saveProject: saveHvac, openProject, newProject } = useProjectStore();
@@ -31,6 +33,7 @@ function App(): React.JSX.Element {
   const setDiscipline = useFireProtectionStore((s) => s.setDiscipline);
   const isFire = discipline === 'fire';
   const isPlumbing = discipline === 'plumbing';
+  const isBim = discipline === 'bim';
   const fireName = useFireProjectStore((s) => s.project.info.name);
   const fireDirty = useFireProjectStore((s) => s.dirty);
   const saveFireProject = useFireProjectStore((s) => s.saveProject);
@@ -45,10 +48,17 @@ function App(): React.JSX.Element {
   const openPlumbing = useCallback(async (): Promise<void> => {
     if (plDiscardOk()) await openPlumbingFile();
   }, [openPlumbingFile]);
+  const bimDirty = useBimStore((s) => s.dirty);
+  const saveBim = useBimStore((s) => s.save);
+  const openBimFile = useBimStore((s) => s.open);
+  const openBim = useCallback(async (): Promise<void> => {
+    const unsaved = useBimStore.getState().dirty || useProjectStore.getState().dirty || useFireProjectStore.getState().dirty || usePlumbingStore.getState().dirty;
+    if (!unsaved || window.confirm('Opening a building replaces the HVAC, fire and plumbing projects. There are unsaved changes. Continue without saving?')) await openBimFile();
+  }, [openBimFile]);
   const name = isPlumbing ? plName : isFire ? fireName : project.name;
-  const dirty = isPlumbing ? plDirty : isFire ? fireDirty : hvacDirty;
-  const save = isPlumbing ? savePlumbing : isFire ? saveFireProject : saveHvac;
-  const open = isPlumbing ? openPlumbing : isFire ? openFireProject : openHvac;
+  const dirty = isBim ? bimDirty : isPlumbing ? plDirty : isFire ? fireDirty : hvacDirty;
+  const save = isBim ? saveBim : isPlumbing ? savePlumbing : isFire ? saveFireProject : saveHvac;
+  const open = isBim ? openBim : isPlumbing ? openPlumbing : isFire ? openFireProject : openHvac;
 
   // Ctrl+S / Ctrl+O (Ctrl+Shift+S = save as) act on the discipline that is open.
   useEffect(() => {
@@ -68,8 +78,8 @@ function App(): React.JSX.Element {
   }, [save, open]);
 
   useEffect(() => {
-    document.title = `${name || 'Untitled project'}${dirty ? ' •' : ''} - MEP ${isPlumbing ? 'Plumbing' : isFire ? 'Fire Fighting' : 'HVAC'} Designer`;
-  }, [isFire, isPlumbing, name, dirty]);
+    document.title = `${name || 'Untitled project'}${dirty ? ' •' : ''} - MEP ${isBim ? 'BIM' : isPlumbing ? 'Plumbing' : isFire ? 'Fire Fighting' : 'HVAC'} Designer`;
+  }, [isBim, isFire, isPlumbing, name, dirty]);
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col font-sans selection:bg-blue-600/30 selection:text-blue-200">
@@ -81,13 +91,13 @@ function App(): React.JSX.Element {
       <header className="relative z-10 bg-neutral-900/60 backdrop-blur-md border-b border-neutral-850 px-8 py-4 flex flex-wrap justify-between items-center gap-4">
         <div className="flex items-center gap-3">
           <div
-            className={`bg-gradient-to-tr ${isPlumbing ? 'from-cyan-700 to-cyan-500 shadow-cyan-500/10' : isFire ? 'from-red-600 to-orange-500 shadow-red-500/10' : 'from-blue-600 to-teal-500 shadow-blue-500/10'} p-2 rounded-xl shadow-lg`}
+            className={`bg-gradient-to-tr ${isBim ? 'from-violet-700 to-indigo-500 shadow-violet-500/10' : isPlumbing ? 'from-cyan-700 to-cyan-500 shadow-cyan-500/10' : isFire ? 'from-red-600 to-orange-500 shadow-red-500/10' : 'from-blue-600 to-teal-500 shadow-blue-500/10'} p-2 rounded-xl shadow-lg`}
           >
-            {isPlumbing ? <Droplets size={20} className="text-white" /> : isFire ? <Flame size={20} className="text-white" /> : <Wind size={20} className="text-white" />}
+            {isBim ? <Boxes size={20} className="text-white" /> : isPlumbing ? <Droplets size={20} className="text-white" /> : isFire ? <Flame size={20} className="text-white" /> : <Wind size={20} className="text-white" />}
           </div>
           <div>
             <h1 className="text-base font-bold tracking-wider text-neutral-100 uppercase">
-              {isPlumbing ? 'MEP Plumbing Designer' : isFire ? 'MEP Fire Fighting Designer' : 'MEP HVAC Designer'}
+              {isBim ? 'MEP Building Model' : isPlumbing ? 'MEP Plumbing Designer' : isFire ? 'MEP Fire Fighting Designer' : 'MEP HVAC Designer'}
             </h1>
             <div className="text-xs font-semibold text-neutral-300 flex items-center gap-1" data-testid="project-title">
               <span>{name || 'Untitled project'}</span>
@@ -98,7 +108,9 @@ function App(): React.JSX.Element {
               )}
             </div>
             <p className="text-[10px] text-neutral-500 font-medium">
-              {isPlumbing
+              {isBim
+                ? 'One 3D model of all systems, clash test, 2D and 3D drawings'
+                : isPlumbing
                 ? 'Water supply, hot water, drainage, garages, sumps and inspection chambers'
                 : isFire
                 ? 'NFPA 13 / 14 / 20 / 22 Fire Pump Room & Water Tank Design'
@@ -134,10 +146,19 @@ function App(): React.JSX.Element {
           >
             <Droplets size={14} /> Plumbing
           </button>
+          <button
+            data-testid="discipline-bim"
+            onClick={() => setDiscipline('bim')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+              isBim ? 'bg-violet-700 text-white' : 'text-neutral-400 hover:text-neutral-200'
+            }`}
+          >
+            <Boxes size={14} /> BIM 3D
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
-          {!isFire && (
+          {!isFire && !isBim && (
             <button
               type="button"
               data-testid="new-project"
@@ -237,7 +258,11 @@ function App(): React.JSX.Element {
         )}
       </header>
 
-      {isPlumbing ? (
+      {isBim ? (
+        <ErrorBoundary area="BIM workspace">
+          <BimWorkspace />
+        </ErrorBoundary>
+      ) : isPlumbing ? (
         <ErrorBoundary area="Plumbing workspace">
           <PlumbingWorkspace />
         </ErrorBoundary>

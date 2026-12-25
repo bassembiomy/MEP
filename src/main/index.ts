@@ -252,11 +252,12 @@ app.whenReady().then(() => {
     return await exportDwg(payload.dxf, res.filePath, converter)
   })
 
-  // Project files (.mepfire, .mephvac): save (with a dialog when no path is known yet) and open
+  // Project files (.mepfire, .mephvac, .mepplumb, .mepbim): save (with a dialog when no path is known yet) and open
   for (const [kind, label, ext] of [
     ['fire', 'fire project', 'mepfire'],
     ['hvac', 'HVAC project', 'mephvac'],
-    ['plumbing', 'plumbing project', 'mepplumb']
+    ['plumbing', 'plumbing project', 'mepplumb'],
+    ['bim', 'building project', 'mepbim']
   ] as const) {
     ipcMain.handle(
       `${kind}:save-project`,
@@ -267,7 +268,7 @@ app.whenReady().then(() => {
             const win = BrowserWindow.fromWebContents(event.sender)
             const opts = {
               title: `Save ${label}`,
-              defaultPath: `${payload.suggestedName.replace(/\.mep(fire|hvac)$/i, '')}.${ext}`,
+              defaultPath: `${payload.suggestedName.replace(/\.mep(fire|hvac|plumb|bim)$/i, '')}.${ext}`,
               filters: [{ name: `MEP ${label}`, extensions: [ext] }]
             }
             const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)

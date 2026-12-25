@@ -19,7 +19,11 @@ const api = {
   openHvacProject: () => ipcRenderer.invoke('hvac:open-project'),
   savePlumbingProject: (payload: { json: string; suggestedName: string; path?: string }) =>
     ipcRenderer.invoke('plumbing:save-project', payload),
-  openPlumbingProject: () => ipcRenderer.invoke('plumbing:open-project')
+  openPlumbingProject: () => ipcRenderer.invoke('plumbing:open-project'),
+  /** The whole building: the three projects and the coordination settings (.mepbim). */
+  saveBimProject: (payload: { json: string; suggestedName: string; path?: string }) =>
+    ipcRenderer.invoke('bim:save-project', payload),
+  openBimProject: () => ipcRenderer.invoke('bim:open-project')
 }
 
 if (process.contextIsolated) {

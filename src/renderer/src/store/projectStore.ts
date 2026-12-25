@@ -22,6 +22,7 @@ import {
 import { type HvacLevel, emptyLevel, parseHvacProject, serializeHvacProject } from '../engine/hvacProject/hvacProjectFile';
 import { type CadUnit, guessCadUnit, placeUnderlay, rescaleUnderlay } from '../engine/hvacProject/underlay';
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO';
+import { withReturnAir } from '../engine/hvacEdit/moveParts';
 import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 import { outdoorUnitsOutside } from '../engine/hvacDrawing/components';
 
@@ -97,6 +98,8 @@ export interface Zone {
   maxVelocityLimitFpm?: number;
   maxSpaceNcLimit?: number;
   ductLocationCategory?: DuctLocationCategory;
+  /** Overrides the project's return air method. */
+  returnAir?: ReturnAir;
   targetNc?: number;
   acousticSensitivity?: AcousticSensitivity;
   enhancedAcousticPerformance?: boolean;
@@ -162,6 +165,9 @@ export const DEFAULT_ANNOTATION_VISIBILITY: AnnotationVisibility = {
   dxfText: true,
 };
 
+/** 'ducted': return ducts to every return grille; 'plenum': a collar at the unit, air comes through the ceiling void. */
+export type ReturnAir = 'ducted' | 'plenum';
+
 export interface ProjectMetadata {
   name: string;
   /** Title block fields. */
@@ -181,6 +187,8 @@ export interface ProjectMetadata {
   latitude?: number;
   /** Construction for the cooling load, project units (W/m²·K and K, or Btu/h·ft²·°F and °F). */
   building?: { uWall?: number; uRoof?: number; uGlass?: number; dailyRange?: number; mass?: 'light' | 'medium' | 'heavy'; finish?: 'dark' | 'light' };
+  /** How return air comes back to ducted units; ducted when absent. */
+  returnAir?: ReturnAir;
   /** Prices and percentages of the cost estimate. */
   pricing?: PricingSettings;
 }
@@ -218,6 +226,8 @@ interface ProjectState {
   setProject: (meta: Partial<ProjectMetadata>) => void;
   /** Change unit system: project values, scale and every zone's typed values are converted. */
   setUnits: (units: 'imperial' | 'metric') => void;
+  /** Return air of all ducted rooms of the building; rooms with a manual layout keep theirs. */
+  setReturnAir: (mode: ReturnAir) => void;
   setDrawMode: (mode: 'select' | 'polyline' | 'pan') => void;
   addZone: (points: number[]) => void;
   /** Rooms read from the floor plan, each with a first design. */
@@ -242,6 +252,8 @@ interface ProjectState {
   newProject: () => void;
   saveProject: (saveAs?: boolean) => Promise<void>;
   openProject: () => Promise<void>;
+  /** Open the text of a project file. Throws when it cannot be read. */
+  loadJson: (json: string, path: string | null) => void;
   clearDxfData: () => void;
   setDxfLayerVisibility: (layerName: string, visible: boolean) => void;
   toggleAllDxfLayers: (visible: boolean) => void;
@@ -384,6 +396,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     project: { ...state.project, ...convertProjectToUnits(state.project, units) },
     zones: state.zones.map((z) => convertZoneToUnits(z, units)),
     levels: state.levels.map((l) => (l.id === state.activeLevelId ? l : { ...l, zones: l.zones.map((z) => convertZoneToUnits(z, units)) }))
+  }),
+
+  setReturnAir: (returnAir) => set((state) => {
+    const project = { ...state.project, returnAir };
+    const zones = (list: Zone[]): Zone[] => list.map((z) => (z.manualLayout ? z : withReturnAir(z, project, returnAir)));
+    return { project, zones: zones(state.zones), levels: state.levels.map((l) => (l.id === state.activeLevelId ? l : { ...l, zones: zones(l.zones) })), undoStack: [], redoStack: [] };
   }),
 
   setDrawMode: (mode) => set({ drawMode: mode, tempPoints: [] }),
@@ -532,6 +550,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }
   },
 
+  loadJson: (json, path) => {
+    const file = parseHvacProject(json);
+    set({ ...enter(byElevation(file.levels), file.activeLevelId), project: file.project, filePath: path, fileError: null });
+    set({ dirty: false });
+  },
+
   openProject: async () => {
     try {
       const res = await openProjectFile('hvac');
@@ -539,9 +563,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         if (res.error !== 'cancelled') set({ fileError: `Could not open the project: ${res.error ?? 'unknown error'}` });
         return;
       }
-      const file = parseHvacProject(res.json ?? '');
-      set({ ...enter(byElevation(file.levels), file.activeLevelId), project: file.project, filePath: res.path ?? null, fileError: null });
-      set({ dirty: false });
+      get().loadJson(res.json ?? '', res.path ?? null);
     } catch (e) {
       set({ fileError: e instanceof Error ? e.message : String(e) });
     }

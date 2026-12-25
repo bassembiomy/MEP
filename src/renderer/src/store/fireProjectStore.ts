@@ -246,6 +246,8 @@ interface FireProjectState {
 
   saveProject: (saveAs?: boolean) => Promise<void>
   openProject: () => Promise<void>
+  /** Open the text of a project file. Throws when it cannot be read. */
+  loadJson: (json: string, path: string | null) => void
 }
 
 function errMsg(e: unknown): string {
@@ -854,6 +856,33 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
         set({ lastError: `Could not save the project: ${errMsg(e)}` })
       }
     },
+    loadJson: (json, path) => {
+      // Files saved by an older app: rebuild generated data whose shape has changed
+      const project = upgradeGeneratedData(parseFireProjectFile(json))
+      const settings: FireDesignInput = {
+        ...project.settings,
+        projectName: project.info.name,
+        projectNumber: project.info.number,
+        designer: project.info.designer
+      }
+      set({
+        project,
+        selection: { kind: 'project' },
+        tool: 'select',
+        filePath: path,
+        lastError: null,
+        prTool: 'select',
+        prSelected: null,
+        prLevelChoice: null,
+        alignDraft: null,
+        overrideHistory: [],
+        past: [],
+        future: []
+      })
+      syncResolver(project)
+      useFireProtectionStore.getState().replaceProjectSettings(settings)
+      set({ dirty: false })
+    },
     openProject: async () => {
       try {
         const res = await openProjectFile()
@@ -862,31 +891,7 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
             set({ lastError: `Could not open the project: ${res.error ?? 'unknown error'}` })
           return
         }
-        // Files saved by an older app: rebuild generated data whose shape has changed
-        const project = upgradeGeneratedData(parseFireProjectFile(res.json ?? ''))
-        const settings: FireDesignInput = {
-          ...project.settings,
-          projectName: project.info.name,
-          projectNumber: project.info.number,
-          designer: project.info.designer
-        }
-        set({
-          project,
-          selection: { kind: 'project' },
-          tool: 'select',
-          filePath: res.path ?? null,
-          lastError: null,
-          prTool: 'select',
-          prSelected: null,
-          prLevelChoice: null,
-          alignDraft: null,
-          overrideHistory: [],
-          past: [],
-          future: []
-        })
-        syncResolver(project)
-        useFireProtectionStore.getState().replaceProjectSettings(settings)
-        set({ dirty: false })
+        get().loadJson(res.json ?? '', res.path ?? null)
       } catch (e) {
         set({ lastError: errMsg(e) })
       }

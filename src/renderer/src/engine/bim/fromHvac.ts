@@ -1,0 +1,257 @@
+/** HVAC families: duct pieces with their fittings, flexible ducts, dampers, air devices, units, refrigerant pipes. */
+import type { ProjectMetadata, Zone } from '../../store/projectStore';
+import type { HvacLevel } from '../hvacProject/hvacProjectFile';
+import type { DuctPiece } from '../ducts/ductGeometry';
+import { CONDENSER, ductWidthMm, refrigerantRoute, terminalWidthMm, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from '../hvacDrawing/components';
+import { catalogOf } from '../hvacDrawing/hvacData';
+import { isReturn, outdoorTags, outdoorUnitsOf, terminalMarks, terminalsOf, unitTags, unitsOf } from '../hvacDrawing/tags';
+import { type Band, type BimElement, type LevelZones, type ModelNote, type Part, type V2, type V3, box, lerp, rod } from './bimTypes';
+import { convexPieces, overlap2, polyDist } from './geom2';
+import { type PipeEdge, buildPipes } from './pipeFamilies';
+
+export type ToWorld = (x: number, y: number) => V2;
+const DUCT_INS = 0.025;
+const PIPE_INS = 0.019;
+const GAS_OD = 0.0159;
+const LIQ_OD = 0.0095;
+const SMACNA = 'SMACNA HVAC Duct Construction Standards, Metal and Flexible';
+const HEIGHT = { cassette: 0.3, 'high-wall': 0.3, packaged: 1.2, ahu: 1.4 } as Record<string, number>;
+
+export function unitHeight(z: Zone): { h: number; sure: boolean } {
+  const d = catalogOf(z)?.dimensionsIn;
+  const std = z.systemType !== 'high-wall' && d ? d.height * 0.0254 : 0;
+  return std ? { h: std, sure: true } : { h: HEIGHT[z.systemType ?? ''] ?? 0.3, sure: false };
+}
+export function hvacDepths(l: HvacLevel): Partial<Record<Band, number>> {
+  const out: Partial<Record<Band, number>> = {};
+  for (const z of l.zones) {
+    for (const d of z.ducts) {
+      const band = d.type === 'return' ? 'return' : 'supply';
+      const h = (d.shape === 'round' ? ductWidthMm(d) : d.heightIn * 25) / 1000 + 2 * DUCT_INS;
+      out[band] = Math.max(out[band] ?? 0, h);
+    }
+    if (outdoorUnitsOf(z).length && unitsOf(z).length) out.refrigerant = 0.06;
+  }
+  return out;
+}
+
+const world = (at: ToWorld) => (x: number, y: number): V2 => { const [a, b] = at(x, y); return [a * 1000, b * 1000]; };
+const m2 = (p: readonly V2[]): V2[] => p.map(([x, y]) => [x / 1000, y / 1000]);
+
+/** True when a return duct passes over or under a supply duct of the level. */
+export function ductsCross(l: HvacLevel, project: ProjectMetadata, at: ToWorld): boolean {
+  const all = l.zones.flatMap((z) => zoneDuctGeometry(z, project, world(at)).pieces.filter((p) => p.kind !== 'flex' && p.kind !== 'connector' && p.outline.length > 2).map((p) => ({ s: p.service, c: convexPieces(m2(p.outline)) })));
+  const [a, b] = ['supply', 'return'].map((s) => all.filter((p) => p.s === s).flatMap((p) => p.c));
+  const near = b.map((q) => ({ q, x0: Math.min(...q.map((v) => v[0])), x1: Math.max(...q.map((v) => v[0])), y0: Math.min(...q.map((v) => v[1])), y1: Math.max(...q.map((v) => v[1])) }));
+  return a.some((p) => {
+    const [x0, x1, y0, y1] = [Math.min(...p.map((v) => v[0])), Math.max(...p.map((v) => v[0])), Math.min(...p.map((v) => v[1])), Math.max(...p.map((v) => v[1]))];
+    return near.some((n) => n.x0 < x1 && n.x1 > x0 && n.y0 < y1 && n.y1 > y0 && overlap2(p, n.q) > 0.005);
+  });
+}
+
+const FAMILY: Partial<Record<DuctPiece['kind'], string>> = {
+  straight: 'Rectangular duct, galvanized steel', elbow: 'Rectangular radius elbow', 'vaned-elbow': 'Rectangular square elbow with turning vanes', reducer: 'Rectangular transition, flat on top',
+  'take-off': 'Rectangular 45 deg entry take-off', connector: 'Flexible connector', spigot: 'Round spigot with damper'
+};
+const size = (p: DuctPiece): string => (p.round ? `Ø${Math.round(p.widthMm)}` : `${Math.round(p.widthMm)}x${Math.round(p.heightMm)}`);
+
+export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project: ProjectMetadata, at: ToWorld, zones: LevelZones, floor: { elev: number; id: string; top: boolean; slabTop: number }, notes: ModelNote[]): BimElement[] {
+  const out: BimElement[] = [];
+  const all = levels.flatMap((q) => q.zones);
+  const tags = unitTags(all);
+  const cuTags = outdoorTags(all);
+  const marks = terminalMarks(all);
+  const ceiling = zones.ceiling ?? floor.elev + 2.6;
+  const band = (b: Band): { z: number; depth: number } => zones.bands.find((q) => q.band === b) ?? { z: zones.beamBottom - 0.2, depth: 0.2 };
+
+  for (const z of l.zones) {
+    const net = `H-${z.id}`;
+    const base = { disc: 'HVAC' as const, levelId: floor.id };
+    const room = { Room: z.name };
+    const shape = unitShape(z);
+    const { h, sure } = unitHeight(z);
+    const big = z.systemType === 'packaged' || z.systemType === 'ahu';
+    const geo = zoneDuctGeometry(z, project, world(at));
+    const terminals = terminalsOf(z).map((t) => ({ t, p: at(t.x, t.y), half: terminalWidthMm(t.size) / 2000, ret: isReturn(t) }));
+    // units first: ducts have to meet them
+    const units = unitsOf(z);
+    const S = band('supply');
+    const hung = !big && z.systemType !== 'high-wall' && z.systemType !== 'cassette';
+    const roofUnit = z.systemType === 'packaged' && floor.top;
+    const zu = z.systemType === 'high-wall' ? floor.elev + Math.min(2.3, ceiling - floor.elev - 0.35) + h / 2
+      : z.systemType === 'cassette' ? ceiling + h / 2
+        : roofUnit ? floor.slabTop + 0.3 + h / 2
+          : big ? floor.elev + 0.1 + h / 2 : Math.min(S.z, zones.beamBottom - 0.03 - h / 2);
+    units.forEach((u, i) => {
+      const [x, y] = at(u.x, u.y);
+      const turn = unitTurn(z, u);
+      const tag = tags.get(z.id)?.[i] ?? `U-${i + 1}`;
+      const w = shape.w / 1000;
+      const d = w * shape.ratio;
+      const parts: Part[] = [box(x, y, w, d, zu - h / 2, zu + h / 2, turn)];
+      if (z.systemType === 'cassette') parts.push(box(x, y, w + 0.1, d + 0.1, ceiling - 0.03, ceiling, turn));
+      if (big) parts.push(box(x, y, w + 0.2, d + 0.2, zu - h / 2 - (roofUnit ? 0.3 : 0.1), zu - h / 2, turn));
+      if (hung) for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const a = (turn * Math.PI) / 180;
+        const [ux, uy] = [(sx * (w + 0.05)) / 2, (sy * d) / 2.6];
+        const q: V2 = [x + ux * Math.cos(a) - uy * Math.sin(a), y + ux * Math.sin(a) + uy * Math.cos(a)];
+        parts.push(rod([q[0], q[1], zu], [q[0], q[1], zones.soffit], 0.005));
+      }
+      const names: Record<string, string> = { cassette: 'Four way cassette unit', 'high-wall': 'High wall unit', packaged: roofUnit ? 'Packaged rooftop unit on curb' : 'Packaged unit', ahu: 'Air handling unit on plinth' };
+      out.push({
+        ...base, id: `${net}-u${i}`, system: 'HVAC-EQUIPMENT', cat: 'unit', family: names[z.systemType ?? ''] ?? 'Concealed ducted unit', type: z.catalogModel || 'Model not selected', parts, nets: [net],
+        ref: sure ? 'Manufacturer catalogue dimensions' : 'Typical dimensions, confirm with the approved submittal', props: { Tag: tag, ...room, 'Height mm': Math.round(h * 1000), 'Hanging access': hung ? 'IMC 306.1: keep the space below free' : '' }
+      });
+      if (big) {
+        // ducts drop to the unit, supply and return beside each other
+        const a = (turn * Math.PI) / 180;
+        for (const [side, svc] of [[-1, 'supply'], [1, 'return']] as const) {
+          const main = z.ducts.filter((q) => (q.type === 'return') === (svc === 'return')).sort((p, q) => q.cfm - p.cfm)[0];
+          if (!main) continue;
+          const b = band(svc);
+          const [dw, dh] = [ductWidthMm(main) / 1000, main.shape === 'round' ? ductWidthMm(main) / 1000 : (main.heightIn * 25) / 1000];
+          const off = side * Math.min(w / 4, dw / 2 + 0.1);
+          const [zl, zh] = zu > b.z ? [b.z - dh / 2, zu - h / 2] : [zu + h / 2, b.z + dh / 2];
+          if (zh - zl > 0.05) out.push({ ...base, id: `${net}-u${i}-${svc}`, system: svc === 'supply' ? 'SUPPLY' : 'RETURN', cat: 'duct', family: `Vertical ${svc} duct to the unit`, type: `${Math.round(dw * 1000)}x${Math.round(dh * 1000)}`, parts: [box(x + off * Math.cos(a), y + off * Math.sin(a), dw, dh, zl, zh, turn)], ins: DUCT_INS, nets: [net], ref: SMACNA, props: { Tag: tag, ...room } });
+        }
+      }
+    });
+    if (z.systemType === 'packaged' && !floor.top && units.length) notes.push({ status: 'WARN', text: `${z.name}: a packaged unit stands on this floor because the level above is not a roof. Give it a plant space or choose a split or air handling unit.` });
+
+    const flexed = new Set<string>();
+    geo.pieces.forEach((p, i) => {
+      if (p.outline.length < 4) return;
+      const b = band(p.service);
+      const top = b.z + b.depth / 2 - DUCT_INS;
+      const H = p.heightMm / 1000;
+      const cz = top - H / 2;
+      const o = m2(p.outline);
+      const n = o.length;
+      const mid = (a: V2, c: V2): V2 => [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2];
+      const sys = p.service === 'supply' ? 'SUPPLY' as const : 'RETURN' as const;
+      const el = { ...base, id: `${net}-${p.ductId}-${i}`, system: sys, nets: [net], ref: SMACNA };
+      if (p.kind === 'flex') {
+        const start = mid(o[0], o[n - 1]);
+        const end = mid(o[n / 2 - 1], o[n / 2]);
+        const t = terminals.filter((q) => q.ret === (p.service === 'return')).sort((a, c) => Math.hypot(a.p[0] - end[0], a.p[1] - end[1]) - Math.hypot(c.p[0] - end[0], c.p[1] - end[1]))[0];
+        const neck: V3 = t ? [t.p[0], t.p[1], ceiling + 0.2] : [end[0], end[1], ceiling + 0.2];
+        if (t) flexed.add(t.t.id);
+        const r = (p.diameterMm ?? 200) / 2000;
+        const [s, c, e]: V3[] = [[start[0], start[1], cz], [neck[0], neck[1], cz], neck];
+        const curve = Array.from({ length: 9 }, (_, q) => lerp(lerp(s, c, q / 8), lerp(c, e, q / 8), q / 8));
+        out.push({ ...el, cat: 'flex-duct', family: 'Insulated flexible duct', type: `Ø${p.diameterMm}`, parts: curve.slice(1).map((v, q) => rod(curve[q], v, r)), ref: 'UL 181, SMACNA: 1.5 m maximum, fully extended', props: { 'Length m': Math.round(p.lengthMm) / 1000, ...room } });
+        return;
+      }
+      if (p.kind === 'spigot') {
+        const r = (p.diameterMm ?? p.widthMm) / 2000;
+        const [s, e] = [mid(o[0], o[3]), mid(o[1], o[2])];
+        out.push({ ...el, cat: 'duct-fitting', family: FAMILY.spigot!, type: `Ø${p.diameterMm}`, parts: [rod([s[0], s[1], cz], [e[0], e[1], cz], r)] });
+        return;
+      }
+      let parts: Part[];
+      if (p.round) {
+        const line: V2[] = p.kind === 'elbow' ? Array.from({ length: n / 2 }, (_, q) => mid(o[q], o[n - 1 - q])) : [mid(o[0], o[3]), mid(o[1], o[2])];
+        const r = p.widthMm / 2000;
+        const r2 = p.toWidthMm ? p.toWidthMm / 2000 : r;
+        parts = line.slice(1).map((v, q) => rod([line[q][0], line[q][1], top - r], [v[0], v[1], top - (q === line.length - 2 ? r2 : r)], r, r2));
+      } else if (p.kind === 'reducer' && p.toHeightMm && p.toHeightMm !== p.heightMm) {
+        const z2 = top - p.toHeightMm / 1000;
+        parts = [{ k: 'prism', pts: o, z0: Math.min(top - H, z2), z1: top, zb: [top - H, z2, z2, top - H] }];
+      } else parts = [{ k: 'prism', pts: o, z0: top - H, z1: top }];
+      let family = p.round ? { straight: 'Spiral round duct', elbow: 'Round segmented elbow', reducer: 'Round concentric reducer', 'take-off': 'Round conical take-off' }[p.kind as 'straight'] ?? FAMILY[p.kind]! : FAMILY[p.kind]!;
+      if (p.kind === 'connector' && hung && Math.abs(cz - zu) > 0.04) {
+        // the duct runs at another height than the unit: a plenum box joins them
+        parts = [{ k: 'prism', pts: o, z0: Math.min(top - H, zu - h / 2 + 0.03), z1: Math.max(top, zu + h / 2 - 0.03) }];
+        family = `${p.service === 'supply' ? 'Supply' : 'Return'} plenum box with flexible connector`;
+      }
+      if (p.kind === 'straight' && !p.round && p.lengthMm > 1250) {
+        // joints of the sheet metal lengths
+        const joints = Math.ceil(p.lengthMm / 1200) - 1;
+        const [a0, a1, b1, b0] = [o[0], o[1], o[2], o[3]];
+        const L = p.lengthMm / 1000;
+        const g = (q: V2, w: V2, s: number): V2 => [q[0] + ((w[0] - q[0]) * s) / L, q[1] + ((w[1] - q[1]) * s) / L];
+        const W = p.widthMm / 1000;
+        const f = (q: V2, w: V2): V2 => [q[0] + ((q[0] - w[0]) * 0.02) / W, q[1] + ((q[1] - w[1]) * 0.02) / W];
+        for (let j = 1; j <= joints; j++) {
+          const s = j * 1.2;
+          const [u1, u2, v2, v1] = [g(a0, a1, s - 0.006), g(a0, a1, s + 0.006), g(b0, b1, s + 0.006), g(b0, b1, s - 0.006)];
+          parts.push({ k: 'prism', pts: [f(u1, v1), f(u2, v2), f(v2, u2), f(v1, u1)], z0: top - H - 0.02, z1: top + 0.02 });
+        }
+      }
+      const straight = p.kind === 'straight';
+      out.push({
+        ...el, cat: straight ? 'duct' : 'duct-fitting', family, type: p.toWidthMm ? `${size(p)} to ${p.round ? `Ø${Math.round(p.toWidthMm)}` : `${Math.round(p.toWidthMm)}x${Math.round(p.toHeightMm ?? p.heightMm)}`}` : size(p), parts, ins: DUCT_INS,
+        props: { ...room, 'Length m': Math.round(p.lengthMm) / 1000, 'Bottom above floor m': Math.round((top - H - floor.elev) * 1000) / 1000, ...(p.angleDeg ? { 'Angle deg': Math.round(p.angleDeg) } : {}) }
+      });
+      if (straight) {
+        // trapeze hangers
+        const L = p.lengthMm / 1000;
+        const count = Math.floor(L / 2.4) + (L > 1 ? 1 : 0);
+        const W = p.widthMm / 1000;
+        for (let j = 0; j < count; j++) {
+          const s = (j + 0.5) / count;
+          const c = [mid(o[0], o[3]), mid(o[1], o[2])].reduce((a, q, w) => (w ? [a[0] + (q[0] - a[0]) * s, a[1] + (q[1] - a[1]) * s] as V2 : q), [0, 0] as V2);
+          const side: V2 = [(o[3][0] - o[0][0]) / W, (o[3][1] - o[0][1]) / W];
+          const e = W / 2 + DUCT_INS + 0.03;
+          const zb = top - H - DUCT_INS - 0.02;
+          const [q1, q2]: V2[] = [[c[0] - side[0] * e, c[1] - side[1] * e], [c[0] + side[0] * e, c[1] + side[1] * e]];
+          out.push({ ...el, id: `${el.id}-h${j}`, cat: 'support', family: 'Trapeze hanger, strut with threaded rods', type: `${size(p)}, M10`, parts: [rod([q1[0], q1[1], zb], [q2[0], q2[1], zb], 0.02), rod([q1[0], q1[1], zb], [q1[0], q1[1], zones.soffit], 0.005), rod([q2[0], q2[1], zb], [q2[0], q2[1], zones.soffit], 0.005)], ref: 'SMACNA duct hangers: 3.0 m maximum, 2.4 m used', props: { 'Spacing m': Math.round((L / count) * 100) / 100 } });
+        }
+      }
+    });
+    geo.dampers.forEach((q, i) => {
+      const b = band(z.ducts.find((d) => d.id === q.ductId)?.type === 'return' ? 'return' : 'supply');
+      const top = b.z + b.depth / 2 - DUCT_INS;
+      const [W, H] = [q.widthMm / 1000, q.heightMm / 1000];
+      const turn = (Math.atan2(q.dir[1], q.dir[0]) * 180) / Math.PI;
+      const side: V2 = [-q.dir[1], q.dir[0]];
+      const [x, y] = [q.x / 1000, q.y / 1000];
+      out.push({ ...base, id: `${net}-vd${i}`, system: b === band('return') ? 'RETURN' : 'SUPPLY', cat: 'damper', family: 'Volume damper with locking quadrant', type: `${Math.round(q.widthMm)}x${Math.round(q.heightMm)}`, parts: [box(x, y, 0.15, W + 0.05, top - H - 0.025, top + 0.025, turn), rod([x + side[0] * (W / 2), y + side[1] * (W / 2), top - H / 2], [x + side[0] * (W / 2 + 0.08), y + side[1] * (W / 2 + 0.08), top - H / 2], 0.015)], nets: [net], ref: `${SMACNA}, volume dampers`, props: room });
+    });
+    for (const { t, p, half, ret } of terminals) {
+      const svc = ret ? 'return' : 'supply';
+      const b = band(svc);
+      const over = geo.pieces.some((q) => q.service === svc && q.kind !== 'flex' && q.outline.length > 2 && polyDist(p, m2(q.outline)) < 0.13);
+      const W = half * 2;
+      const n = Math.min(W * 0.8, 0.5);
+      const parts: Part[] = [box(p[0], p[1], W + 0.05, W + 0.05, ceiling - 0.012, ceiling), box(p[0], p[1], n, n, ceiling, ceiling + 0.2)];
+      const main = z.ducts.filter((d) => (d.type === 'return') === ret).reduce((a, d) => Math.min(a, d.heightIn * 0.025), 1);
+      const bottom = b.z + b.depth / 2 - DUCT_INS - main;
+      if (!flexed.has(t.id) && over && bottom > ceiling + 0.2) parts.push(box(p[0], p[1], n * 0.9, n * 0.9, ceiling + 0.2, bottom + 0.02));
+      out.push({ ...base, id: `${net}-t-${t.id}`, system: ret ? 'RETURN' : 'SUPPLY', cat: 'air-terminal', family: ret ? 'Return air grille with plenum box' : 'Ceiling diffuser with plenum box', type: t.size.replace(/"/g, ' in'), parts, nets: [net], ref: 'ASHRAE Fundamentals, space air diffusion; plenum box confirm with the maker', props: { Mark: marks.get(t.id) ?? '', 'Flow cfm': Math.round(t.cfm), Connection: flexed.has(t.id) ? 'Flexible duct' : over ? 'Direct on duct' : 'Open to the ceiling void', ...room } });
+    }
+    // outdoor units and their line sets
+    const outdoor = z.systemType === 'packaged' ? [] : outdoorUnitsOf(z);
+    const R = band('refrigerant');
+    outdoor.forEach((o, i) => {
+      const [x, y] = at(o.x, o.y);
+      const near = l.zones.reduce((a, q) => (polyDist(at(o.x, o.y), pairs(q.points).map(([u, v]) => at(u, v))) < polyDist(at(o.x, o.y), pairs(a.points).map(([u, v]) => at(u, v))) ? q : a), z);
+      const turn = wallTurn(near, o);
+      const w = CONDENSER.w / 1000;
+      const z0 = floor.elev + 0.1;
+      const tag = cuTags.get(z.id)?.[i] ?? `CU-${i + 1}`;
+      out.push({ ...base, id: `${net}-cu${i}`, system: 'HVAC-EQUIPMENT', cat: 'outdoor-unit', family: 'Condensing unit on stand', type: z.catalogModel || 'Model not selected', parts: [box(x, y, w, w * CONDENSER.ratio, z0, z0 + 0.9, turn), box(x, y, w * 0.8, w * CONDENSER.ratio, floor.elev, z0, turn)], nets: [`${net}-r${i}`, net], ref: 'Typical dimensions, confirm with the approved submittal', props: { Tag: tag, ...room } });
+      const served = units.filter((_, j) => j % outdoor.length === i);
+      if (!served.length) return;
+      const route = refrigerantRoute(z, o, served, project);
+      const edges: PipeEdge[] = [];
+      route.segments.forEach((s, j) => {
+        const pts = pairs(s).map(([u, v]) => at(u, v));
+        for (let q = 1; q < pts.length; q++) edges.push({ id: `s${j}-${q}`, a: [pts[q - 1][0], pts[q - 1][1], R.z], b: [pts[q][0], pts[q][1], R.z], od: GAS_OD, nominalIn: 0.5, label: '' });
+      });
+      const ends: V3[] = [[x, y, z0 + 0.7], ...served.map((u): V3 => {
+        const e = route.segments.flatMap((s) => pairs(s)).reduce((a, q) => (Math.hypot(q[0] - u.x, q[1] - u.y) < Math.hypot(a[0] - u.x, a[1] - u.y) ? q : a));
+        const c = at(e[0], e[1]);
+        return [c[0], c[1], zu];
+      })];
+      ends.forEach((e, j) => Math.abs(e[2] - R.z) > 0.03 && edges.push({ id: `v${j}`, a: [e[0], e[1], R.z], b: e, od: GAS_OD, nominalIn: 0.5, label: '' }));
+      for (const [name, od, dz, dx] of [['Gas', GAS_OD, 0, 0], ['Liquid', LIQ_OD, 0, 0.05]] as const) {
+        const list = edges.map((e) => ({ ...e, a: [e.a[0] + dx, e.a[1] + dx, e.a[2] + dz] as V3, b: [e.b[0] + dx, e.b[1] + dx, e.b[2] + dz] as V3, od, label: `Ø${(od * 1000).toFixed(1)}`, props: { Line: name, ...room } }));
+        out.push(...buildPipes(list, { prefix: `${net}-ref${i}-${name[0]}-`, disc: 'HVAC', system: 'REFRIGERANT', levelId: floor.id, material: 'copper', nets: [`${net}-r${i}`, net], ins: PIPE_INS, ...(name === 'Gas' ? { soffit: zones.soffit } : {}) }).map((e) => ({ ...e, ref: e.cat === 'support' ? e.ref : 'Tube ASTM B280; typical size, confirm with the maker\'s data' })));
+      }
+    });
+  }
+
+  return out;
+}
+const pairs = (p: readonly number[]): V2[] => Array.from({ length: Math.floor(p.length / 2) }, (_, i) => [p[2 * i], p[2 * i + 1]]);

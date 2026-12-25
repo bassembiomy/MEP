@@ -4,7 +4,7 @@ import { generateDesignDecisionLog } from './systemArchitecture/designDecisionLo
 import { clampPointInsidePolygon, isPointInPolygon } from './geometry';
 import { partitionRoomIntoServiceZones, EquipmentServiceZone } from './zoning/zonePartitioner';
 import { placeSupplyDiffusersForZone, CoordinatedAirTerminal } from './terminals/terminalPlacer';
-import { placeReturnGrillesForZone } from './terminals/returnPlacer';
+import { clearReturns, placeReturnGrillesForZone } from './terminals/returnPlacer';
 import { routeSteppedSupplyDucts, SteppedDuctSection } from './ducts/steppedDuctRouter';
 import { routeReturnDucts } from './ducts/returnDuctRouter';
 import { sizeDuctNetwork } from './ducts/aerodynamicDuctSizer';
@@ -46,6 +46,19 @@ export interface AirDistributionDesignResult {
   validationReport: MasterValidationReport;
   designDecisionLog: string;
   timestamp: string;
+}
+
+/** Diffusers of two rows that nearly face each other share one tap on the main duct: two taps a few centimetres apart cannot be made. */
+function alignPairs(list: CoordinatedAirTerminal[], room: number[]): CoordinatedAirTerminal[] {
+  const out = list.map((t) => ({ ...t, position: { ...t.position } }));
+  for (const [k, o] of [['x', 'y'], ['y', 'x']] as const) for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) {
+    const [p, q] = [out[i].position, out[j].position];
+    const d = Math.abs(p[k] - q[k]);
+    if (d < 1e-6 || d > 1.2 || Math.abs(p[o] - q[o]) < 3) continue;
+    const at = [p[k], q[k]].find((v) => [p, q].every((t) => { const c = { ...t, [k]: v }; return [-0.9, 0.9].every((a) => [-0.9, 0.9].every((b) => isPointInPolygon(c.x + a, c.y + b, room))); }));
+    if (at !== undefined) p[k] = q[k] = at;
+  }
+  return out;
 }
 
 export function executeAirDistributionDesign(input: AirDistributionDesignInput): AirDistributionDesignResult {
@@ -121,8 +134,8 @@ export function executeAirDistributionDesign(input: AirDistributionDesignInput):
     isPointInPolygon(t.position.x, t.position.y, roomPolygon) ? t : { ...t, position: clampPointInsidePolygon(t.position.x, t.position.y, roomPolygon, 1.5) };
 
   for (const zone of serviceZones) {
-    const supplyInZone = placeSupplyDiffusersForZone(zone, { targetCfmPerDiffuser: 350 }).map(inRoom);
-    const returnInZone = placeReturnGrillesForZone(zone, supplyInZone).map(inRoom);
+    const supplyInZone = alignPairs(placeSupplyDiffusersForZone(zone, { targetCfmPerDiffuser: 350 }).map(inRoom), roomPolygon);
+    const returnInZone = clearReturns(placeReturnGrillesForZone(zone, supplyInZone).map(inRoom), supplyInZone, zone.equipmentPosition, roomPolygon);
 
     allSupplyTerminals.push(...supplyInZone);
     allReturnTerminals.push(...returnInZone);
