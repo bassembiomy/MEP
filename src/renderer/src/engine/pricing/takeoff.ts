@@ -1,6 +1,7 @@
 /** Quantities for the price, taken from the same geometry as the drawings. */
 import type { ProjectMetadata, Zone } from '../../store/projectStore';
 import { SMACNA_GAUGE_TABLE } from '../knowledgeBase';
+import { designCondensate, drainsToRiser } from '../hvacCondensate';
 import { catalogOf } from '../hvacDrawing/hvacData';
 import { mmPerPixel, refrigerantRoute, zoneDuctGeometry } from '../hvacDrawing/components';
 import { ductless, isReturn, outdoorUnitsOf, terminalsOf, unitsOf } from '../hvacDrawing/tags';
@@ -27,11 +28,25 @@ export interface Quantities {
 const sheetWeight = (thicknessMm: number): number => 7.85 * thicknessMm + 0.2;
 /** Vertical drop to each indoor unit and connection at each outdoor unit, m. */
 const PIPE_ALLOWANCE = 3;
-const DRAIN_PER_UNIT = 8;
+/** Trap and pipe of an air handler to the floor drain beside it, m. */
+const DRAIN_OF_AIR_HANDLER = 2;
+/** Condensate pipes as drawn on the plans, and the riser down to the lowest level with units, m. */
+export function condensateLength(levels: readonly PricedLevel[], project: ProjectMetadata): number {
+  const d = designCondensate(levels, project);
+  if (!d) return 0;
+  const k = mmPerPixel(project) / 1000;
+  const used = levels.filter((_, i) => d.levels[i].drops.length > 0);
+  const heights = used.map((l) => l.elevation);
+  const top = used.reduce((a, l) => (l.elevation > a.elevation ? l : a), used[0]);
+  const ceiling = Math.max(...top.zones.filter(drainsToRiser).map((z) => z.ceilingHeight)) * (project.units === 'imperial' ? 0.3048 : 1);
+  return d.levels.flatMap((l) => l.pipes).reduce((a, q) => a + Math.hypot(q.a.x - q.b.x, q.a.y - q.b.y) * k, 0) + Math.max(...heights) - Math.min(...heights) + ceiling;
+}
 
 const copperKey = (btuh: number): string => (btuh <= 12000 ? 'copper12' : btuh <= 18000 ? 'copper18' : btuh <= 24000 ? 'copper24' : btuh <= 36000 ? 'copper36' : 'copper60');
 
-export function takeOff(zones: readonly Zone[], project: ProjectMetadata): Quantities {
+/** A level as far as the take-off needs it. */
+export interface PricedLevel { id: string; zones: Zone[]; elevation: number }
+export function takeOff(zones: readonly Zone[], project: ProjectMetadata, levels: readonly PricedLevel[] = [{ id: 'all', zones: [...zones], elevation: 0 }]): Quantities {
   const groups = new Map<string, UnitGroup>();
   const items: Record<string, number> = {};
   const add = (key: string, q: number): void => {
@@ -58,7 +73,7 @@ export function takeOff(zones: readonly Zone[], project: ProjectMetadata): Quant
 
     add(btuh > 60000 ? 'installLarge' : 'install', units.length);
     add('power', units.length);
-    if (systemType !== 'packaged') add('drain', units.length * DRAIN_PER_UNIT);
+    if (systemType === 'ahu') add('drain', units.length * DRAIN_OF_AIR_HANDLER);
     const outdoor = systemType === 'packaged' || systemType === 'ahu' || systemType === 'fcu' ? [] : outdoorUnitsOf(z);
     add('stand', outdoor.length);
     // each outdoor unit feeds its indoor unit; a single one feeds all units of the room
@@ -102,5 +117,7 @@ export function takeOff(zones: readonly Zone[], project: ProjectMetadata): Quant
       add('insulation', m2);
     }
   }
+  const drain = condensateLength(levels, project);
+  if (drain) add('drain', drain);
   return { units: [...groups.values()], items, ductAreaM2, open };
 }

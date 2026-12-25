@@ -1,10 +1,10 @@
 /** Complete plumbing design of a project: results, checks and the calculation report rows. */
 import { CODES, FIXTURES, LITRES, branchDrainIn, clause, codeBasis, minSlope, tableSet } from './codes';
 import { designDrainage, drainForFlow, interceptorPoint, plantPoint, rainLeaders, stormDrain, trapPoint } from './drainage';
-import { countsOf, floorPipes, storeysOf } from './floors';
+import { countsOf, floorPipes, stackPoint, storeysOf } from './floors';
 import { BAR_PER_M, PIPE_NAMES, drainLabel } from './pipes';
 import type { CalcSection, Chamber, CheckItem, DrainageDesign, FixtureType, FloorPipe, MainPipe, PlantLayout, PlumbingDesign, PlumbingProject, Point, PumpSet, RainLeader, Storey, Tank, WaterDesign } from './plTypes';
-import { TANK_FAMILIES, layoutPlant, plantLevel, roundPlant } from './plantRoom';
+import { TANK_FAMILIES, placePlant, plantLevel, roundPlant } from './plantRoom';
 import { routeTree } from './routing';
 import { designWater } from './water';
 
@@ -13,8 +13,8 @@ export function designPlumbing(p: PlumbingProject): PlumbingDesign {
   const pipes: Record<string, FloorPipe[]> = Object.fromEntries(p.levels.map((l) => [l.id, floorPipes(p, l)]));
   let water = designWater(p, storeys, pipes);
   const place = (): PlumbingDesign['plant'] => ({
-    ground: p.shafts.length && water.totalUnits > 0 ? layoutPlant(p, water, storeys, 'ground', plantPoint(p, 'groundTank')) : null,
-    roof: p.shafts.length ? layoutPlant(p, water, storeys, 'roof', plantPoint(p, 'roofTank')) : null
+    ground: p.shafts.length && water.totalUnits > 0 ? placePlant(p, water, storeys, 'ground', plantPoint(p, 'groundTank')) : null,
+    roof: p.shafts.length ? placePlant(p, water, storeys, 'roof', plantPoint(p, 'roofTank')) : null
   });
   let plant = place();
   // the room decides the tank size, and the water depth changes the pump heads
@@ -115,7 +115,7 @@ function mainsOf(p: PlumbingProject, w: WaterDesign, d: DrainageDesign, plant: P
   if (d.chambers.length) {
     d.stacks.forEach((st) => {
       const shaft = p.shafts.find((q) => q.tag === st.shaftTag)!;
-      const from = { x: shaft.x + (st.kind === 'waste' ? 0.25 : 0), y: shaft.y + 0.2 };
+      const from = stackPoint(shaft, st.kind === 'waste');
       const to = near(shaft);
       enter('drain', from, to, drainLabel(st.baseIn));
     });

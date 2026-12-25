@@ -3,6 +3,10 @@ import { strict as assert } from 'node:assert';
 import { levelsFromProjects, type BimSettings, type BimSources } from '../bim/bimLevels';
 import { buildBimModel } from '../bim/buildModel';
 import { DEFAULT_FIRE_INPUT } from '../fireProtection/defaults';
+import { findClashes } from '../bim/clash';
+import { coordinate } from '../bim/resolve';
+import { mmPerPixel } from '../hvacDrawing/components';
+import { takeOff } from '../pricing/takeoff';
 import { generateFireDrawings } from '../fireProtection/drawing/sheets';
 import { designFireProtectionSystem } from '../fireProtection/fireProtectionEngine';
 import { createFireProject } from '../fireProtection/project/fireProjectModel';
@@ -137,6 +141,25 @@ const hs = sources(zones, newProject());
 const hm = buildBimModel(hs, settings(hs));
 const cds = hm.elements.filter((e) => e.system === 'CONDENSATE');
 assert(cds.some((e) => e.props?.Slope === '1 %') && cds.some((e) => e.cat === 'drain'), 'condensate in the model');
+
+// ── nothing of the services runs through another part ──
+const clashesOf = (q: BimSources): string[] => { const r = coordinate(q, settings(q)); return findClashes(buildBimModel(q, r.settings), { clearance: 0.025 }).map((v) => `${v.kind} ${v.a.id} x ${v.b.id}`); };
+for (const n of [6, 23]) assert.deepEqual(clashesOf(sources([], towerProject(n))), [], `tower of ${n} floors`);
+const hotTower = towerProject(20);
+assert.deepEqual(clashesOf(sources([], { ...hotTower, settings: { ...hotTower.settings, hot: 'central' } })), [], 'tower with central hot water');
+// a tank that the user puts on a drain is reported
+const gd = towerProject(6).levels[0].fixtures.find((f) => f.type === 'gd')!;
+const on = towerProject(6);
+assert(designPlumbing({ ...on, site: { ...on.site, groundTank: { x: gd.x, y: gd.y - 4 } } }).plant.ground!.problems.some((q) => q.includes('garage drain')), 'a tank on a drain is said');
+
+// ── the drain is priced by its drawn length ──
+const one = { id: 'x', zones, elevation: 0 };
+const drawn = designCondensate([one], project)!.levels[0].pipes.reduce((a, q) => a + Math.hypot(q.a.x - q.b.x, q.a.y - q.b.y), 0) * (mmPerPixel(project) / 1000);
+const height = zones[0].ceilingHeight;
+assert(Math.abs(takeOff(zones, project, [one]).items.drain - drawn - height) < 0.01, 'pipes of the plan and the riser');
+assert(Math.abs(takeOff([...zones, ...zones], project, [one, { ...one, id: 'y', elevation: 3.5 }]).items.drain - 2 * drawn - height - 3.5) < 0.01, 'two floors');
+const farther = takeOff(zones, { ...project, condensateRiser: { x: Math.round(-20 * k), y: 0 } }, [one]).items.drain;
+assert(farther > drawn + height + 5, 'the length follows the riser');
 
 // ── fire tank by material ──
 for (const material of ['reinforced-concrete', 'grp-sectional', 'steel-bolted'] as const) {

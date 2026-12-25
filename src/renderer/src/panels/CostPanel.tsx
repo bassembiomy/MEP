@@ -28,9 +28,10 @@ export const CostPanel: React.FC = () => {
   const setProject = useProjectStore((s) => s.setProject)
   const { project } = state
   const pricing = project.pricing ?? {}
-  const zones = useMemo(() => allLevels(state).flatMap((l) => l.zones), [state])
+  const all = useMemo(() => allLevels(state), [state])
+  const zones = useMemo(() => all.flatMap((l) => l.zones), [all])
   const today = new Date().toISOString().slice(0, 10)
-  const e = useMemo(() => estimateSystem(zones, project, today), [zones, project, today])
+  const e = useMemo(() => estimateSystem(zones, project, today, all), [zones, project, today, all])
   const file = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState<string[]>([])
   const [showList, setShowList] = useState(false)

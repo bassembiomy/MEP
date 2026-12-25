@@ -71,8 +71,12 @@ export function port(f: Fixture, service: PipeService): Point {
   return { x: f.x + u * Math.cos(a) - v * Math.sin(a), y: f.y + u * Math.sin(a) + v * Math.cos(a) };
 }
 
-const RISER_OFFSET: Record<PipeService, number> = { cold: 0.12, hot: -0.12, return: -0.3, drain: 0, garage: 0 };
-export const riserPoint = (s: Shaft, service: PipeService): Point => ({ x: s.x + RISER_OFFSET[service], y: s.y + (service === 'drain' ? 0.2 : service === 'cold' ? -0.14 : 0) });
+const RISERS: Record<PipeService, [number, number]> = { cold: [0.12, -0.14], hot: [-0.12, -0.03], return: [-0.3, -0.03], drain: [-0.05, 0.13], garage: [0, 0] };
+/** Places in the shaft. Branches along the shaft walls and down from the cold riser pass the stack with free space. */
+export const riserPoint = (s: Shaft, service: PipeService): Point => ({ x: Math.round((s.x + RISERS[service][0]) * 1000) / 1000, y: Math.round((s.y + RISERS[service][1]) * 1000) / 1000 });
+/** The waste stack of a two-pipe system stands beside the soil stack. */
+export const WASTE_BESIDE = 0.3;
+export const stackPoint = (s: Shaft, waste: boolean): Point => { const q = riserPoint(s, 'drain'); return { x: Math.round((q.x + (waste ? WASTE_BESIDE : 0)) * 1000) / 1000, y: q.y }; };
 
 export function floorPipes(p: PlumbingProject, l: PlLevel): FloorPipe[] {
   if (l.fixtures.length === 0) return [];
@@ -111,7 +115,7 @@ export function floorPipes(p: PlumbingProject, l: PlLevel): FloorPipe[] {
     const groups = s.drainage === 'two-pipe' ? [drains.filter((f) => FIXTURES[f.type].soil), drains.filter((f) => !FIXTURES[f.type].soil)] : [drains];
     groups.forEach((list, gi) => {
       const root = riserPoint(shaft, 'drain');
-      for (const e of routeTree({ x: root.x + gi * 0.25, y: root.y }, guides('drain').map((g) => ({ x: g.x, y: g.y + gi * 0.25 })), list.map((f) => ({ id: f.id, ...port(f, 'drain') })))) {
+      for (const e of routeTree({ x: root.x + gi * WASTE_BESIDE, y: root.y }, guides('drain').map((g) => ({ x: g.x, y: g.y + gi * 0.25 })), list.map((f) => ({ id: f.id, ...port(f, 'drain') })))) {
         const u = e.ids.reduce((a, id) => a + dfuOf(by.get(id)!.type, l.publicUse, set), 0);
         const min = Math.max(...e.ids.map((id) => FIXTURES[by.get(id)!.type].trapIn), 1.5);
         const sizeIn = branchDrainIn(u, min, set) ?? 10;

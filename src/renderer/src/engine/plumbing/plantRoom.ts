@@ -2,6 +2,8 @@
  * Tank rooms: the tank in its material and the pump sets and heaters, arranged inside the outline that the user draws.
  * Plans, details, the 3D model and the canvas all read this one layout.
  */
+import { FIXTURES } from './codes';
+import { buildingBox } from './drainage';
 import { pickWater } from './pipes';
 import type { PlantBlock, PlantChoice, PlantKind, PlantLayout, PlumbingProject, Point, PumpSet, Storey, Tank, TankMaterial, WaterDesign } from './plTypes';
 
@@ -153,7 +155,7 @@ function putAt(unit: Unit, turn: Put['turn'], x: number, y: number): Put {
   return { unit, turn, body, front };
 }
 
-function placeUnits(units: readonly Unit[], tank: Rect, clear: number, poly: readonly Point[], all: boolean): (Put | null)[] | null {
+function placeUnits(units: readonly Unit[], tank: Rect, clear: number, poly: readonly Point[], all: boolean, avoid: readonly Rect[] = []): (Put | null)[] | null {
   const done: Put[] = [];
   const out: (Put | null)[] = [];
   const keep = grow(tank, Math.max(clear, GAP));
@@ -167,6 +169,7 @@ function placeUnits(units: readonly Unit[], tank: Rect, clear: number, poly: rea
       for (const x of new Set(spots(xs, 'x0', 'x1', w).map(r3))) for (const y of new Set(spots(ys, 'y0', 'y1', h).map(r3))) {
         const q = putAt(unit, turn, x, y);
         if (hits(q.body, keep) || hits(q.front, tank)) continue;
+        if (avoid.some((o) => hits(o, q.body))) continue;
         if (done.some((o) => hits(o.body, q.body, GAP) || hits(o.front, q.body) || hits(q.front, o.body))) continue;
         const s = local(q, ...unit.suction);
         const c = Math.max(0, tank.x0 - s.x, s.x - tank.x1) + Math.max(0, tank.y0 - s.y, s.y - tank.y1);
@@ -275,9 +278,9 @@ const turnOf = (pts: readonly Point[]): number => {
 
 const PREFER: Record<PlantKind, number> = { ground: 2, roof: 1.5 };
 
-/** The tank room `k`. `at` is the marked place, used while no room is drawn. */
 /** The room size found for a water design, to find it once. */
 const compact = new WeakMap<WaterDesign, { k: PlantKind; key: string; grown: number }[]>();
+/** The tank room `k`. `at` is the marked place, used while no room is drawn. */
 export function layoutPlant(p: PlumbingProject, w: WaterDesign, storeys: readonly Storey[], k: PlantKind, at: Point): PlantLayout | null {
   const base = k === 'ground' ? w.ground : w.roof;
   if (!base || !storeys.length) return null;
@@ -348,7 +351,13 @@ export function layoutPlant(p: PlumbingProject, w: WaterDesign, storeys: readonl
     const ys = [...new Set(poly.map((q) => r3(q.y)))];
     const need = units.reduce((a, u) => a + u.w * (u.d + AISLE * 0.5), 0);
     const area = areaOfRoom(room);
+    // drains, fixtures and shafts of the level stay free; a room without such a place is laid out all the same and says so
+    const level = plantLevel(p, k);
+    const parts = [...level.fixtures.map((q) => ({ q: F(q), r: 0.25 })), ...p.shafts.map((q) => ({ q: F(q), r: 0.45 }))].filter(({ q }) => insideRoom(q, poly)).map(({ q, r }) => ({ x0: q.x - r, y0: q.y - r, x1: q.x + r, y1: q.y + r }));
     let tries = 0;
+    for (const avoid of parts.length ? [parts, []] : [[]]) {
+    if (found) break;
+    tries = 0;
     search: for (const s of sizes) {
       const [L, W] = outer(s);
       if ((L + 2 * free) * (W + 2 * free) + need * 0.6 > area && partial) continue;
@@ -358,16 +367,18 @@ export function layoutPlant(p: PlumbingProject, w: WaterDesign, storeys: readonl
         for (const q of spots) {
           const t = { x0: r3(q.x), y0: r3(q.y), x1: r3(q.x + a), y1: r3(q.y + b) };
           if (!rectIn(grow(t, free), poly) && !(own && rectIn(t, poly))) continue;
-          if (++tries > 400 && partial) break search;
-          const u = placeUnits(units, t, f.clear, poly, true);
+          if (!own && avoid.some((o) => hits(o, t))) continue;
+          if (++tries > 400 && (partial || avoid.length)) break search;
+          const u = placeUnits(units, t, f.clear, poly, true, avoid);
           if (u) { found = { size: s, body: t, puts: u }; break search; }
-          if (score < 0 || tries < 25) {
+          if (!avoid.length && (score < 0 || tries < 25)) {
             const part = placeUnits(units, t, f.clear, poly, false)!;
             const n = part.filter(Boolean).length;
             if (n > score) [score, partial] = [n, { size: s, body: t, puts: part }];
           }
         }
       }
+    }
     }
     const got = found ?? partial;
     if (got) ({ size, body, puts } = got);
@@ -480,4 +491,38 @@ export function roundTanks(l: PlantLayout): (Point & { dia: number })[] {
     const v = (Math.floor(i / cols) - (rows - 1) / 2) * (dia + 0.2);
     return { x: r3(l.body.x + u * Math.cos(a) - v * Math.sin(a)), y: r3(l.body.y + u * Math.sin(a) + v * Math.cos(a)), dia: r3(dia) };
   });
+}
+
+/** Drains and fixtures of the level that the tank or a set would cover. */
+function covered(l: PlantLayout, p: PlumbingProject): string[] {
+  const level = p.levels.find((q) => q.id === l.levelId);
+  const over = (q: Point, b: { x: number; y: number; rot: number; w: number; d: number }, r: number): boolean => {
+    const a = (-b.rot * Math.PI) / 180;
+    const [dx, dy] = [q.x - b.x, q.y - b.y];
+    return Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) < b.w / 2 + r && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) < b.d / 2 + r;
+  };
+  const solid = [l.body, ...l.blocks.filter((b) => b.placed)];
+  return [...(level?.fixtures ?? []).filter((q) => solid.some((b) => over(q, b, 0.2))).map((q) => FIXTURES[q.type].label.toLowerCase()), ...p.shafts.filter((q) => solid.some((b) => over(q, b, 0.4))).map((q) => `shaft ${q.tag}`)];
+}
+/** The tank room; one that the program places by itself keeps off drains, fixtures and shafts. */
+export function placePlant(p: PlumbingProject, w: WaterDesign, storeys: readonly Storey[], k: PlantKind, at: Point): PlantLayout | null {
+  const first = layoutPlant(p, w, storeys, k, at);
+  if (!first) return null;
+  const hit = covered(first, p);
+  if (!hit.length) return first;
+  if (!first.drawn && !p.site[k === 'ground' ? 'groundTank' : 'roofTank']) {
+    const box = buildingBox(p);
+    const span = (r: PlantLayout): [number, number, number, number] => [Math.min(...r.room.map((q) => q.x)), Math.min(...r.room.map((q) => q.y)), Math.max(...r.room.map((q) => q.x)), Math.max(...r.room.map((q) => q.y))];
+    const own = span(first);
+    const steps = Array.from({ length: 25 }, (_, i) => (i - 12) * 0.5);
+    const moves = steps.flatMap((dx) => steps.map((dy) => ({ dx, dy }))).sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy));
+    for (const { dx, dy } of moves) {
+      if (own[0] + dx < Math.min(box.x0, own[0]) - 1e-6 || own[1] + dy < Math.min(box.y0, own[1]) - 1e-6 || own[2] + dx > Math.max(box.x1, own[2]) + 1e-6 || own[3] + dy > Math.max(box.y1, own[3]) + 1e-6) continue;
+      const go = (q: Point): Point => ({ x: q.x + dx, y: q.y + dy });
+      if (covered({ ...first, body: { ...first.body, ...go(first.body) }, blocks: first.blocks.map((b) => ({ ...b, ...go(b) })) }, p).length) continue;
+      const next = layoutPlant(p, w, storeys, k, go(at));
+      if (next && !covered(next, p).length) return next;
+    }
+  }
+  return { ...first, problems: [...first.problems, `The tank or its pumps stand on: ${[...new Set(hit)].join(', ')}. Move the tank or the part.`] };
 }

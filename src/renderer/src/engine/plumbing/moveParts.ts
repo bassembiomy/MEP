@@ -147,7 +147,7 @@ export function movePlumbing(p: PlumbingProject, levelId: string, idList: readon
     const add = (q: Point): Point => ({ x: mm(q.x + shift.x), y: mm(q.y + shift.y) });
     if (ids.has(plantIds.room(k))) {
       if (c.outline) put({ outline: flat(roomPoints(c).map(add)), ...(c.tank ? { tank: add(c.tank) } : {}) });
-      else { const key = k === 'ground' ? 'groundTank' as const : 'roofTank' as const; site[key] = add(plantPoint(p, key)); }
+      else { const key = k === 'ground' ? 'groundTank' as const : 'roofTank' as const; const xs = r.room.map((q) => q.x); site[key] = add({ x: (Math.min(...xs) + Math.max(...xs)) / 2, y: Math.min(...r.room.map((q) => q.y)) + 0.5 }); }
       continue;
     }
     const room = c.outline ? roomPoints(c) : r.room;

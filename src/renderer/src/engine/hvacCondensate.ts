@@ -50,8 +50,9 @@ export function drainPort(z: Zone, u: XY, project: ProjectMetadata): XY {
   const k = mmPerPixel(project);
   const { w, ratio } = unitShape(z);
   const a = (unitTurn(z, u) * Math.PI) / 180;
-  const [x, y] = z.systemType === 'cassette' || z.systemType === 'high-wall' ? [-w / 2 + 60, w * ratio * 0.3] : [-w / 2 - 80, -w * ratio * 0.4];
-  return { x: u.x + (x * Math.cos(a) - y * Math.sin(a)) / k, y: u.y - (x * Math.sin(a) + y * Math.cos(a)) / k };
+  const at = (x: number, y: number): XY => ({ x: u.x + (x * Math.cos(a) - y * Math.sin(a)) / k, y: u.y - (x * Math.sin(a) + y * Math.cos(a)) / k });
+  if (z.systemType === 'cassette' || z.systemType === 'high-wall') return at(-w / 2 + 60, w * ratio * 0.3);
+  return at(-w / 2 - 125, -w * ratio * 0.4);
 }
 
 function riserPlace(zones: readonly Zone[], ports: readonly XY[], project: ProjectMetadata): Pick<CondensateDesign, 'riser' | 'source'> {

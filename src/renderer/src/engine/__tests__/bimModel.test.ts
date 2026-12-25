@@ -66,12 +66,13 @@ check('each clash has a place and advice', list.every((c) => c.advice && m2.leve
 // files
 const ifc = writeBimIfc(m2, '2026-01-01T00:00:00');
 const guids = [...ifc.matchAll(/=IFC(?!CARTESIAN|PROPERTYSINGLE)[A-Z]+\('([0-9A-Za-z_$]{22})',/g)].map((q) => q[1]);
-check('IFC: unique GUIDs and no broken numbers', guids.length > m2.elements.length && new Set(guids).size === guids.length && !/NaN|undefined|Infinity/.test(ifc));
+check('IFC: unique GUIDs and no broken numbers', guids.length > m2.elements.length && new Set(guids).size === guids.length && !/NaN|undefined|Infinity/.test(ifc.replace(/'[0-9A-Za-z_$]{22}'/g, '')));
 const last = Math.max(...[...ifc.matchAll(/^#(\d+)=/gm)].map((q) => Number(q[1])));
 check('IFC: every reference exists', [...ifc.matchAll(/#(\d+)/g)].every((q) => Number(q[1]) <= last));
 const dxf = writeDxf3d(m2);
 check('3D DXF: closed file with a mesh per part', dxf.endsWith('EOF\r\n') && (dxf.match(/\r\nPOLYLINE\r\n/g) ?? []).length >= m2.elements.length && !/NaN/.test(dxf));
-const pair = list.length ? list : groupClashes(small([pipe('a', 1), pipe('b', 1.06, 0.05, 'y')]), hit, {}, 0.025);
+// the tower has no clash left: a made one, on its first level
+const pair = list.length ? list : groupClashes(small([pipe('a', 1), pipe('b', 1.06, 0.05, 'y')]), hit, {}, 0.025).map((c) => ({ ...c, levelId: m2.levels[0].id }));
 const bcf = clashBcf(m2, pair);
 check('BCF: a topic per clash with the GUIDs of the IFC', bcf.filter((f) => f.name.endsWith('markup.bcf')).length === pair.length && bcf.some((f) => f.data.includes(bimIfcId(m2, pair[0].a.id))));
 check('report and table list every clash', clashCsv(m2, pair).trim().split('\r\n').length === pair.length + 1 && pair.every((c) => clashReportHtml(m2, pair, set).includes(c.tag)));
