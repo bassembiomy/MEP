@@ -87,12 +87,12 @@ check('levels too close to be storeys are in the notes', buildBimModel(lv, { lev
 const settings = near.settings;
 for (const hazard of ['light', 'ordinary-1', 'ordinary-2'] as const) {
   const bad: string[] = [];
-  for (let k = 0; k < 40; k++) {
+  for (let k = 0; k < 48; k++) {
     let sd = k * 7919 + 13;
     const r = (): number => (sd = (sd * 16807) % 2147483647) / 2147483647;
     const [w, h] = [5 + r() * 20, 5 + r() * 20];
     const [a, b] = [1.5 + r() * (w / 2 - 2), 1.5 + r() * (h / 2 - 2)];
-    const outline = [[0, 0, w, 0, w, b, a, b, a, h, 0, h], [0, 0, w, 0, w, h, w - a, h, w - a, b, a, b, a, h, 0, h], [0, 0, w, 0, w, b, w - a, b, w - a, h, a, h, a, b, 0, b], [0, 0, w, 0, w - a, h, b / 3, h * 0.9]][k % 4];
+    const outline = [[0, 0, w, 0, w, b, a, b, a, h, 0, h], [0, 0, w, 0, w, h, w - a, h, w - a, b, a, b, a, h, 0, h], [0, 0, w, 0, w, b, w - a, b, w - a, h, a, h, a, b, 0, b], [0, 0, w, 0, w - a, h, b / 3, h * 0.9], [0, 0, w, 0, 0, h]][k % 5];
     const room = { id: 'r', name: 'r', polygon: outline.map((v) => Math.round(v * 1000)), hazard, overrides: {} } as unknown as Parameters<typeof headRulesFor>[0];
     const rules = headRulesFor(room, 'wet', settings);
     const faults = checkRoomHeads(room, layoutRoomHeads(room, 0.001, rules), 0.001, rules);

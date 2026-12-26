@@ -24,6 +24,8 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
   const out: BimElement[] = [];
   const main = (f: Floor): number => f.zones.bands.find((b) => b.band === 'sprinkler')?.z ?? f.zones.beamBottom - 0.15;
   const sr = p.generated.riser;
+  /** Floors whose sprinklers have no standpipe to take water from. */
+  const own: { f: Floor; at: V2; z: number; feed: number }[] = [];
   const near = new PlacedParts(there.filter((e) => e.cat !== 'wall'), 0.025);
   for (const f of floors) {
     const src = p.levels.find((l) => l.id === f.level.fire);
@@ -63,7 +65,12 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
         const [x, y] = f.at(fp.riser.x, fp.riser.y);
         const v = pos(fv.id);
         const feed = s.segments.filter((q) => q.to === fv.id || q.from === fv.id).reduce((m, q) => Math.max(m, q.nominalIn), 2);
-        if (Math.hypot(x - v[0], y - v[1]) > 0.05) edges.push({ id: 'riser-link', a: [x, y, zm], b: v, od: steelOd(feed), nominalIn: feed, label: size(feed) });
+        // the floor takes its water from the standpipe of its stair, which stands beside the riser point of the plan
+        const stair = r.stairAreas.find((q) => q.id === fp.riser.stairId);
+        const pipe = stair && sr?.standpipes.some((q) => q.tag === stair.tag && q.levelIds.includes(src.id)) ? standpipeAnchor(owner, stair) : null;
+        if (!pipe) own.push({ f, at: [x, y], z: v[2], feed });
+        const from = pipe ? f.at(pipe.x, pipe.y) : ([x, y] as V2);
+        if (Math.hypot(from[0] - v[0], from[1] - v[1]) > 0.05) edges.push({ id: 'riser-link', a: [...from, zm], b: v, od: steelOd(feed), nominalIn: feed, label: size(feed) });
       }
       out.push(...buildPipes(edges, { prefix: `${net}-`, disc: 'FIRE', system: 'SPRINKLER', levelId: f.level.id, material: 'steel', nets: [net], soffit: f.zones.soffit }));
       for (const n of s.nodes) {
@@ -157,13 +164,30 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
         was.b = [last[0], last[1], under];
         edges.push({ id: `o${i}`, a: was.b, b: [x, y, under], ...e }, { id: `w${i}`, a: [x, y, under], b: [x, y, z], ...e });
       }
-      const top: V3 = [x, y, i === on.length - 1 ? z + 1.5 : on[i + 1].level.elev];
+      const top: V3 = [x, y, i === on.length - 1 ? Math.max(z + 1.5, owner.generated.floorPiping?.riser.stairId === stair.id && owner.generated.floorPiping.systems.some((q) => q.nodes.some((n) => n.kind === 'fcva')) ? main(f) : 0) : on[i + 1].level.elev];
       edges.push({ id: `v${i}`, a: [x, y, z], b: top, ...e });
       last = top;
       out.push({ id: `F-hv-${st.tag}-${f.level.id}`, disc: 'FIRE', system: 'STANDPIPE', cat: 'valve', family: 'Hose valve 2-1/2 in with cap', type: size(2.5), levelId: f.level.id, parts: [rod([x, y, z + 1.1], [x + 0.25, y, z + 1.1], steelOd(2.5) / 2), rod([x + 0.25, y, z + 1.1], [x + 0.25, y - 0.12, z + 1.1], 0.05), rod([x + 0.25, y, z + 1.1], [x + 0.25, y, z + 1.28], 0.012), rod([x + 0.25, y, z + 1.28], [x + 0.25, y, z + 1.3], 0.07)], nets: ['F-riser'], ref: 'NFPA 14: hose connection 0.9 to 1.5 m above the floor', props: { Tag: st.tag } });
     });
     if (on.length) out.push(...buildPipes(edges, { prefix: `F-sp-${st.tag}-`, disc: 'FIRE', system: 'STANDPIPE', levelId: on[0].level.id, material: 'steel', nets: ['F-riser', ...floors.flatMap((f) => [0, 1, 2].map((i) => `F-${f.level.id}-${i}`))] }));
   });
+  // without a standpipe the sprinklers have a riser of their own, from the lowest of these floors to the highest
+  const stages = own.filter((q, i) => own.findIndex((w) => w.f === q.f) === i).sort((a, b) => a.f.level.elev - b.f.level.elev);
+  if (stages.length) {
+    const edges: PipeEdge[] = [];
+    const feed = Math.max(...stages.map((q) => q.feed));
+    const e = { od: steelOd(feed), nominalIn: feed, label: size(feed), props: { Tag: 'Sprinkler riser' } };
+    stages.forEach((q, i) => {
+      const next = stages[i + 1];
+      if (!i) edges.push({ id: 'foot', a: [...q.at, q.f.level.elev], b: [...q.at, q.z], ...e });
+      if (!next) return;
+      const apart = Math.hypot(next.at[0] - q.at[0], next.at[1] - q.at[1]) > 0.02;
+      // where the riser point is elsewhere on the next floor, the pipe crosses at the height of the mains
+      if (apart) edges.push({ id: `o${i}`, a: [...q.at, q.z], b: [...next.at, q.z], ...e });
+      edges.push({ id: `v${i}`, a: [...next.at, q.z], b: [...next.at, next.z], ...e });
+    });
+    out.push(...buildPipes(edges, { prefix: 'F-riser-', disc: 'FIRE', system: 'STANDPIPE', levelId: stages[0].f.level.id, material: 'steel', nets: ['F-riser', ...stages.flatMap((q) => [0, 1, 2].map((i) => `F-${q.f.level.id}-${i}`))] }));
+  }
   const fm = sr?.feedMain;
   const fmFloor = fm && floors.find((f) => f.level.fire === fm.levelId);
   if (fm && fmFloor) {

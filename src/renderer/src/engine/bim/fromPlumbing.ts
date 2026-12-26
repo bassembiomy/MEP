@@ -394,7 +394,17 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
       const tankZ = mapZ(roofTankFloor(p, d.storeys)) + r.tank.base;
       const rim = tankZ + r.tank.height - 0.12;
       const e = { ...pickOf(W.transferMain), props: { Service: 'TP' } };
-      const up = { x: end.x, y: end.y + Math.sign(end.y - s.y) * 0.06 };
+      const out0 = Math.sign(end.y - s.y);
+      // beside the drains and fixtures of the floors that it passes
+      const drains = p.levels.flatMap((q) => (d.floorPipes[q.id] ?? []).filter((w) => w.service === 'drain').map((w) => ({ ...w, r: w.idMm / 1700 })));
+      const fixtures = p.levels.flatMap((q) => q.fixtures.filter((w) => Math.hypot(w.x - end.x, w.y - end.y) < 2));
+      const own = 0.03;
+      const room = (q: Point): number => Math.min(0.03, ...fixtures.map((w) => toFixture(w, q) - own), ...drains.map((w) => {
+        const [dx, dy] = [w.b.x - w.a.x, w.b.y - w.a.y];
+        const t = Math.min(1, Math.max(0, ((q.x - w.a.x) * dx + (q.y - w.a.y) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(q.x - w.a.x - t * dx, q.y - w.a.y - t * dy) - w.r - own;
+      }));
+      const up = [0.06, 0.12, 0.18, 0.24, 0.3, 0.4].map((v) => ({ x: end.x, y: end.y + out0 * v })).reduce((m, q) => (room(q) > room(m) + 0.001 ? q : m));
       const t = fill[fill.length - 1].b;
       const a = fill[0].a;
       const n = Math.hypot(r.body.x - t.x, r.body.y - t.y) || 1;

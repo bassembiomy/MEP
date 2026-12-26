@@ -50,6 +50,8 @@ const SERVICES: Service[] = ['cold', 'hot', 'drain', 'supply', 'return'];
 export interface Continuity {
   /** Groups of parts that no slab, wall, column or hanger holds. */
   floating: BimElement[][];
+  /** Sprinklers without a way through pipes to a standpipe or riser. */
+  dry: BimElement[];
   /** Services that a fixture needs and that do not reach it from the source. */
   open: { fixture: BimElement; service: Service }[];
   /** Fixtures that were looked at. */
@@ -74,9 +76,12 @@ export function continuityOf(m: Pick<BimModel, 'elements' | 'rooms'>): Continuit
   const flow = each(() => new Groups(list.length));
   const serve = each(() => list.map(() => new Set<number>()));
   const fed = each((): number[] => []);
+  const fire = new Groups(list.length);
+  const wet = (e: BimElement): boolean => (e.system === 'SPRINKLER' || (e.system === 'STANDPIPE' && e.cat !== 'extinguisher')) && e.cat !== 'support';
   touching(list, (i, j) => {
     held.join(i, j);
     const [a, b] = [list[i], list[j]];
+    if (wet(a) && wet(b)) fire.join(i, j);
     for (const s of SERVICES) {
       const inside = (e: BimElement): boolean => e.system === SYSTEM[s] && e.cat !== 'support';
       if (inside(a) && inside(b)) flow[s].join(i, j);
@@ -111,7 +116,9 @@ export function continuityOf(m: Pick<BimModel, 'elements' | 'rooms'>): Continuit
     const s = e.system === 'RETURN' ? 'return' : 'supply';
     if (!source[s].has(flow[s].of(i))) open.push({ fixture: e, service: s });
   });
-  return { floating: [...loose.values()], open, fixtures, terminals };
+  const risers = new Set(list.flatMap((e, i) => (e.system === 'STANDPIPE' && e.cat === 'pipe' ? [fire.of(i)] : [])));
+  const dry = risers.size ? list.filter((e, i) => e.cat === 'sprinkler' && !risers.has(fire.of(i))) : [];
+  return { floating: [...loose.values()], dry, open, fixtures, terminals };
 }
 
 const WHAT: Record<Service, string> = { cold: 'cold water', hot: 'hot water', drain: 'a drain', supply: 'a duct from the unit', return: 'a duct to the unit' };
@@ -128,6 +135,7 @@ export function continuityNotes(m: Pick<BimModel, 'elements' | 'levels' | 'rooms
     if (s === 'return') notes.push({ status: 'WARN', text: `${name(f.levelId)}: ${list.length} return grille${list.length > 1 ? 's have' : ' has'} no duct to the unit. The air goes back through the ceiling void: keep it clear and use plenum rated materials.`, ref: 'IMC 602' });
     else notes.push({ status: s === 'hot' ? 'WARN' : 'FAIL', text: `${name(f.levelId)}: ${list.length} ${s === 'supply' ? 'diffuser' : 'fixture'}${list.length > 1 ? 's' : ''} (${many}) without ${WHAT[s]}.${s === 'hot' ? ' Place a water heater in the Plumbing tab, or choose central hot water.' : ''}` });
   }
+  if (c.dry.length) notes.push({ status: 'FAIL', text: `${name(c.dry[0].levelId)}: ${c.dry.length} sprinkler${c.dry.length > 1 ? 's are' : ' is'} not connected to a riser.`, ref: 'NFPA 13' });
   if (hangers) for (const g of c.floating.slice(0, 12)) notes.push({ status: 'WARN', text: `${name(g[0].levelId)}: ${g[0].family} ${g[0].type}${g.length > 1 ? ` and ${g.length - 1} parts with it` : ''} ${g.length > 1 ? 'are' : 'is'} not held by a slab, wall, column or hanger.` });
   if (!notes.length && c.fixtures + c.terminals) notes.push({ status: 'INFO', text: `Connections checked on the solids: ${[c.fixtures ? `${c.fixtures} plumbing fixtures reach their risers, stacks and tanks` : '', c.terminals ? `${c.terminals} diffusers and grilles reach their units` : ''].filter(Boolean).join(', ')}${hangers ? ', and no part hangs in the air' : ''}.` });
   return notes;

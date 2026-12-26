@@ -118,5 +118,23 @@ for (const system of ['packaged', 'ahu']) {
   check('a heater in use is not', !idle(1));
 }
 
+// the sprinklers of every floor take their water from a riser, with a standpipe in the stair and without one
+for (const standpipe of [true, false]) {
+  let fire = FM.createFireProject({ name: 'T', number: '1', designer: 'T' });
+  for (let i = 0; i < 3; i++) {
+    const level = FM.addLevel(fire, { name: `Level ${i}`, elevationM: 3.6 * i, floorToFloorM: 3.6 });
+    fire = FM.setDrawing(level.project, level.id, mmDrawing('x.dxf', [wall(rect(0, 0, 14000, 8000))]));
+    fire = FM.addRoom(fire, level.id, { polygon: rect(0, 0, 10000, 8000), roomTypeId: 'office' }).project;
+    fire = FM.addStairArea(fire, level.id, { polygon: rect(10500, 0, 3000, 5000), tag: 'ST-1' }).project;
+    fire = FM.addSystem(fire, level.id, { kind: 'sprinkler', systemType: 'wet' }).project;
+    if (standpipe) fire = FM.addSystem(fire, level.id, { kind: 'standpipe' }).project;
+    fire = FM.setFloorFinished(fire, level.id, true);
+  }
+  const src = sources([], FM.setProjectFinished(fire, true));
+  const m = buildBimModel(src, settings(src));
+  const c = continuityOf(m);
+  check(`sprinklers reach their riser, ${standpipe ? 'combined standpipe' : 'own riser'}`, m.elements.filter((e) => e.cat === 'sprinkler').length > 10 && m.elements.some((e) => e.system === 'STANDPIPE' && e.cat === 'pipe') && !c.dry.length && !c.floating.length, `${c.dry.length} dry, ${c.floating.length} loose`);
+}
+
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }
 console.log('All moves passed');

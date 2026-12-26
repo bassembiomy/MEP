@@ -304,12 +304,14 @@ export function freePlace(make: (dx: number, dy: number) => BimElement[], others
   if (fixed || !best.n) return best;
   const tries: V2[] = [];
   for (let x = -18; x <= 18; x += 0.5) for (let y = -18; y <= 18; y += 0.5) if ((x || y) && (Math.hypot(x, y) < 2.6 || (x % 1.5 === 0 && y % 1.5 === 0))) tries.push([x, y]);
+  // small steps for a small roof
+  for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) if (i % 5 || j % 5) tries.push([i / 10, j / 10]);
   tries.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
   const units = first.filter((e) => e.system === 'HVAC-EQUIPMENT');
   // a plant that hangs over the edge of a small roof may not hang over it any more than it does
   const over = (x: number, y: number): number => (inside ? units.reduce((a, e) => { const b = boundsOf(e.parts); return Math.max(a, inside.x0 - b[0] - x, inside.y0 - b[1] - y, b[3] + x - inside.x1, b[4] + y - inside.y1); }, 0) : 0);
   const hangs = over(0, 0);
-  let left = 30;
+  let left = 60;
   for (const [x, y] of tries) {
     const equipment = units.map((e) => ({ ...e, parts: e.parts.map((q) => shifted(q, x, y)) }));
     if (over(x, y) > hangs + 1e-6) continue;
