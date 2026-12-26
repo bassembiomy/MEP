@@ -2,6 +2,7 @@
  * FP-103 — Fire water tank: plan, Section B-B (across the width) and the enlarged sump pit detail
  * (drawn at 1:10 inside a framed box on a 1:50 sheet), plus tank / connection schedules and material notes.
  */
+import { debugOn } from './debug';
 import { ballValve, northArrow } from './symbols';
 import { formatPipeSize } from '../standards/pipeData';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, autoCols, dimBoxes, drawNotes, drawTable, drawTag, sheetTitle, wrapText } from './sheetKit';
@@ -207,7 +208,7 @@ export function drawTankSheet(c: Ctx): void {
       const anchor: [number, number] = acc.kind === 'top' ? [X(Wt - o.y), Y(o.x + o.sizeMm / 2 + 70)] : [X(0), Y(o.x)];
       if (acc.kind === 'side') P.setBounds({ x0: X(0), y0: Y(y0), x1: X(Wt), y1: Y(y0 + lc) });
       const ok = P.callout(anchor, [parts[0], ...(parts.slice(1).length ? [parts.slice(1).join(', ')] : []), `COMPARTMENT ${i + 1}`], 2.2, acc.kind === 'top' ? [90, 45, 135, 0] : [0, 45, 315, 90, 270]);
-      if (!ok && process.env.FIRE_DEBUG) console.warn('FP-103 access callout failed', o.label);
+      if (!ok && debugOn()) console.warn('FP-103 access callout failed', o.label);
       P.setBounds({ x0: X(-tw) - 44 * s, y0: Y(-tw) - 44 * s, x1: PX(c, 308), y1: Y(Lt + tw) + 30 * s });
     }
   });

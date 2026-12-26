@@ -2,6 +2,7 @@
  * FP-102 — Section A-A through the FP-1 suction centre-line: tank, sump pit with anti-vortex plate,
  * common wall sleeve, suction train, pump on pad, discharge train, header, trench and controller.
  */
+import { debugOn } from './debug';
 import { formatPipeSize, gateValveLengthMm } from '../standards/pipeData';
 import { checkValve, concentricReducer, eccentricReducer, flexibleCoupling, gateValve, pressureGauge } from './symbols';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, arrowLine, autoCols, dimBoxes, drawNotes, drawTable, sheetTitle, textWidth, wrapText } from './sheetKit';
@@ -279,7 +280,7 @@ export function drawSectionSheet(c: Ctx): void {
   P.addRect(X(room.headerX - odH), Z(zPumpCL - odH), 2 * odH, 2 * odH);
   if (pump) P.addRect(X(pump.rect.x), Z(zPumpCL), pump.rect.w, 520);
   const co = (anchor: [number, number], lines: string[], hP = 2.5, prefer?: number[]): void => {
-    if (!P.callout(anchor, lines, hP, prefer) && process.env.FIRE_DEBUG) console.warn('FP-102 callout failed:', lines[0]);
+    if (!P.callout(anchor, lines, hP, prefer) && debugOn()) console.warn('FP-102 callout failed:', lines[0]);
   };
   // stack of room items: tag + descriptive callout
   const room1 = room.valves.filter((v) => Math.abs(v.y - room.suctionLineY[0]) < 2 && v.kind !== 'tamper-switch');

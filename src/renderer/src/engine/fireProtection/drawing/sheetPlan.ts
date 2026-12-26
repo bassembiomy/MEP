@@ -2,6 +2,7 @@
  * FP-101 — Fire pump room plan: walls, partial tank, pumps, controllers, double-line piping at true OD,
  * valves with tags, trench, doors/louvres, dimension strings, equipment/valve keys and room notes.
  */
+import { debugOn } from './debug';
 import type { PlacedEquipment, PlacedValve, ValveKind } from '../fpTypes';
 import type { Pt } from '../pumpRoom/geom';
 import { nearestOnSeg, offsetPolygon } from '../pumpRoom/geom';
@@ -695,7 +696,7 @@ export function drawPlanSheet(c: Ctx): void {
   P.addRect(PX(c, 28), PY(c, 17), 105 * s, 20 * s);
   // ───────────────────────── labels & callouts ─────────────────────────
   const co = (anchor: [number, number], lines: string[], hP = 2.5, prefer?: number[]): void => {
-    if (!P.callout(anchor, lines, hP, prefer) && process.env.FIRE_DEBUG) console.warn('FP-101 callout failed:', lines[0]);
+    if (!P.callout(anchor, lines, hP, prefer) && debugOn()) console.warn('FP-101 callout failed:', lines[0]);
   };
   P.setBounds({ x0: frameBounds.x0, y0: PY(c, 40), x1: frameBounds.x1, y1: frameBounds.y1 });
   // keynote tags (text in the KEYNOTES table, right zone): K1 sensing lines, K2 pump drains, K3 drainage sump
@@ -754,7 +755,7 @@ export function drawPlanSheet(c: Ctx): void {
   P.block(['SECTION A-A', '(SEE FP-102)'], 2.0, [[X(xs + 1100), Y(yCut - 1100)], [X(xs + 1100), Y(yCut + 1100)], [X(xs + 1100), Y(yCut - 1700)]]);
   P.setBounds(outerBounds);
 
-  if (process.env.FIRE_DEBUG && P.fallbacks.length) console.warn('FP-101 tag fallbacks:', P.fallbacks);
+  if (debugOn() && P.fallbacks.length) console.warn('FP-101 tag fallbacks:', P.fallbacks);
   // ───────────────────────── titles, north arrow ─────────────────────────
   sheetTitle(c, 32, 30, 'FIRE PUMP ROOM - PLAN', `SCALE 1:${s}`);
   northArrow(b, X(xs + 1200), Y(yMax) + 12 * s);

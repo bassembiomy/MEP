@@ -358,7 +358,7 @@ export const PumpsPanel: React.FC<R> = ({ result }) => {
             'Churn psi',
             '150 % psi',
             'Max BHP',
-            'Driver',
+            'Driver HP',
             'Suction / Discharge',
             'Relief'
           ]}

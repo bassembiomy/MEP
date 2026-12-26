@@ -3,6 +3,7 @@
  * FLOOR SCHEDULE (every standpipe x floor), governing-riser hydraulic node table and notes.
  * All dimensioned views are drawn at the sheet scale (1:20, model millimetres).
  */
+import { debugOn } from './debug';
 import type { FloorLevel } from '../fpTypes';
 import { formatPipeSize } from '../standards/pipeData';
 import { ballValve, checkValve, gateValveTS, hoseValve, pressureGauge } from './symbols';
@@ -286,7 +287,7 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   // callouts
   const co = (anchor: Pt, lines: string[], prefer: number[]): void => {
     const a = T(anchor[0], anchor[1]);
-    if (!SV.callout([a[0], a[1]], lines, 2.2, prefer) && process.env.FIRE_DEBUG) console.warn('FP-107 callout failed', lines[0]);
+    if (!SV.callout([a[0], a[1]], lines, 2.2, prefer) && debugOn()) console.warn('FP-107 callout failed', lines[0]);
   };
   co([0, 1850], [`STANDPIPE RISER ${riser.tag}`, fmtSize(riser.sizeIn)], [90, 0, 45, 135]);
   co([-sleeveR, -150], ['STEEL SLEEVE, FIRESTOPPED', '(IBC SEC. 714)'], [270, 225, 315]);
@@ -308,7 +309,7 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   co([xTD, fcvY - 350], ['TEST & DRAIN VALVE'], [0, 315, 45]);
   co([xDrain, fcvY - 1500], [`DRAIN RISER ${fmtSize(sp.drainRiserIn ?? sp.mainDrainIn)}`], [270, 315, 0]);
   co([odR / 2, Math.round(ftf * 0.86)], ['PIPE SUPPORT / CLAMP'], [90, 45, 0, 135, 315, 270]);
-  if (process.env.FIRE_DEBUG && SV.fallbacks.length) console.warn('FP-107 side view fallbacks', SV.fallbacks);
+  if (debugOn() && SV.fallbacks.length) console.warn('FP-107 side view fallbacks', SV.fallbacks);
 
   // view title
   const vt = (xc: number, y: number, title: string, sub: string): void => {
@@ -451,14 +452,14 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
     }
     const fc = (anchor: Pt, lines: string[], prefer: number[]): void => {
       const a = F(anchor[0], anchor[1]);
-      if (!FP.callout([a[0], a[1]], lines, 2.2, prefer) && process.env.FIRE_DEBUG) console.warn('FP-107 callout failed', lines[0]);
+      if (!FP.callout([a[0], a[1]], lines, 2.2, prefer) && debugOn()) console.warn('FP-107 callout failed', lines[0]);
     };
     fc([xCV, yP + 220], ['CHECK VALVE'], [90, 135]);
     fc([xDr, yP - 330], ['AUTOMATIC BALL DRIP', '(TO DRAIN)'], [225, 270, 180]);
     fc([330, yP + 150], [`${sp.fdc.inlets} x 2-1/2" INLETS`, '(SIAMESE, 45 DEG., PLUGS AND CHAINS)'], [90, 45, 135]);
     fc([-1000, yP - odP / 2 - 60], [`${fmtSize(sp.fdc.pipeSizeIn)} TO STANDPIPE`], [270, 315]);
     fc([650, 1650], ['SIGN: "STANDPIPE"'], [90, 135]);
-    if (process.env.FIRE_DEBUG && FP.fallbacks.length) console.warn('FP-107 FDC fallbacks', FP.fallbacks);
+    if (debugOn() && FP.fallbacks.length) console.warn('FP-107 FDC fallbacks', FP.fallbacks);
     vt(640, 340, 'FIRE DEPARTMENT CONNECTION - ELEVATION', `SCALE 1:${S}  (${sp.fdc.inlets} INLETS, ${sp.fdc.heightAboveGradeMm} MM ABOVE GRADE)`);
   }
 
