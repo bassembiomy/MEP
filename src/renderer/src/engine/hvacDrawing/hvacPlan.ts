@@ -184,6 +184,10 @@ function drawUnits(v: View, z: Zone): void {
       const face = freeReturnFace(z, u).map(([p, q]): [number, number] => [x + p, y + q]);
       v.c.b.polyline('M-DUCT-RETN', [...face, face[0]]);
     }
+    if (z.freeSupply) {
+      const face = freeReturnFace(z, u, true).map(([p, q]): [number, number] => [x + p, y + q]);
+      v.c.b.polyline('M-DUCT-SUPL', [...face, face[0]]);
+    }
     v.P.addHard(boxes[i]);
   });
 }
@@ -296,7 +300,8 @@ export function drawDuctPlan(c: SheetCtx, m: PlanModel): Placer {
     'Take-offs have a 45 degree entry on the upstream side. Units connect through a canvas connector. Straight duct is drawn in 1.2 m joints.',
     'Duct routes are schematic between terminals. Coordinate levels with structure, lighting and sprinklers before fabrication.',
     ...(m.zones.some((z) => terminalsOf(z).some((t) => isReturn(t) && !z.ducts.some((d) => d.type === 'return' && [0, d.points.length - 2].some((i) => Math.hypot(d.points[i] - t.x, d.points[i + 1] - t.y) < 3)))) ? ['Return grilles without a duct open into the ceiling void; the unit takes return air from the void through its return collar.'] : []),
-    ...(m.zones.some((z) => z.freeReturn?.length) ? ['Units marked with a return grille on their side take the room air through that grille: there is no return duct. Rooftop units have the grille in the ceiling under the unit. Keep it clear.'] : [])
+    ...(m.zones.some((z) => z.freeReturn?.length) ? ['Units marked with a return grille on their side take the room air through that grille: there is no return duct. Rooftop units have the grille in the ceiling under the unit. Keep it clear.'] : []),
+    ...(m.zones.some((z) => z.freeSupply) ? ['Units in rooms too small for ducts blow straight into the room through a supply grille on the other side.'] : [])
   ]);
   return v.P;
 }

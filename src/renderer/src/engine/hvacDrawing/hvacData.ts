@@ -20,7 +20,7 @@ export const pressureText = (inWg: number, metric: boolean): string => (metric ?
 export const catalogOf = (z: Zone): EquipmentCatalogItem | undefined => STANDARD_EQUIPMENT_CATALOG.find((e) => e.model === z.catalogModel);
 
 /** Design supply airflow: what the terminals deliver, or the calculated need when the room has no design yet. */
-export const supplyFlow = (z: Zone, load: ZoneLoads): number => z.diffusers.filter((d) => !isReturn(d)).reduce((a, d) => a + d.cfm, 0) || load.supplyCfm;
+export const supplyFlow = (z: Zone, load: ZoneLoads): number => z.diffusers.filter((d) => !isReturn(d)).reduce((a, d) => a + d.cfm, 0) || z.freeSupply || load.supplyCfm;
 
 /** External static pressure the longest duct run needs, in. w.g.; null without ductwork. */
 export function requiredEsp(z: Zone, project: ProjectMetadata): number | null {

@@ -123,18 +123,26 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
         ...base, id: `${net}-u${i}`, system: 'HVAC-EQUIPMENT', cat: 'unit', family: names[z.systemType ?? ''] ?? 'Concealed ducted unit', type: z.catalogModel || 'Model not selected', parts, nets: [net, `${net}-cd`, `${net}-r${i % Math.max(1, outdoorUnitsOf(z).length)}`],
         ref: sure ? 'Manufacturer catalogue dimensions' : 'Typical dimensions, confirm with the approved submittal', props: { Tag: tag, ...room, 'Height mm': Math.round(h * 1000), 'Hanging access': hung ? 'IMC 306.1: keep the space below free' : '' }
       });
-      if (z.freeReturn?.includes(i)) {
-        const face = freeReturnFace(z, u);
-        const cfm = Math.round((z.diffusers.filter((q) => !isReturn(q)).reduce((a, q) => a + q.cfm, 0) * 0.9) / units.length);
-        const grille = { ...base, id: `${net}-u${i}-grille`, system: 'RETURN' as const, cat: 'air-terminal' as const, nets: [net], props: { Tag: tag, 'Flow cfm': cfm, ...room } };
+      // grilles in the casing of the unit, where no duct fits
+      for (const svc of ['return', 'supply'] as const) {
+        const ret = svc === 'return';
+        if (ret ? !z.freeReturn?.includes(i) : !z.freeSupply) continue;
+        const face = freeReturnFace(z, u, !ret);
+        const total = z.freeSupply ?? z.diffusers.filter((q) => !isReturn(q)).reduce((a, q) => a + q.cfm, 0);
+        const cfm = Math.round((total * (ret ? 0.9 : 1)) / units.length);
+        const name = ret ? 'Return air grille' : 'Supply air grille';
+        const system = ret ? 'RETURN' as const : 'SUPPLY' as const;
+        const grille = { ...base, id: `${net}-u${i}-${ret ? 'grille' : 'supply-grille'}`, system, cat: 'air-terminal' as const, nets: [net], props: { Tag: tag, 'Flow cfm': cfm, ...room } };
         if (roofUnit) {
-          // the unit stands on the roof over the room: its return grille is right under it
+          // the unit stands on the roof over the room: its grilles are right under it
           const side = Math.min(0.6, w / 2 - 0.15, d - 0.1, Math.max(0.25, Math.sqrt((cfm / 700) * 0.0929)));
           const a = (turn * Math.PI) / 180;
-          const at2: V2 = [x + (w / 4) * Math.cos(a), y + (w / 4) * Math.sin(a)];
-          out.push({ ...grille, family: 'Return air grille under the rooftop unit', type: `${Math.round(side * 1000)}x${Math.round(side * 1000)}`, ref: 'SMACNA HVAC Duct Construction Standards', parts: [box(...at2, side + 0.05, side + 0.05, ceiling - 0.012, ceiling, turn), box(...at2, side, side, ceiling, ceiling + 0.1, turn)] },
-            { ...base, id: `${net}-u${i}-return-duct`, system: 'RETURN', cat: 'duct', family: 'Vertical return duct to the unit', type: `${Math.round(side * 1000)}x${Math.round(side * 1000)}`, parts: [box(...at2, side, side, ceiling + 0.1, zu - h / 2, turn)], nets: [net], ref: 'SMACNA HVAC Duct Construction Standards' });
-        } else out.push({ ...grille, family: 'Return air grille in the casing of the unit', type: `${Math.round(w * 700)}x${Math.round(h * 600)}`, ref: 'Free return of a floor standing unit; confirm the grille with the maker', parts: [{ k: 'prism', pts: face.map(([p, q]): V2 => [x + p / 1000, y + q / 1000]), z0: zu - h * 0.35, z1: zu + h * 0.25 }] });
+          const off = ((ret ? 1 : -1) * w) / 4;
+          const at2: V2 = [x + off * Math.cos(a), y + off * Math.sin(a)];
+          const type = `${Math.round(side * 1000)}x${Math.round(side * 1000)}`;
+          out.push({ ...grille, family: `${name} under the rooftop unit`, type, ref: 'SMACNA HVAC Duct Construction Standards', parts: [box(...at2, side + 0.05, side + 0.05, ceiling - 0.012, ceiling, turn), box(...at2, side, side, ceiling, ceiling + 0.1, turn)] },
+            { ...base, id: `${net}-u${i}-${svc}-duct`, system, cat: 'duct', family: `Vertical ${svc} duct to the unit`, type, parts: [box(...at2, side, side, ceiling + 0.1, zu - h / 2, turn)], nets: [net], ref: 'SMACNA HVAC Duct Construction Standards' });
+        } else out.push({ ...grille, family: `${name} in the casing of the unit`, type: `${Math.round(w * 700)}x${Math.round(h * (ret ? 600 : 250))}`, ref: 'Free return or free blow of a floor standing unit; confirm the grille with the maker', parts: [{ k: 'prism', pts: face.map(([p, q]): V2 => [x + p / 1000, y + q / 1000]), z0: ret ? zu - h * 0.35 : zu + h * 0.2, z1: ret ? zu + h * 0.25 : zu + h * 0.45 }] });
       }
       if (big) {
         // ducts drop to the unit, supply and return beside each other

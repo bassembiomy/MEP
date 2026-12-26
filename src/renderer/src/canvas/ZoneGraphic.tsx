@@ -109,6 +109,19 @@ export const ZoneGraphic = memo(function ZoneGraphic({ zone, isSelected, project
         />
       ) : null))}
 
+      {/* Supply grille of units that blow straight into a small room */}
+      {annotationVisibility.diffusers && unitsOf(zone).map((u, i) => (zone.freeSupply ? (
+        <Line
+          key={`free-supply-${i}`}
+          points={freeReturnFace(zone, u, true).flatMap(([x, y]) => [u.x + x / mmPerPixel(project), u.y - y / mmPerPixel(project)])}
+          closed
+          stroke="#4ade80"
+          fill="rgba(74, 222, 128, 0.35)"
+          strokeWidth={getStrokeWidth(1, 1.5)}
+          listening={false}
+        />
+      ) : null))}
+
       {/* Diffusers / Terminals Placement */}
       {zone.diffusers.map((dif) => (
         <Group

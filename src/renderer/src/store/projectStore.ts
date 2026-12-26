@@ -105,6 +105,8 @@ export interface Zone {
   ductLocationCategory?: DuctLocationCategory;
   /** Floor standing units (by number) with no space for a return duct: they take the room air through the grille in their own casing. */
   freeReturn?: number[];
+  /** Air of floor standing or rooftop units in a room too small for any duct, cfm: they blow straight into the room. */
+  freeSupply?: number;
   /** Overrides the project's return air method. */
   returnAir?: ReturnAir;
   targetNc?: number;
@@ -324,7 +326,7 @@ const enter = (levels: HvacLevel[], id: string): Partial<ProjectState> => ({
 const GROUND = emptyLevel('level-ground', 'Ground Floor', 0);
 
 /** Same outside plan, new system: what a room keeps when its air system is cleared. */
-export const withoutDesign = (z: Zone): Zone => ({ ...z, manualLayout: undefined, diffusers: [], ducts: [], unitPos: undefined, unitPositions: undefined, outdoorUnitPos: undefined, outdoorUnitPositions: undefined, catalogModel: undefined, catalogQty: undefined, catalogEsp: undefined });
+export const withoutDesign = (z: Zone): Zone => ({ ...z, manualLayout: undefined, freeReturn: undefined, freeSupply: undefined, diffusers: [], ducts: [], unitPos: undefined, unitPositions: undefined, outdoorUnitPos: undefined, outdoorUnitPositions: undefined, catalogModel: undefined, catalogQty: undefined, catalogEsp: undefined });
 
 /** The project with one more room and its first design. */
 function withZone(state: ProjectState, from: { points: number[]; name?: string; spaceTypeId?: string }): Pick<ProjectState, 'zones' | 'selectedZoneId'> {

@@ -247,6 +247,8 @@ export function buildDeploymentManifest(
     terminals: covered.diffusers,
     ducts: covered.ducts,
     unitPositions: covered.unitPositions,
+    freeReturn: covered.freeReturn,
+    freeSupply: covered.freeSupply,
     outdoorUnitPositions: covered.outdoorUnitPositions,
     equipment: { ...plan.equipment, indoorUnit: indoor, cassetteUnits: cassettes, ...(resize && plan.equipment.outdoorUnit && !indoor ? { outdoorUnit: { ...plan.equipment.outdoorUnit, model } } : {}) },
     componentsToAdd: [...plan.componentsToAdd.filter((c) => c !== indoorUnit && !cassetteUnits.includes(c)), ...(indoor ? [indoor] : []), ...cassettes],
@@ -297,6 +299,8 @@ export function createDeploymentPreview(
     warnings,
     coverageRings,
     isApplyDisabled: !manifest.isEligibleToApply,
+    freeReturn: manifest.freeReturn,
+    freeSupply: manifest.freeSupply,
     unitPositions: manifest.unitPositions
   };
 }
@@ -352,6 +356,8 @@ export function executeDeploymentTransaction(
     unitPos: finalUnitPos,
     outdoorUnitPos: finalOutdoorPos,
     // left over from an earlier design with several units, or from parts placed by hand
+    freeReturn: manifest.freeReturn,
+    freeSupply: manifest.freeSupply,
     unitPositions: targetZone.isEquipmentLocked ? targetZone.unitPositions : manifest.unitPositions,
     outdoorUnitPositions: targetZone.isEquipmentLocked ? targetZone.outdoorUnitPositions : manifest.outdoorUnitPositions,
     manualLayout: undefined,

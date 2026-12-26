@@ -91,3 +91,17 @@ assert(layoutClashes(full, st.getState().project).length <= layoutClashes(bare, 
 st.getState().undo();
 assert(lacksReturn(st.getState().zones[0], st.getState().project), 'undo');
 console.log(`return ducts: ${rooms} designs checked, ${narrow} through the ceiling void`);
+
+// a packaged unit in a room too small for any duct blows straight into it, and gets ducts again once the room is larger
+{
+  const m = 1000 / mmPerPixel(st.getState().project);
+  const room = (w: number, h: number): Zone => ({ id: 'tiny', name: 'Tiny', points: [0, 0, w, 0, w, h, 0, h].map((v) => Math.round(v * m + 100)), spaceTypeId: 'office', ceilingHeight: 3, occupants: 1, diffusers: [], ducts: [], systemType: 'packaged' }) as unknown as Zone;
+  st.setState({ zones: [room(2.6, 1.6)] });
+  st.getState().designRooms(['tiny']);
+  const tiny = st.getState().zones[0];
+  assert(!!tiny.freeSupply && tiny.freeReturn?.length === 1 && !tiny.ducts.length && !tiny.diffusers.length, 'free blow and return without loose parts');
+  st.setState({ zones: [{ ...tiny, points: room(9, 7).points }] });
+  st.getState().designRooms(['tiny']);
+  const large = st.getState().zones[0];
+  assert(!large.freeSupply && large.ducts.some((d) => d.type !== 'return') && large.diffusers.some((d) => !isReturn(d)), 'ducts again in a larger room');
+}

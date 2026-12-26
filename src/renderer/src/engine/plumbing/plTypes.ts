@@ -161,7 +161,7 @@ export interface Storey {
   publicUse: boolean;
 }
 
-export interface CheckItem { status: 'PASS' | 'WARN' | 'FAIL'; title: string; detail: string; ref: string }
+export interface CheckItem { status: 'PASS' | 'WARN' | 'FAIL'; title: string; detail: string; ref: string; /** The app can put it right. */ fix?: 'shafts' }
 
 export interface PipePick { sizeIn: number; label: string; idMm: number; velocity: number; lossPaPerM: number }
 

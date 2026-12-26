@@ -349,5 +349,6 @@ function withWayBack(z: Zone, project: ProjectMetadata): Zone {
 /** The room with its air devices reaching the whole floor, as far as its kind of system can. `resize`: ductless units may change size within their range. */
 export function coverRoom(z: Zone, project: ProjectMetadata, resize = false): Zone {
   if (z.manualLayout || z.points.length < 6) return z;
+  if ((z.freeReturn || z.freeSupply) && !['packaged', 'ahu'].includes(z.systemType ?? '')) return coverRoom({ ...z, freeReturn: undefined, freeSupply: undefined }, project, resize);
   return z.systemType === 'cassette' || z.systemType === 'high-wall' ? (ductless(z) ? coverWithUnits(z, project, resize) : z) : withFreeReturns(withWayBack(withReturnDucts(coverWithDiffusers(z, project), project), project), project);
 }

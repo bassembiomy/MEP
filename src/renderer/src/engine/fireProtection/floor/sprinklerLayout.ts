@@ -204,6 +204,20 @@ export function layoutRoomHeads(room: Room, metresPerUnit: number, rules: HeadRu
       if (n < best.n || (n === best.n && heads.length < best.heads.length)) best = { heads, n };
     }
   }
+  if (best.n) {
+    // a head too close to a slanted wall steps back from it
+    const pts = best.heads.map((h): P2 => {
+      const p = toFrame(frame, h.x, h.y) as P2;
+      if (inside(p[0], p[1])) return p;
+      for (let d = 0.02; d < 1; d += 0.02) for (let a = 0; a < 24; a++) {
+        const q: P2 = [p[0] + d * Math.cos((a * Math.PI) / 12), p[1] + d * Math.sin((a * Math.PI) / 12)];
+        if (inside(q[0], q[1])) return q;
+      }
+      return p;
+    });
+    const heads = asHeads(room, frame, pts);
+    if (faults(heads) < best.n) return heads;
+  }
   return best.heads;
 }
 

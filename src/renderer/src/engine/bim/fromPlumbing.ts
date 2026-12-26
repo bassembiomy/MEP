@@ -1,4 +1,5 @@
 /** Plumbing families: fixtures, water pipes with drops, sloped drains, stacks and vents, chambers, tanks, pumps, sump pits. */
+import { toFixture } from '../plumbing/clearStacks';
 import { FIXTURES, dfuOf, tableSet, wsfuOf } from '../plumbing/codes';
 import { roofTankFloor } from '../plumbing/design';
 import { SUMP_SLOPE, sumpPoint, chamberPoints, interceptorPoint, plantPoint, sewerPoint, trapPoint } from '../plumbing/drainage';
@@ -246,7 +247,8 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
     const spots = [...risers, ...d.drainage.stacks.filter((q) => q.shaftTag === s.tag).map((q) => ({ ...stackPoint(s, q.kind === 'waste'), r: od / 2 })).map((q) => ({ a: q, b: q, r: q.r }))];
     const gap = (q: Point, list: typeof near): number => Math.min(...list.map((e) => { const n = e.a.x === e.b.x && e.a.y === e.b.y ? e.a : { x: Math.min(Math.max(q.x, Math.min(e.a.x, e.b.x)), Math.max(e.a.x, e.b.x)), y: Math.min(Math.max(q.y, Math.min(e.a.y, e.b.y)), Math.max(e.a.y, e.b.y)) }; return Math.hypot(n.x - q.x, n.y - q.y) - e.r - vod / 2; }));
     // its links to the stack pass the risers as well
-    const room = (q: Point): number => Math.min(gap(q, [...near, ...spots]), ...[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((t) => gap({ x: q.x + (stack.x - q.x) * t, y: q.y + (stack.y - q.y) * t }, risers)));
+    const bodies = p.levels.flatMap((l) => l.fixtures.filter((f) => Math.hypot(f.x - s.x, f.y - s.y) < 2));
+    const room = (q: Point): number => Math.min(...bodies.map((f) => toFixture(f, q) - vod / 2), gap(q, [...near, ...spots]), ...[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((t) => gap({ x: q.x + (stack.x - q.x) * t, y: q.y + (stack.y - q.y) * t }, risers)));
     const spread = Array.from({ length: 41 }, (_, i) => (i - 20) * 0.02);
     const all = spread.flatMap((x) => spread.map((y) => ({ x: s.x + x, y: s.y + y }))).map((q) => ({ q, r: Math.min(room(q), 0.05), own: drains.length ? Math.min(gap(q, drains), 0) : 0, far: Math.hypot(q.x - stack.x, q.y - stack.y) }));
     const outside = (q: Point): number => Math.max(0, Math.abs(q.x - s.x) + vod / 2 - SHAFT_W / 2) + Math.max(0, Math.abs(q.y - s.y) + vod / 2 - SHAFT_D / 2);

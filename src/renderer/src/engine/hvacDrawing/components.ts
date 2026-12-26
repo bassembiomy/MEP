@@ -106,11 +106,11 @@ export function symbolPaths(name: string, scale: number, turn: number): SymbolPa
 export const partWidth = (widthMm: number, project: ProjectMetadata, stageScale: number): number => Math.max(widthMm / mmPerPixel(project), 7 / stageScale);
 
 /** Return grille in the casing of a floor standing unit without a return duct, on the side away from the supply: its corners in mm from the middle of the unit, y up. */
-export function freeReturnFace(z: Zone, u: { x: number; y: number }): Pt[] {
+export function freeReturnFace(z: Zone, u: { x: number; y: number }, /** The supply grille on the other side. */ supply = false): Pt[] {
   const { w, ratio } = unitShape(z);
   const a = (unitTurn(z, u) * Math.PI) / 180;
   const d = (w * ratio) / 2;
-  return ([[-0.35 * w, d], [0.35 * w, d], [0.35 * w, d + 40], [-0.35 * w, d + 40]] as Pt[]).map(([x, y]): Pt => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]);
+  return ([[-0.35 * w, d], [0.35 * w, d], [0.35 * w, d + 40], [-0.35 * w, d + 40]] as Pt[]).map(([x, v]): Pt => { const y = supply ? -v : v; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; });
 }
 
 /** What the canvas needs to draw the indoor unit of a room at `u`. */

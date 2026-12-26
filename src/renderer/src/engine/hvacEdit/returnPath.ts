@@ -35,7 +35,18 @@ export function lacksReturn(z: Zone, project: ProjectMetadata): boolean {
 
 /** Floor standing units that no return duct reaches take the room air through the grille in their own casing: a ceiling grille cannot feed them. */
 export function withFreeReturns(z: Zone, project: ProjectMetadata): Zone {
-  if (!['packaged', 'ahu'].includes(z.systemType ?? '') || !z.ducts.some((d) => d.type !== 'return') || (z.returnAir ?? project.returnAir ?? 'ducted') !== 'ducted') return z;
+  if (!['packaged', 'ahu'].includes(z.systemType ?? '')) return z;
+  // a stub at the unit that no diffuser is connected to is no supply duct
+  const reach = 300 / mmPerPixel(project);
+  const blows = z.diffusers.filter((d) => !isReturn(d));
+  const stub = blows.length > 0 && !z.ducts.some((d) => d.type === 'branch' || (d.type !== 'return' && blows.some((t) => d.points.some((_, k) => k % 2 === 0 && Math.hypot(d.points[k] - t.x, d.points[k + 1] - t.y) <= reach + terminalWidthMm(t.size) / 2 / mmPerPixel(project)))));
+  if (stub || !z.ducts.some((d) => d.type !== 'return')) {
+    // not even a supply duct fits: the units blow straight into the room
+    const cfm = z.diffusers.filter((d) => !isReturn(d)).reduce((a, d) => a + d.cfm, 0) || z.freeSupply;
+    return cfm && unitsOf(z).length ? { ...z, diffusers: [], ducts: [], freeSupply: cfm, freeReturn: unitsOf(z).map((_, i) => i) } : z;
+  }
+  if (z.freeSupply) return withFreeReturns({ ...z, freeSupply: undefined }, project);
+  if ((z.returnAir ?? project.returnAir ?? 'ducted') !== 'ducted') return z;
   const own = ownership(z, project);
   const loose = new Set(looseReturns(z, project).map((d) => d.id));
   const left = z.diffusers.filter((d) => !loose.has(d.id));

@@ -15,7 +15,8 @@ import { mmPerPixel } from '../hvacDrawing/components';
 import { isReturn } from '../hvacDrawing/tags';
 import { lacksReturn } from '../hvacEdit/returnPath';
 import { designPlumbing } from '../plumbing/design';
-import { newProject } from '../plumbing/plumbingFile';
+import { blockedShafts, inTheWay, withFreeShafts } from '../plumbing/clearStacks';
+import { newLevel, newProject } from '../plumbing/plumbingFile';
 import { mmDrawing, rect, wall } from './fireProjectFixture';
 
 let failed = 0;
@@ -90,6 +91,31 @@ for (const system of ['packaged', 'ahu']) {
     const w = store.getState().zones[0];
     check(`${system}: a wide room has a return duct again`, !w.freeReturn && w.ducts.some((d) => d.type === 'return'));
   }
+}
+
+// a stack through a fixture, and a rain leader behind one
+{
+  const p = newProject('office');
+  p.levels = [newLevel('Ground Floor', { floorToFloor: 3.6, people: 5, fixtures: [{ id: 'w', type: 'wc', x: 5, y: 3, rot: 0 }, { id: 'l', type: 'lav', x: 0, y: 6, rot: 90 }] }), newLevel('Roof', { use: 'roof', areaM2: 100, fixtures: [{ id: 'rd', type: 'rd', x: 1, y: 6, rot: 0 }, { id: 'r2', type: 'rd', x: 9, y: 2, rot: 0 }] })];
+  p.shafts = [{ id: 's', tag: 'SH-1', x: 5, y: 3 }];
+  const d = designPlumbing(p);
+  check('a shaft on a fixture is reported with a way out', d.checks.some((c) => c.title === 'Shaft SH-1' && c.fix === 'shafts'));
+  const q = withFreeShafts(p);
+  const far = Math.hypot(q.shafts[0].x - 5, q.shafts[0].y - 3);
+  check('the shaft moves to the nearest free place', far > 0.1 && far <= 2 && !blockedShafts(q).length && !designPlumbing(q).checks.some((c) => c.title === 'Shaft SH-1'), String(far));
+  check('rain leaders pass beside the fixtures', d.leaders.length === 2 && d.leaders.every((l) => !inTheWay(p, [l.at])));
+  check('a clear shaft stays', withFreeShafts(q) === q);
+}
+
+// a second heater farther away serves nothing
+{
+  const p = newProject('office');
+  p.settings.hot = 'local';
+  const at = (n: number): ReturnType<typeof newLevel> => newLevel('Ground Floor', { floorToFloor: 3.6, people: 5, fixtures: [{ id: 'l', type: 'lav', x: 2, y: 2, rot: 0 }, ...[2, 8].slice(0, n).map((x, i) => ({ id: `h${i}`, type: 'heater' as const, x, y: 3, rot: 0 }))] });
+  p.shafts = [{ id: 's', tag: 'SH-1', x: 5, y: 5 }];
+  const idle = (n: number): boolean => designPlumbing({ ...p, levels: [at(n)] }).checks.some((c) => c.title.startsWith('Water heaters'));
+  check('an idle heater is reported', idle(2));
+  check('a heater in use is not', !idle(1));
 }
 
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }

@@ -1,7 +1,8 @@
 /** Complete plumbing design of a project: results, checks and the calculation report rows. */
-import { CODES, FIXTURES, LITRES, branchDrainIn, buildingDrainIn, clause, codeBasis, minSlope, tableSet } from './codes';
+import { CODES, FIXTURES, LITRES, branchDrainIn, buildingDrainIn, clause, codeBasis, minSlope, tableSet, wsfuOf } from './codes';
+import { blockedShafts, freeShaft } from './clearStacks';
 import { SUMP_SLOPE, designDrainage, drainForFlow, interceptorPoint, plantPoint, rainLeaders, stormDrain, sumpPoint, trapPoint } from './drainage';
-import { countsOf, drainRoots, floorPipes, stackPoint, storeysOf } from './floors';
+import { countsOf, drainRoots, floorPipes, heaterOf, stackPoint, storeysOf } from './floors';
 import { BAR_PER_M, PIPE_NAMES, drainLabel } from './pipes';
 import type { CalcSection, Chamber, CheckItem, DrainageDesign, FixtureType, FloorPipe, MainPipe, PlantLayout, PlumbingDesign, PlumbingProject, Point, PumpSet, RainLeader, Storey, Tank, WaterDesign } from './plTypes';
 import { TANK_FAMILIES, placePlant, plantLevel, roundPlant } from './plantRoom';
@@ -159,6 +160,15 @@ function checksOf(p: PlumbingProject, storeys: Storey[], pipes: Record<string, F
   const ref = (k: Parameters<typeof clause>[2]): string => clause(p.code, s, k);
   if (CODES[p.code].note) add('WARN', 'Code tables', CODES[p.code].note, codeBasis(p.code, s));
   if (w.people === 0 && w.totalUnits > 0) add('FAIL', 'Population', 'Enter the number of people on each level. The tanks are sized from it.');
+  for (const { shaft, fixture, level } of blockedShafts(p)) {
+    const to = freeShaft(p, shaft);
+    out.push({ status: 'WARN', title: `Shaft ${shaft.tag}`, detail: `Its pipes run through the ${FIXTURES[fixture.type].label.toLowerCase()} on ${level}. ${to ? `The nearest free place is ${Math.hypot(to.x - shaft.x, to.y - shaft.y).toFixed(1)} m away.` : 'There is no free place within 2 m: move the shaft or the fixture on the plan.'}`, ref: '', ...(to ? { fix: 'shafts' as const } : {}) });
+  }
+  if (s.hot === 'local') for (const l of p.levels) {
+    const used = new Set(l.fixtures.map((f) => (f.type === 'heater' || wsfuOf(f.type, l.publicUse, set)[1] <= 0 ? undefined : heaterOf(l, f, l.publicUse, set)?.id)));
+    const idle = l.fixtures.filter((f) => f.type === 'heater' && !used.has(f.id)).length;
+    if (idle) add('WARN', `Water heaters on ${l.name}`, `${idle} serve${idle === 1 ? 's' : ''} no fixture, so no pipes are drawn to ${idle === 1 ? 'it' : 'them'}: every fixture has a nearer heater, or there is none that needs hot water. Remove or move ${idle === 1 ? 'it' : 'them'}.`);
+  }
   const all = w.zones.flatMap((z) => z.pressures.map((q) => ({ ...q, zone: z })));
   const prv = all.filter((q) => q.prv);
   if (all.length) {

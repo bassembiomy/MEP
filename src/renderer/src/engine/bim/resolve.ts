@@ -139,7 +139,8 @@ function betterRiser(src: BimSources, set: BimSettings, last: BimModel): { riser
   const project = src.hvac.project;
   if (project.condensateRiser || !mine(findClashes(last, set))) return null;
   const at = (riser: { x: number; y: number }): BimSources => ({ ...src, hvac: { ...src.hvac, project: { ...project, condensateRiser: riser } } });
-  const measure = (q: BimSources): number => score(findClashes(buildBimModel(q, { ...set, supports: false }, true), set));
+  // other pipes choose their ways anew once the drain has moved
+  const measure = (q: BimSources): number => score(findClashes(buildBimModel(q, { ...set, offsets: {}, routes: undefined, supports: false }, last.elements.length > 4000), set));
   const now = measure(src);
   let best: { riser: { x: number; y: number }; s: number } | null = null;
   // large models take a second or more each
@@ -204,8 +205,10 @@ export function coordinate(given: BimSources, start: BimSettings, progress: (don
   const items = (m: BimModel, l: readonly Clash[]): number => groupClashes(m, l, {}, start.clearance).length;
   const still = buildBimModel(src, r.settings);
   const placed = betterRiser(src, r.settings, still);
-  const other = placed && buildBimModel(placed.src, r.settings);
-  const better = !!other && items(other, findClashes(other, r.settings)) < items(still, findClashes(still, r.settings));
+  const again = placed && resolvePipes(placed.src, { ...clean, levels });
+  const other = placed && buildBimModel(placed.src, again!.settings);
+  const better = !!other && items(other, findClashes(other, again!.settings)) < items(still, findClashes(still, r.settings));
+  if (better) r = again!;
   const last = better ? other! : still;
   const short = (m: BimModel): number => m.zones.filter((z) => z.bands.length > 0 && z.needed > z.available + 0.005).length;
   const [before, after] = [items(model, first), items(last, findClashes(last, r.settings))];

@@ -68,6 +68,9 @@ export interface MechanicalComponent {
 export interface DeploymentManifest {
   /** Places of the units when the design takes more than one. */
   unitPositions?: { x: number; y: number }[];
+  /** See Zone. */
+  freeReturn?: number[];
+  freeSupply?: number;
   outdoorUnitPositions?: { x: number; y: number }[];
   manifestId: string;
   candidateId: string;
@@ -131,6 +134,9 @@ export interface DeploymentPreview {
   isApplyDisabled: boolean;
   /** Places of the units when the design takes more than one. */
   unitPositions?: { x: number; y: number }[];
+  /** See Zone. */
+  freeReturn?: number[];
+  freeSupply?: number;
 }
 
 export interface WorkspaceSnapshot {

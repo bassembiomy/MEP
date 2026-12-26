@@ -1,5 +1,6 @@
 /** Building drainage: stacks and vents, storm water, garage drainage, sump pits and the outside chambers. */
 import { FIXTURES, buildingDrainIn, demandGpm, minSlope, stackIn, tableSet, ventIn } from './codes';
+import { inTheWay } from './clearStacks';
 import { centroid, choiceOf, roomPoints } from './plantRoom';
 import { drainRoots, levelLoads, rootDepth, shaftOf, shaftsOf } from './floors';
 import { GPM, drainIdMm, drainVelocity, pumpSet } from './pipes';
@@ -72,8 +73,16 @@ export function rainLeaders(p: PlumbingProject, count: number): RainLeader[] {
     const k = side.indexOf(Math.min(...side));
     const at = [{ x: b.x0 - 0.15, y: q.y }, { x: b.x1 + 0.15, y: q.y }, { x: q.x, y: b.y0 - 0.15 }, { x: q.x, y: b.y1 + 0.15 }][k];
     const own = p.site.leaders?.[q.id];
-    return { id: q.id, tag: `RL-${i + 1}`, drain: { x: r(q.x), y: r(q.y) }, at: own ?? { x: r(at.x), y: r(at.y) } };
+    return { id: q.id, tag: `RL-${i + 1}`, drain: { x: r(q.x), y: r(q.y) }, at: own ?? along(p, { x: r(at.x), y: r(at.y) }, k < 2) };
   });
+}
+/** An automatic leader slides along its wall past the fixtures that stand there. */
+function along(p: PlumbingProject, at: Point, upright: boolean): Point {
+  for (let d = 0; d <= 3; d += 0.1) for (const v of d ? [d, -d] : [0]) {
+    const q = { x: Math.round((at.x + (upright ? 0 : v)) * 1000) / 1000, y: Math.round((at.y + (upright ? v : 0)) * 1000) / 1000 };
+    if (!inTheWay(p, [q])) return q;
+  }
+  return at;
 }
 /** Storm drain round the building to the outfall: every leader takes the shorter way. Points run with the flow. */
 export function stormDrain(p: PlumbingProject, leaders: readonly RainLeader[], flow: number): { a: Point; b: Point; sizeIn: number }[] {

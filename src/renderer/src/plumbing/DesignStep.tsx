@@ -1,5 +1,6 @@
 import React from 'react'
 import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react'
+import { withFreeShafts } from '../engine/plumbing/clearStacks'
 import { range } from '../engine/plumbing/design'
 import { usePlumbingStore } from '../store/plumbingStore'
 import { card } from './plUi'
@@ -20,7 +21,8 @@ export const DesignStep: React.FC = () => {
           {checks.map((c, i) => (
             <li key={i} data-status={c.status} className="flex gap-2 text-xs">
               <span className="shrink-0 mt-0.5" aria-label={c.status}>{ICON[c.status]}</span>
-              <span><strong className="text-neutral-200">{c.title}</strong> <span className="text-neutral-400">{c.detail}</span> {c.ref && <span className="text-neutral-500">{c.ref}</span>}</span>
+              <span><strong className="text-neutral-200">{c.title}</strong> <span className="text-neutral-400">{c.detail}</span> {c.ref && <span className="text-neutral-500">{c.ref}</span>}
+                {c.fix === 'shafts' && <button data-testid="pl-free-shafts" className="ml-2 rounded-md bg-amber-600 px-2 py-0.5 font-semibold text-white hover:bg-amber-500" onClick={() => usePlumbingStore.getState().change(withFreeShafts)}>Move to the free place</button>}</span>
             </li>
           ))}
         </ul>
