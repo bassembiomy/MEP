@@ -97,7 +97,9 @@ export const useBimStore = create<BimState>((set, get) => {
           return
         }
         change({ levels: r.settings.levels, offsets: r.settings.offsets })
-        const did = [r.reordered.length ? `new layer order on ${r.reordered.length} level${r.reordered.length > 1 ? 's' : ''}` : '', r.offsets ? `${r.offsets} pipe offsets at crossings` : ''].filter(Boolean).join(', ')
+        const riser = r.riser
+        if (riser) useProjectStore.setState((s) => ({ project: { ...s.project, condensateRiser: riser }, dirty: true }))
+        const did = [riser ? 'condensate riser moved along the outside wall (drag it on the HVAC plan to change it)' : '', r.reordered.length ? `new layer order on ${r.reordered.length} level${r.reordered.length > 1 ? 's' : ''}` : '', r.offsets ? `${r.offsets} pipe offsets at crossings` : ''].filter(Boolean).join(', ')
         set({ message: { bad: false, text: `Clashes before: ${r.before}, after: ${r.after}. Levels without enough height before: ${r.shortBefore}, after: ${r.shortAfter}. ${did ? `Made: ${did}.` : 'Nothing better was found.'}` } })
       } catch (e) {
         set({ message: e instanceof JobStopped ? { bad: false, text: 'The coordination was stopped. Nothing was changed.' } : { bad: true, text: `The model could not be coordinated: ${errText(e)}` } })

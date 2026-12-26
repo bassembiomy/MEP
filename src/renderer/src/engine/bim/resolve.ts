@@ -3,6 +3,7 @@ import type { BimSettings, BimSources, PipeOffset } from './bimLevels';
 import { type Band, type BimElement, type BimModel, type SystemId, type V3, boundsOf, dist3 } from './bimTypes';
 import { buildBimModel } from './buildModel';
 import { type Clash, findClashes, groupClashes } from './clash';
+import { riserPlaces } from '../hvacCondensate';
 import { elbowCentreToEnd, pipeIdOf } from './pipeFamilies';
 
 const MOVABLE: SystemId[] = ['REFRIGERANT', 'COLD-WATER', 'HOT-WATER', 'SPRINKLER', 'AGENT', 'STANDPIPE', 'CHILLED-WATER'];
@@ -74,7 +75,7 @@ function merge(list: PipeOffset[]): PipeOffset[] {
   return out;
 }
 
-export interface ResolveResult { settings: BimSettings; before: number; after: number; offsets: number; reordered: string[]; /** Levels where the services do not fit. */ shortBefore: number; shortAfter: number }
+export interface ResolveResult { settings: BimSettings; before: number; after: number; offsets: number; reordered: string[]; /** Better place of the condensate riser, when the user has not placed it. */ riser?: { x: number; y: number }; /** Levels where the services do not fit. */ shortBefore: number; shortAfter: number }
 const score = (list: readonly Clash[]): number => list.reduce((a, c) => a + (c.kind === 'hard' ? 10 : c.kind === 'access' ? 5 : 1), 0);
 
 /** Tries offsets in rounds; an offset that does not lower the number of clashes is taken back. */
@@ -117,6 +118,24 @@ export function resolvePipes(src: BimSources, start: BimSettings, rounds = 12, p
 
 const permutations = (list: Band[]): Band[][] => (list.length < 2 ? [list] : list.flatMap((b, i) => permutations([...list.slice(0, i), ...list.slice(i + 1)]).map((q) => [b, ...q])));
 
+/** The condensate drain falls to its riser and cannot step around other services, so another place of the riser clears what offsets cannot. */
+function betterRiser(src: BimSources, set: BimSettings, last: BimModel): { riser: { x: number; y: number }; src: BimSources } | null {
+  const mine = (l: readonly Clash[]): boolean => l.some((c) => c.a.system === 'CONDENSATE' || c.b.system === 'CONDENSATE');
+  const project = src.hvac.project;
+  if (project.condensateRiser || !mine(findClashes(last, set))) return null;
+  const at = (riser: { x: number; y: number }): BimSources => ({ ...src, hvac: { ...src.hvac, project: { ...project, condensateRiser: riser } } });
+  const measure = (q: BimSources): number => score(findClashes(buildBimModel(q, { ...set, supports: false }, true), set));
+  const now = measure(src);
+  let best: { riser: { x: number; y: number }; s: number } | null = null;
+  // large models take a second or more each
+  for (const riser of riserPlaces(src.hvac.levels, project, last.elements.length > 4000 ? 2 : 7)) {
+    const s = measure(at(riser));
+    if (s < (best?.s ?? now)) best = { riser, s };
+    if (!s) break;
+  }
+  return best && { riser: best.riser, src: at(best.riser) };
+}
+
 /** Tests every order of the layers and keeps the best one of each level, then clears what is left with pipe offsets. */
 export function coordinate(src: BimSources, start: BimSettings, progress: (done: number) => void = () => {}): ResolveResult {
   const model = buildBimModel(src, start);
@@ -154,10 +173,14 @@ export function coordinate(src: BimSources, start: BimSettings, progress: (done:
   const r = resolvePipes(src, { ...clean, levels }, 12, (d) => progress(0.8 + 0.2 * d));
   // counted as the clash list shows them
   const items = (m: BimModel, l: readonly Clash[]): number => groupClashes(m, l, {}, start.clearance).length;
-  const last = buildBimModel(src, r.settings);
+  const still = buildBimModel(src, r.settings);
+  const placed = betterRiser(src, r.settings, still);
+  const other = placed && buildBimModel(placed.src, r.settings);
+  const better = !!other && items(other, findClashes(other, r.settings)) < items(still, findClashes(still, r.settings));
+  const last = better ? other! : still;
   const short = (m: BimModel): number => m.zones.filter((z) => z.bands.length > 0 && z.needed > z.available + 0.005).length;
   const [before, after] = [items(model, first), items(last, findClashes(last, r.settings))];
   // no better than what the user had: leave it
   if (after > before && short(last) >= short(model)) return { settings: start, before, after: before, offsets: 0, reordered: [], shortBefore: short(model), shortAfter: short(model) };
-  return { ...r, before, after, shortBefore: short(model), shortAfter: short(last), reordered: start.levels.filter((l) => l.order.join() !== best.get(l.id)!.order.join() || !!l.shared !== best.get(l.id)!.shared).map((l) => l.name) };
+  return { ...r, ...(better ? { riser: placed!.riser } : {}), before, after, shortBefore: short(model), shortAfter: short(last), reordered: start.levels.filter((l) => l.order.join() !== best.get(l.id)!.order.join() || !!l.shared !== best.get(l.id)!.shared).map((l) => l.name) };
 }

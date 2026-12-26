@@ -77,6 +77,19 @@ function riserPlace(zones: readonly Zone[], ports: readonly XY[], project: Proje
   return { riser, source: 'outside' };
 }
 
+/** Places of the riser along the outside of the building, nearest to the present one first. */
+export function riserPlaces(levels: readonly Pick<HvacLevel, 'id' | 'zones'>[], project: ProjectMetadata, perSide = 7): XY[] {
+  const now = designCondensate(levels, project)?.riser;
+  const all = levels.flatMap((l) => l.zones.flatMap(pts));
+  if (!now || !all.length) return [];
+  const [x0, x1, y0, y1] = [Math.min(...all.map((q) => q.x)), Math.max(...all.map((q) => q.x)), Math.min(...all.map((q) => q.y)), Math.max(...all.map((q) => q.y))];
+  const o = 350 / mmPerPixel(project);
+  return Array.from({ length: perSide }, (_, i) => (i + 0.5) / perSide).flatMap((t) => {
+    const [x, y] = [Math.round(x0 + t * (x1 - x0)), Math.round(y0 + t * (y1 - y0))];
+    return [{ x, y: y0 - o }, { x, y: y1 + o }, { x: x0 - o, y }, { x: x1 + o, y }];
+  }).sort((a, b) => Math.hypot(a.x - now.x, a.y - now.y) - Math.hypot(b.x - now.x, b.y - now.y));
+}
+
 export function designCondensate(levels: readonly Pick<HvacLevel, 'id' | 'zones'>[], project: ProjectMetadata): CondensateDesign | null {
   const k = mmPerPixel(project) / 1000;
   const units = levels.map((l) => l.zones.filter(drainsToRiser).flatMap((z) => {
