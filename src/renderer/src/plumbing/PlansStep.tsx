@@ -4,7 +4,8 @@ import { CAD_UNITS, type CadUnit } from '../engine/hvacProject/underlay'
 import { parseDwgBuffer } from '../engine/dwgParser'
 import { parseDxfText } from '../engine/dxfParser'
 import { FIXTURES } from '../engine/plumbing/codes'
-import { FIXTURE_BLOCKS } from '../engine/plumbing/plumbingFile'
+import { FIXTURE_BLOCKS, plId } from '../engine/plumbing/plumbingFile'
+import { type LevelLinks, levelLinks, placeHeaters } from '../engine/plumbing/connect'
 import type { FixtureType, PlUnderlay } from '../engine/plumbing/plTypes'
 import { RecognizeDialog } from '../recognition/RecognizeDialog'
 import { type PlTool, usePlumbingStore } from '../store/plumbingStore'
@@ -23,7 +24,7 @@ const FixtureFinder = ({ u, onFound, onClose }: { u: PlUnderlay; onFound: Return
 
 export const PlansStep: React.FC = () => {
   const s = usePlumbingStore()
-  const { project, activeLevelId, tool, setTool, selection } = s
+  const { project, design, activeLevelId, tool, setTool, selection } = s
   const level = project.levels.find((l) => l.id === activeLevelId)!
   const file = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
@@ -49,6 +50,7 @@ export const PlansStep: React.FC = () => {
   const toolButton = (t: PlTool, children: React.ReactNode, title?: string): React.JSX.Element => (
     <button title={title} aria-pressed={same(tool, t)} onClick={() => setTool(same(tool, t) ? { kind: 'select' } : t)} className={`${btn} ${same(tool, t) ? '!bg-blue-600 !text-white' : ''}`}>{children}</button>
   )
+  const links = useMemo(() => levelLinks(project, level, design.floorPipes[level.id] ?? []), [project, level, design])
   const picked = level.fixtures.filter((f) => selection.includes(f.id))
   const head = 'text-[11px] font-bold text-neutral-400 mt-1'
   const others = project.levels.filter((l) => l.id !== level.id && l.fixtures.length)
@@ -152,7 +154,24 @@ export const PlansStep: React.FC = () => {
           </div>
         </div>
       </div>
-      {project.shafts.length === 0 && level.fixtures.length > 0 && <div className="text-xs rounded-lg px-3 py-2 border border-amber-800 text-amber-200 bg-amber-950/30">Place a shaft. The pipes are drawn from it to the fixtures.</div>}
+      <LevelLinksBar links={links} addHeaters={() => s.change((p) => ({ ...p, levels: p.levels.map((l) => (l.id === level.id ? { ...l, fixtures: [...l.fixtures, ...placeHeaters(p, l, plId)] } : l)) }))} select={s.setSelection} />
+    </div>
+  )
+}
+
+/** Says whether every fixture of the level has its cold water, hot water and drain, and corrects what is missing. */
+const LevelLinksBar: React.FC<{ links: LevelLinks; addHeaters: () => void; select: (ids: string[]) => void }> = ({ links: q, addHeaters, select }) => {
+  if (!q.cold[0] && !q.drain[0]) return null
+  if (q.noShaft) return <div data-testid="pl-links-bar" data-ok={false} className="text-xs rounded-lg px-3 py-2 border border-amber-800 text-amber-200 bg-amber-950/30">Place a shaft. No pipe is drawn without it: the pipes run from the shaft to each fixture.</div>
+  const ok = !q.open.length && !q.idle.length
+  const part = (name: string, [need, have]: [number, number]): string => (need ? `${name} ${have} of ${need}` : '')
+  return (
+    <div data-testid="pl-links-bar" data-ok={ok} className={`flex flex-wrap items-center gap-3 text-xs rounded-lg px-3 py-2 border ${ok ? 'border-emerald-900 text-emerald-200 bg-emerald-950/20' : 'border-amber-800 text-amber-200 bg-amber-950/30'}`}>
+      <span>Connected fixtures: {[part('cold water', q.cold), part('hot water', q.hot), part('drain', q.drain)].filter(Boolean).join(', ')}.</span>
+      {q.noHeater && <span>No water heater on this level.</span>}
+      {q.noHeater && <button className={btn} data-testid="pl-add-heaters" onClick={addHeaters}>Add water heaters</button>}
+      {q.open.length > 0 && <button className={btn} onClick={() => select(q.open)}>Show the {q.open.length} without a pipe</button>}
+      {q.idle.length > 0 && <button className={btn} title="No fixture of the level takes hot water from it" onClick={() => select(q.idle)}>Show {q.idle.length} unused heater{q.idle.length > 1 ? 's' : ''}</button>}
     </div>
   )
 }

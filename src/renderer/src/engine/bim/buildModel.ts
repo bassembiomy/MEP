@@ -17,6 +17,7 @@ import { type ToWorld, ductsCross, hvacDepths, hvacElements, unitHeight } from '
 import { fireDepth, fireElements } from './fromFire';
 import { drainDepth, plumbingElements, waterDepth } from './fromPlumbing';
 import { layoutClashes } from '../hvacEdit/moveParts';
+import { continuityNotes } from './continuity';
 import { crossAt } from './geom2';
 import { withOffsets } from './pipeFamilies';
 
@@ -189,13 +190,29 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
   levels.forEach((l) => {
     const own = list.filter((e) => e.levelId === l.id && !['chamber', 'outdoor-unit'].includes(e.cat) && !e.nets.includes('P-site') && e.system !== 'FIRE-PUMP' && e.system !== 'REFRIGERANT' && !e.id.startsWith('F-main') && !e.id.startsWith('H-chp-') && !e.id.startsWith('H-smk-'));
     const pts: V2[] = [...rooms.filter((r) => r.levelId === l.id).flatMap((r) => r.pts), ...(walls.get(l.id) ?? []).flat()];
+    if (pts.length) for (const e of own) if (['fixture', 'drain', 'equipment', 'unit'].includes(e.cat)) { const b = boundsOf(e.parts); if (Math.abs(b[2] - l.elev) < 0.15) pts.push([b[0], b[1]], [b[3], b[4]]); }
     if (!pts.length) for (const e of own) { const b = boundsOf(e.parts); pts.push([b[0], b[1]], [b[3], b[4]]); }
+    // a roof covers the storey under it, also where nothing stands on it
+    const open = (l.plumbing !== null && st[l.plumbing]?.use === 'roof') || (l.ceiling === null && l.beam === 0);
+    const below = open ? list.find((e) => e.id === `B-${levels[levels.indexOf(l) - 1]?.id}-slab`) : undefined;
+    if (below) { const b = boundsOf(below.parts); pts.push([b[0], b[1]], [b[3], b[4]]); }
     if (!pts.length) return;
     const [x0, x1, y0, y1] = [Math.min(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[1]))];
     const i = levels.indexOf(l);
     const t = i ? levels[i - 1].slab : 0.15;
     list.push({ id: `B-${l.id}-slab`, disc: 'BUILDING', system: 'SLAB', cat: 'slab', family: 'Floor slab', type: `${Math.round(t * 1000)} mm`, levelId: l.id, parts: [{ k: 'prism', pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], z0: l.elev - t, z1: l.elev }], nets: ['B'], ref: 'Level table; outline from the plans' });
+    // the slab over the highest storey carries its hangers and the units on the roof
+    if (i === levels.length - 1 && !open && own.some((e) => e.cat !== 'fixture' && e.cat !== 'tank' && boundsOf(e.parts)[5] > l.elev + l.height - l.slab - 0.05)) list.push({ id: `B-${l.id}-roof`, disc: 'BUILDING', system: 'SLAB', cat: 'slab', family: 'Roof slab', type: `${Math.round(l.slab * 1000)} mm`, levelId: l.id, parts: [{ k: 'prism', pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], z0: l.elev + l.height - l.slab, z1: l.elev + l.height }], nets: ['B'], ref: 'Level table; outline from the rooms and walls' });
   });
+  // the pump room and the tank stand on their own slab when they are outside the building
+  const pump = list.filter((e) => e.system === 'FIRE-PUMP');
+  const pl = levels.find((l) => l.id === pump[0]?.levelId);
+  const under = pl && list.find((e) => e.id === `B-${pl.id}-slab`);
+  if (pl) {
+    const [b, h] = [boundsOf(pump.filter((e) => e.cat === 'pump' || e.cat === 'equipment' || e.cat === 'tank').flatMap((e) => e.parts), 0.3), under ? boundsOf(under.parts) : null];
+    if (!h || b[0] < h[0] || b[1] < h[1] || b[3] > h[3] || b[4] > h[4]) list.push({ id: 'B-pump-room-slab', disc: 'BUILDING', system: 'SLAB', cat: 'slab', family: 'Floor slab', type: '200 mm', levelId: pl.id, parts: [{ k: 'prism', pts: [[b[0], b[1]], [b[3], b[1]], [b[3], b[4]], [b[0], b[4]]], z0: pl.elev - 0.2, z1: pl.elev }], nets: ['B'], ref: 'Pump room layout; confirm with the structural drawings' });
+  }
+  if (!quick) notes.push(...continuityNotes({ elements: list, levels, rooms }, set.supports));
   // ids are the keys of reviews, offsets and IFC objects
   const ids = new Set<string>();
   for (const e of list) { let id = e.id; for (let k = 2; ids.has(id); k++) id = `${e.id}#${k}`; e.id = id; ids.add(id); }

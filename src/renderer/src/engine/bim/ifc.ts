@@ -1,5 +1,6 @@
 /** IFC4 file of the model for Revit, Navisworks, ArchiCAD and BIM viewers: storeys, types, systems, property sets, real solids. */
 import { ifcGlobalId, stepReal, stepString } from '../fireProtection/export/ifcWriter';
+import { jointsOf } from './continuity';
 import { type BimElement, type BimModel, type Category, type Part, type SystemId, type V3, SYSTEMS, boundsOf, dist3 } from './bimTypes';
 import { partMesh } from './mesh';
 import { cleanLoop } from './geom2';
@@ -85,6 +86,7 @@ export function writeBimIfc(m: BimModel, timestamp = new Date().toISOString().sl
   };
 
   const bySystem = new Map<string, string[]>();
+  const made = new Map<string, { ref: string; st: NonNullable<ReturnType<typeof storeys.get>> }>();
   const byType = new Map<string, { e: BimElement; list: string[] }>();
   for (const e of m.elements) {
     const st = storeys.get(e.levelId)!;
@@ -100,6 +102,7 @@ export function writeBimIfc(m: BimModel, timestamp = new Date().toISOString().sl
     const extra = entity === 'IFCBUILDINGELEMENTPROXY' ? '$' : predefined;
     const ref = add(entity, id(e.id), owner, text(`${e.family} ${e.type}`), '$', text(e.family), st.place, shape, text(tag), extra);
     st.items.push(ref);
+    made.set(e.id, { ref, st });
     if (e.disc !== 'BUILDING' && e.cat !== 'support') bySystem.set(e.system, [...(bySystem.get(e.system) ?? []), ref]);
     const key = `${entity}|${e.family}|${e.type}`;
     (byType.get(key) ?? byType.set(key, { e, list: [] }).get(key)!).list.push(ref);
@@ -113,6 +116,21 @@ export function writeBimIfc(m: BimModel, timestamp = new Date().toISOString().sl
     const t = add(`${entity}TYPE`, id(`type ${key}`), owner, text(`${e.family}: ${e.type}`), text(e.ref.slice(0, 250)), '$', '$', '$', '$', text(e.family), predefined);
     add('IFCRELDEFINESBYTYPE', id(`rt ${key}`), owner, '$', '$', `(${list.join(',')})`, t);
   }
+  // ports where the parts meet: another program can follow a system from the source to the fixture
+  const ports = new Map<string, string[]>();
+  jointsOf(m).forEach(({ a, b, at }, i) => {
+    const [p, q] = [a, b].map((e, k) => {
+      const own = made.get(e.id);
+      if (!own) return null;
+      const place = add('IFCLOCALPLACEMENT', own.st.place, add('IFCAXIS2PLACEMENT3D', pt([at[0], at[1], at[2] - own.st.elev]), '$', '$'));
+      const type = /^(SUPPLY|RETURN)$/.test(e.system) || a.cat.includes('duct') || b.cat.includes('duct') ? '.DUCT.' : '.PIPE.';
+      const port = add('IFCDISTRIBUTIONPORT', id(`port ${i} ${k}`), owner, text(`Port ${i + 1}${k ? 'b' : 'a'}`), '$', '$', place, '$', '.SOURCEANDSINK.', type, SYSTEM_TYPE[e.system] ?? '.NOTDEFINED.');
+      (ports.get(own.ref) ?? ports.set(own.ref, []).get(own.ref)!).push(port);
+      return port;
+    });
+    if (p && q) add('IFCRELCONNECTSPORTS', id(`joint ${i}`), owner, '$', '$', p, q, '$');
+  });
+  for (const [ref, list] of ports) add('IFCRELNESTS', id(`nest ${ref}`), owner, '$', '$', ref, `(${list.join(',')})`);
   for (const [k, list] of bySystem) {
     const sys = add('IFCDISTRIBUTIONSYSTEM', id(`sys ${k}`), owner, text(SYSTEMS[k as SystemId].name), '$', '$', '$', SYSTEM_TYPE[k as SystemId] ?? '.NOTDEFINED.');
     add('IFCRELASSIGNSTOGROUP', id(`rg ${k}`), owner, '$', '$', `(${list.join(',')})`, '$', sys);

@@ -6,7 +6,7 @@ import { standpipeAnchor } from '../fireProtection/riser/riserPlanOverlay';
 import { tankParts } from './tankFamily';
 import { pumpRoomFrame, tankPolygonUnits } from '../fireProtection/project/pumpRoomPlacement';
 import { formatPipeSize } from '../fireProtection/standards/pipeData';
-import { type BimElement, type BimLevel, type LevelZones, type Part, type V2, type V3, box, rod } from './bimTypes';
+import { type BimElement, type BimLevel, type LevelZones, type Part, type V2, type V3, box, dist3, lerp, rod } from './bimTypes';
 import { segDist } from './geom2';
 import type { ToWorld } from './fromHvac';
 import { type PipeEdge, buildPipes, steelOd } from './pipeFamilies';
@@ -72,12 +72,30 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
           : [rod([x, y, headZ + 0.05], [x, y, headZ], 0.013), rod([x, y, headZ], [x, y, headZ - 0.006], 0.035), rod([x, y, headZ - 0.006], [x, y, headZ - 0.035], 0.006), rod([x, y, headZ - 0.035], [x, y, headZ - 0.037], 0.014)];
         out.push({ ...base, id: `${net}-${n.id}`, system: 'SPRINKLER', cat: 'sprinkler', family: up ? 'Upright sprinkler' : 'Pendent sprinkler with escutcheon', type: `K${n.k ?? 5.6}`, parts, nets: [net], ref: 'NFPA 13: deflector 1 to 12 in below the ceiling', props: { Mark: n.label, Room: roomName.get(n.roomId ?? '') ?? '', Hazard: n.hazard ?? '' } });
       }
+      // the valves of the floor sit one after the other on the pipe from the riser
+      const line: V3[] = [];
+      const link = edges.find((e) => e.id === 'riser-link');
+      if (link) line.push(link.a, link.b); else if (fv) line.push(pos(fv.id));
+      for (let n = -1; line.length && n !== line.length && line.length < 12; ) {
+        n = line.length;
+        const last = line[n - 1];
+        const next = edges.filter((e) => e.id !== 'riser-link' && !e.id.endsWith('-d') && Math.min(dist3(e.a, last), dist3(e.b, last)) < 0.01 && !(n > 1 && (dist3(e.a, line[n - 2]) < 0.01 || dist3(e.b, line[n - 2]) < 0.01))).sort((p, q) => q.od - p.od)[0];
+        if (next) line.push(dist3(next.a, last) < 0.01 ? next.b : next.a);
+      }
+      const whole = line.slice(1).reduce((a, q, i) => a + dist3(q, line[i]), 0);
+      const gap = Math.min(0.4, whole / (s.trim.length + 1));
+      const onLine = (k: number): V2 | null => {
+        let d = (k + 1) * gap;
+        for (let i = 1; i < line.length; i++) { const l = dist3(line[i], line[i - 1]); if (d <= l) { const q = lerp(line[i - 1], line[i], d / l); return [q[0], q[1]]; } d -= l; }
+        return null;
+      };
+      const big = steelOd(Math.max(2, ...s.trim.map((t) => t.sizeIn)));
       s.trim.forEach((t, i) => {
-        const [x, y] = f.at(t.x, t.y);
+        const [x, y] = onLine(t.kind === 'tamper-switch' ? s.trim.findIndex((q) => q.kind === 'control-valve') : i) ?? f.at(t.x, t.y);
         const od = steelOd(t.sizeIn);
         const names: Record<string, string> = { 'control-valve': 'Zone control valve with tamper switch', 'tamper-switch': 'Tamper switch', 'check-valve': 'Check valve', 'flow-switch': 'Water flow switch', 'pressure-gauge': 'Pressure gauge', 'test-drain': 'Test and drain valve' };
         const small = t.kind === 'pressure-gauge' || t.kind === 'tamper-switch';
-        out.push({ ...base, id: `${net}-trim${i}`, system: 'SPRINKLER', cat: 'valve', family: names[t.kind] ?? t.kind, type: size(t.sizeIn), parts: small ? [rod([x, y, zm + od / 2], [x, y, zm + od / 2 + 0.1], 0.03)] : [box(x, y, od * 1.4, od * 1.4, zm - od * 0.7, zm + od * 0.7), rod([x, y, zm + od * 0.7], [x, y, zm + od * 1.5], 0.012), rod([x, y, zm + od * 1.5], [x, y, zm + od * 1.5 + 0.02], od * 0.6)], nets: [net], ref: t.reference, props: { Tag: t.tag } });
+        out.push({ ...base, id: `${net}-trim${i}`, system: 'SPRINKLER', cat: 'valve', family: names[t.kind] ?? t.kind, type: size(t.sizeIn), parts: t.kind === 'tamper-switch' ? [box(x + big * 0.9, y, 0.08, 0.08, zm - 0.04, zm + 0.04)] : small ? [rod([x, y, zm], [x, y, zm + big / 2 + 0.05], 0.008), rod([x, y, zm + big / 2 + 0.05], [x, y, zm + big / 2 + 0.11], 0.04)] : t.kind === 'test-drain' ? [rod([x, y, zm], [x, y, zm - big / 2 - 0.12], od / 2), box(x, y, od * 1.6, od * 1.6, zm - big / 2 - 0.2, zm - big / 2 - 0.12)] : [box(x, y, od * 1.4, od * 1.4, zm - od * 0.7, zm + od * 0.7), rod([x, y, zm + od * 0.7], [x, y, zm + od * 1.5], 0.012), rod([x, y, zm + od * 1.5], [x, y, zm + od * 1.5 + 0.02], od * 0.6)], nets: [net], ref: t.reference, props: { Tag: t.tag } });
       });
     });
     owner.generated.agents?.forEach((a) => {
@@ -134,6 +152,15 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
     const edges = fm.segments.flatMap((s) => pts(s.points).slice(1).map((q, i): PipeEdge => ({ id: `${s.id}-${i}`, a: [...fmFloor.at(...pts(s.points)[i]), z], b: [...fmFloor.at(...q), z], od: steelOd(s.sizeIn), nominalIn: s.sizeIn, label: size(s.sizeIn), props: { Role: s.role } })));
     const f0 = fmFloor.at(fm.fdc.x, fm.fdc.y);
     edges.push({ id: 'fdc-drop', a: [...f0, z], b: [...f0, fmFloor.level.elev + 0.9], od: steelOd(fm.fdc.sizeIn), nominalIn: fm.fdc.sizeIn, label: size(fm.fdc.sizeIn) });
+    // up from the discharge pipe of the pump room to the height of the main
+    const room = pumpRoomFrame(p);
+    const rf = room && floors.find((f) => f.level.fire === room.levelId);
+    if (room && rf && result) for (const s of result.room.pipes.filter((q) => q.service === 'discharge')) for (const q of [s.points[0], s.points[s.points.length - 1]]) {
+      const w = room.to(...q);
+      const [x, y] = rf.at(w.x, w.y);
+      const low = rf.level.elev + result.room.elevations.highLevelPipeM;
+      if (Math.abs(low - z) > 0.03 && edges.some((e) => segDist([x, y], [e.a[0], e.a[1]], [e.b[0], e.b[1]]) < 0.01)) edges.push({ id: 'pump-up', a: [x, y, low], b: [x, y, z], od: steelOd(s.sizeIn), nominalIn: s.sizeIn, label: size(s.sizeIn) });
+    }
     out.push(...buildPipes(edges, { prefix: 'F-main-', disc: 'FIRE', system: 'STANDPIPE', levelId: fmFloor.level.id, material: 'steel', nets: ['F-riser', 'F-pump'], soffit: fmFloor.zones.soffit }));
     fm.valves.forEach((v, i) => {
       const [x, y] = fmFloor.at(v.x, v.y);
@@ -170,13 +197,37 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
       const to = nozzle ? e0 + el.pumpCLM : other?.z;
       if (to !== undefined && Math.abs(to - z) > 0.1) edges.push({ id: `${s.id}-v${i}`, a: [...w, z], b: [...w, to], od: steelOd(s.sizeIn), nominalIn: s.sizeIn, label: size(s.sizeIn), props: { Service: s.service } });
     }));
+    // engine exhaust from the top of the engine
+    for (const s of result.room.pipes.filter((q) => q.service === 'exhaust')) edges.push({ id: `${s.id}-up`, a: [...W(...s.points[0]), e0 + el.padTopM + H['fire-pump'] - 0.05], b: [...W(...s.points[0]), e0 + zOf.exhaust], od: steelOd(s.sizeIn), nominalIn: s.sizeIn, label: size(s.sizeIn), props: { Service: s.service } });
+    // drains fall into the pit; the pipe out of the pit lies under the floor
+    const pit = result.room.equipment.find((q) => q.kind === 'drain-pit')?.rect;
+    if (pit) for (const s of result.room.pipes.filter((q) => q.service === 'drain')) {
+      const inPit = ([x, y]: readonly [number, number]): boolean => x > pit.x && x < pit.x + pit.w && y > pit.y && y < pit.y + pit.h;
+      const end = s.points[s.points.length - 1];
+      if (inPit(s.points[0])) { for (const e of edges) if (e.id.startsWith(`${s.id}-`)) { e.a = [e.a[0], e.a[1], e0 - 0.4]; e.b = [e.b[0], e.b[1], e0 - 0.4]; } continue; }
+      const to: [number, number] = [Math.min(Math.max(end[0], pit.x + 80), pit.x + pit.w - 80), Math.min(Math.max(end[1], pit.y + 80), pit.y + pit.h - 80)];
+      const e = { od: steelOd(s.sizeIn), nominalIn: s.sizeIn, label: size(s.sizeIn), props: { Service: s.service } };
+      const corner = W(to[0], end[1]);
+      edges.push({ id: `${s.id}-p0`, a: [...W(...end), e0 + zOf.drain], b: [...corner, e0 + zOf.drain], ...e }, { id: `${s.id}-p1`, a: [...corner, e0 + zOf.drain], b: [...W(...to), e0 + zOf.drain], ...e }, { id: `${s.id}-p2`, a: [...W(...to), e0 + zOf.drain], b: [...W(...to), e0 - 0.1], ...e });
+    }
+    // suction pipes go through the wall of the tank
+    const wallOf = tankPolygonUnits(p)?.map(([x, y]) => pf.at(x, y));
+    if (wallOf) for (const s of result.room.pipes.filter((q) => q.service === 'suction')) {
+      const [a, b] = [W(...s.points[0]), W(...s.points[1])];
+      const d = Math.min(...wallOf.map((q, i) => segDist(a, q, wallOf[(i + 1) % wallOf.length])));
+      const l = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+      if (d < 0.6) edges.push({ id: `${s.id}-in`, a: [a[0] + ((a[0] - b[0]) / l) * (d + 0.08), a[1] + ((a[1] - b[1]) / l) * (d + 0.08), e0 + zOf.suction], b: [...a, e0 + zOf.suction], od: steelOd(s.sizeIn), nominalIn: s.sizeIn, label: size(s.sizeIn), props: { Service: s.service } });
+    }
     out.push(...buildPipes(edges, { prefix: 'F-pr-', disc: 'FIRE', system: 'FIRE-PUMP', levelId: pf.level.id, material: 'steel', nets: ['F-pump'] }));
     result.room.valves.forEach((v, i) => {
       if (v.kind === 'tamper-switch' || v.kind === 'pressure-gauge') return;
       const [x, y] = W(v.x, v.y);
       const od = steelOd(v.sizeIn);
       const z = e0 + (zOf[v.service] ?? 1);
-      out.push({ ...base, id: `F-pr-v${i}`, cat: 'valve', family: v.kind.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase()), type: size(v.sizeIn), parts: [box(x, y, od * 1.5, od * 1.5, z - od * 0.75, z + od * 0.75), ...(v.kind === 'os&y-gate' ? [rod([x, y, z + od * 0.75], [x, y, z + od * 2], 0.015), rod([x, y, z + od * 2], [x, y, z + od * 2 + 0.02], od * 0.7)] : [])], nets: ['F-pump'], ref: 'NFPA 20 trim', props: { Tag: v.tag } });
+      // a valve beside its pipe is on a short branch
+      const near = edges.map((q) => { const l = Math.hypot(q.b[0] - q.a[0], q.b[1] - q.a[1]); const t = l < 1e-6 ? 0 : Math.min(1, Math.max(0, ((x - q.a[0]) * (q.b[0] - q.a[0]) + (y - q.a[1]) * (q.b[1] - q.a[1])) / (l * l))); const c = lerp(q.a, q.b, t); return { c, d: dist3(c, [x, y, z]) }; }).reduce((m, q) => (q.d < m.d ? q : m));
+      const branch = near.d > od * 0.7 && near.d < 0.8 ? [rod(near.c, [x, y, z], od / 2)] : [];
+      out.push({ ...base, id: `F-pr-v${i}`, cat: 'valve', family: v.kind.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase()), type: size(v.sizeIn), parts: [...branch, box(x, y, od * 1.5, od * 1.5, z - od * 0.75, z + od * 0.75), ...(v.kind === 'os&y-gate' ? [rod([x, y, z + od * 0.75], [x, y, z + od * 2], 0.015), rod([x, y, z + od * 2], [x, y, z + od * 2 + 0.02], od * 0.7)] : [])], nets: ['F-pump'], ref: 'NFPA 20 trim', props: { Tag: v.tag } });
     });
     const tank = tankPolygonUnits(p);
     if (tank) {

@@ -1,7 +1,7 @@
 /** Complete plumbing design of a project: results, checks and the calculation report rows. */
-import { CODES, FIXTURES, LITRES, branchDrainIn, clause, codeBasis, minSlope, tableSet } from './codes';
-import { designDrainage, drainForFlow, interceptorPoint, plantPoint, rainLeaders, stormDrain, trapPoint } from './drainage';
-import { countsOf, floorPipes, stackPoint, storeysOf } from './floors';
+import { CODES, FIXTURES, LITRES, branchDrainIn, buildingDrainIn, clause, codeBasis, minSlope, tableSet } from './codes';
+import { SUMP_SLOPE, designDrainage, drainForFlow, interceptorPoint, plantPoint, rainLeaders, stormDrain, sumpPoint, trapPoint } from './drainage';
+import { countsOf, drainRoots, floorPipes, stackPoint, storeysOf } from './floors';
 import { BAR_PER_M, PIPE_NAMES, drainLabel } from './pipes';
 import type { CalcSection, Chamber, CheckItem, DrainageDesign, FixtureType, FloorPipe, MainPipe, PlantLayout, PlumbingDesign, PlumbingProject, Point, PumpSet, RainLeader, Storey, Tank, WaterDesign } from './plTypes';
 import { TANK_FAMILIES, placePlant, plantLevel, roundPlant } from './plantRoom';
@@ -25,9 +25,9 @@ export function designPlumbing(p: PlumbingProject): PlumbingDesign {
   }
   if (plant.ground) water.ground = plant.ground.tank;
   if (plant.roof) water.roof = plant.roof.tank;
-  const drainage = designDrainage(p, storeys);
+  const drainage = designDrainage(p, storeys, pipes);
   const leaders = drainage.storm ? rainLeaders(p, drainage.storm.leaders) : [];
-  return { storeys, water, drainage, plant, leaders, floorPipes: pipes, mains: mainsOf(p, water, drainage, plant, leaders), checks: checksOf(p, storeys, pipes, water, drainage, plant), calc: calcOf(p, storeys, water, drainage) };
+  return { storeys, water, drainage, plant, leaders, floorPipes: pipes, mains: mainsOf(p, water, drainage, plant, leaders, storeys, pipes), checks: checksOf(p, storeys, pipes, water, drainage, plant), calc: calcOf(p, storeys, water, drainage) };
 }
 
 /** Header pipes: tank room to shafts, roof tank to shafts, stacks and sump to the chambers. */
@@ -42,7 +42,7 @@ function tankSide(l: PlantLayout, q: Point, shift = 0): Point {
   return { x: Math.round((l.body.x + x * Math.cos(a) - y * Math.sin(a)) * 1000) / 1000, y: Math.round((l.body.y + x * Math.sin(a) + y * Math.cos(a)) * 1000) / 1000 };
 }
 
-function mainsOf(p: PlumbingProject, w: WaterDesign, d: DrainageDesign, plant: PlumbingDesign['plant'], leaders: readonly RainLeader[]): MainPipe[] {
+function mainsOf(p: PlumbingProject, w: WaterDesign, d: DrainageDesign, plant: PlumbingDesign['plant'], leaders: readonly RainLeader[], storeys: readonly Storey[], pipes: Record<string, FloorPipe[]>): MainPipe[] {
   if (p.shafts.length === 0) return [];
   const out: MainPipe[] = [];
   const low = plantLevel(p, 'ground').id;
@@ -111,6 +111,18 @@ function mainsOf(p: PlumbingProject, w: WaterDesign, d: DrainageDesign, plant: P
     go(lowest, { x: q.x, y: q.y }, { x: end.x, y: q.y });
     go(lowest, { x: end.x, y: q.y }, { x: end.x, y: end.y });
   }
+  // the drains of the floors below ground run to the sewage pit
+  const pit = d.sumps.findIndex((s) => s.kind === 'sewage');
+  if (pit >= 0) {
+    const at = sumpPoint(p, d.sumps, pit);
+    const low = new Map(storeys.filter((s) => s.below).flatMap((s) => drainRoots(pipes[s.levelId] ?? []).map((q) => [`${q.at.x},${q.at.y}`, q] as const)));
+    const units = (id: string): number => storeys.filter((s) => s.below).flatMap((s) => drainRoots(pipes[s.levelId] ?? [])).filter((q) => `${q.at.x},${q.at.y}` === id).reduce((a, q) => a + q.pipes.filter((e) => e.a.x === q.at.x && e.a.y === q.at.y).reduce((b, e) => b + e.units, 0), 0);
+    const least = Math.max(3, ...[...low.values()].flatMap((q) => q.pipes.map((e) => e.sizeIn ?? 0)));
+    for (const e of routeTree(at, [], [...low].map(([id, q]) => ({ id, ...q.at })))) {
+      const sizeIn = buildingDrainIn(e.ids.reduce((a, id) => a + units(id), 0), Math.max(SUMP_SLOPE, minSlope(least, tableSet(p.code, p.settings))), least, tableSet(p.code, p.settings)) ?? 15;
+      out.push({ levelId: p.levels[0].id, service: 'drain', a: e.b, b: e.a, label: drainLabel(sizeIn), sizeIn, to: d.sumps[pit].tag });
+    }
+  }
   if (d.storm) for (const e of stormDrain(p, leaders, d.storm.flow)) out.push({ levelId: ground, service: 'storm', a: e.a, b: e.b, label: drainLabel(e.sizeIn), sizeIn: e.sizeIn });
   if (d.chambers.length) {
     d.stacks.forEach((st) => {
@@ -120,10 +132,8 @@ function mainsOf(p: PlumbingProject, w: WaterDesign, d: DrainageDesign, plant: P
       enter('drain', from, to, drainLabel(st.baseIn));
     });
     d.sumps.forEach((q, i) => {
-      const from = plantPoint(p, 'sump');
-      const a = { x: from.x + 0.3 * i, y: from.y };
-      const to = near(from);
-      enter('pumped', a, to, `${q.tag} ${drainLabel(q.dischargeIn)}`);
+      const a = sumpPoint(p, d.sumps, i);
+      enter('pumped', a, near(a), `${q.tag} ${drainLabel(q.dischargeIn)}`);
     });
   }
   return out;
@@ -204,7 +214,7 @@ function checksOf(p: PlumbingProject, storeys: Storey[], pipes: Record<string, F
   if (placed.length && p.shafts.length === 0) add('FAIL', 'Shafts', 'Place at least one shaft on the plan. Pipes start there.');
   if (s.hot === 'local') {
     const no = placed.filter((l) => l.fixtures.some((f) => FIXTURES[f.type].ipc[0][1] > 0) && !l.fixtures.some((f) => f.type === 'heater'));
-    if (no.length) add('WARN', 'Water heaters', `No heater is placed on ${no.map((l) => l.name).join(', ')}. The plan shows no hot water pipes there.`);
+    if (no.length) add('WARN', 'Water heaters', `No heater is placed on ${no.map((l) => l.name).join(', ')}. Hot water pipes start at a heater: add one with the button under the plan, or choose central hot water.`);
   }
   const usesHot = s.hot !== 'none' && w.totalUnits > 0;
   if (usesHot) add('PASS', 'Hot water temperature', 'Fit thermostatic mixing valves at showers and public lavatories, 49 C and 43 C at most.', ref('hot'));

@@ -33,6 +33,8 @@ function solids(e: BimElement): Solid[] {
     return convexPieces(p.pts).map((pts) => ({ k: 'p', pts, z0: Math.min(p.z0, ...(p.zb ?? [])) - g, z1: Math.max(p.z1, ...(p.zt ?? [])) + g }));
   });
 }
+/** Solids of an element without its insulation, or with a cover of the given thickness. */
+export const bareSolids = (e: BimElement, ins = 0): Solid[] => solids({ ...e, ins });
 const boxOfSolid = (s: Solid): Item['b'] => boundsOf([s.k === 'p' ? { k: 'prism', pts: s.pts, z0: s.z0, z1: s.z1 } : { k: 'rod', a: s.a, b: s.b, r: s.r }]);
 
 function rods(p: V3, q: V3, a: V3, b: V3): { d: number; at: V3 } {

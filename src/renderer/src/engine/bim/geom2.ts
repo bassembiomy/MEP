@@ -12,6 +12,23 @@ export function cleanLoop(pts: readonly V2[]): V2[] {
 const cross = (a: V2, b: V2, c: V2): number => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 export const isConvex = (p: readonly V2[]): boolean => p.every((_, i) => cross(p[i], p[(i + 1) % p.length], p[(i + 2) % p.length]) > -1e-9);
 
+/** Nearest point of an outline to p, moved `into` metres inside. */
+export function pointIn(p: V2, o: readonly V2[], into: number): { at: V2; d: number } {
+  const c: V2 = [o.reduce((a, v) => a + v[0], 0) / o.length, o.reduce((a, v) => a + v[1], 0) / o.length];
+  let best = { at: p, d: Infinity };
+  o.forEach((v, i) => {
+    const w = o[(i + 1) % o.length];
+    const l2 = (w[0] - v[0]) ** 2 + (w[1] - v[1]) ** 2;
+    const s = l2 < 1e-9 ? 0 : Math.min(1, Math.max(0, ((p[0] - v[0]) * (w[0] - v[0]) + (p[1] - v[1]) * (w[1] - v[1])) / l2));
+    const e: V2 = [v[0] + (w[0] - v[0]) * s, v[1] + (w[1] - v[1]) * s];
+    const d = Math.hypot(e[0] - p[0], e[1] - p[1]);
+    if (d >= best.d) return;
+    const m = Math.hypot(c[0] - e[0], c[1] - e[1]) || 1;
+    best = { d, at: [e[0] + ((c[0] - e[0]) * Math.min(into, m)) / m, e[1] + ((c[1] - e[1]) * Math.min(into, m)) / m] };
+  });
+  return best;
+}
+
 /** Triangle indexes of a simple counter-clockwise outline (ear clipping). */
 export function triangulate(p: readonly V2[]): [number, number, number][] {
   const idx = p.map((_, i) => i);

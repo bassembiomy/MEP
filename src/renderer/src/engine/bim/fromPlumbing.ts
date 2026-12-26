@@ -1,11 +1,11 @@
 /** Plumbing families: fixtures, water pipes with drops, sloped drains, stacks and vents, chambers, tanks, pumps, sump pits. */
-import { FIXTURES } from '../plumbing/codes';
+import { FIXTURES, dfuOf, tableSet, wsfuOf } from '../plumbing/codes';
 import { roofTankFloor } from '../plumbing/design';
-import { chamberPoints, interceptorPoint, plantPoint, sewerPoint, trapPoint } from '../plumbing/drainage';
+import { SUMP_SLOPE, sumpPoint, chamberPoints, interceptorPoint, plantPoint, sewerPoint, trapPoint } from '../plumbing/drainage';
 import { TANK_FAMILIES, balancePipes, roundTanks } from '../plumbing/plantRoom';
 import { tankParts } from './tankFamily';
-import { port, riserPoint, shaftOf, stackPoint } from '../plumbing/floors';
-import type { Fixture, FloorPipe, MainPipe, PipePick, PlantBlock, PlantLayout, PlumbingDesign, PlumbingProject, Point, Shaft } from '../plumbing/plTypes';
+import { DRAIN_GAP, INLET, IN_GROUND, drainRoots, dropPoint, falls, inletPoint, onFixture, placeKey as key, port, riserPoint, shaftOf, stackPoint } from '../plumbing/floors';
+import type { Fixture, FloorPipe, MainPipe, PipePick, PlantBlock, PlantLayout, PlumbingDesign, PlumbingProject, Point, Riser, Shaft } from '../plumbing/plTypes';
 import { type BimElement, type BimLevel, type LevelZones, type ModelNote, type Part, type V3, box, rod } from './bimTypes';
 import type { ToWorld } from './fromHvac';
 import { drainLabel } from '../plumbing/pipes';
@@ -43,8 +43,6 @@ export function pipeOd(q: Pick<PipePick, 'sizeIn' | 'label'>, m: PipeMaterial): 
   return (parseFloat(q.label.replace(/[^\d.]/g, '')) || q.sizeIn * 25.4) / 1000;
 }
 const HOT_INS = 0.019;
-/** Height of the supply outlet above the floor, m. */
-const OUTLET: Partial<Record<Fixture['type'], number>> = { wc: 0.2, wcv: 0.75, urinal: 1.1, lav: 0.55, shower: 1.1, bath: 0.65, bidet: 0.2, sink: 0.55, dw: 0.4, wm: 0.9, mop: 0.9, hose: 0.6, df: 0.6, heater: 1.7 };
 
 /** Depth of the water pipes of a level: cold above hot. */
 export function waterDepth(p: PlumbingProject, d: PlumbingDesign, storey: number): { depth: number; cold: number; hot: number } {
@@ -59,19 +57,6 @@ export function waterDepth(p: PlumbingProject, d: PlumbingDesign, storey: number
   return { cold, hot, depth: cold + (hot ? hot + 2 * HOT_INS + 0.03 : 0) };
 }
 
-/** Height of the points of a drain tree above its lowest end, m. */
-function falls(mine: readonly FloorPipe[]): Map<string, number> {
-  const rise = new Map<string, number>();
-  const child = new Set(mine.map((q) => key(q.b)));
-  for (const q of mine) if (!child.has(key(q.a))) rise.set(key(q.a), 0);
-  for (let again = true; again; ) {
-    again = false;
-    for (const q of mine) if (rise.has(key(q.a)) && !rise.has(key(q.b))) { rise.set(key(q.b), rise.get(key(q.a))! + (q.length * q.slope) / 100); again = true; }
-  }
-  return rise;
-}
-const key = (q: Point): string => `${q.x.toFixed(3)},${q.y.toFixed(3)}`;
-const DRAIN_GAP = 0.06;
 /** Space under the slab that the drains of the storey above take, m. */
 export function drainDepth(d: PlumbingDesign, storey: number): number {
   const st = d.storeys[storey];
@@ -90,16 +75,17 @@ function fixtureParts(f: Fixture, x: number, y: number, z: number): Part[] {
   const b = (u: number, v: number, bw: number, bd: number, z0: number, z1: number): Part => box(x + u * Math.cos(a) + v * Math.sin(a), y + u * Math.sin(a) - v * Math.cos(a), bw, bd, z + z0, z + z1, turn);
   switch (f.type) {
     case 'wc': return [b(0, -d / 2 + 0.09, w, 0.18, 0.38, 0.78), b(0, 0.09, w * 0.6, d - 0.25, 0, 0.36), b(0, 0.09, w * 0.95, d - 0.2, 0.36, 0.42)];
-    case 'wcv': case 'bidet': return [b(0, 0, w * 0.6, d - 0.05, 0, 0.34), b(0, 0.02, w * 0.95, d, 0.34, 0.4)];
+    case 'wcv': case 'bidet': return [b(0, 0, w * 0.6, d - 0.05, 0, 0.34), b(0, 0.02, w * 0.95, d - 0.04, 0.34, 0.4), ...(f.type === 'wcv' ? [b(0.06, -d / 2 + 0.05, 0.12, 0.08, 0.4, 0.82)] : [])];
     case 'urinal': return [b(0, -d / 4, w, d / 2, 0.55, 1.15), b(0, 0, w, d, 0.55, 0.7)];
     case 'lav': return [b(0, 0, w, d, 0.7, 0.85), b(0, -d / 6, 0.18, 0.18, 0, 0.7), b(0, -d / 2 + 0.05, 0.05, 0.05, 0.85, 1)];
-    case 'shower': return [b(0, 0, w, d, 0, 0.08), b(0, -d / 2 + 0.03, 0.03, 0.03, 0.9, 2.05), b(0, -d / 2 + 0.18, 0.2, 0.2, 2.03, 2.06)];
-    case 'bath': return [b(0, 0, w, d, 0, 0.55)];
-    case 'sink': return [b(0, 0, w, d, 0.72, 0.9), b(0, -d / 2 + 0.06, 0.05, 0.05, 0.9, 1.15)];
+    case 'shower': return [b(0, 0, w, d, 0, 0.08), b(0, -d / 2 + 0.03, 0.03, 0.03, 1.1, 2.05), b(0, -d / 2 + 0.18, 0.2, 0.33, 2.03, 2.06), b(0, -d / 2 + 0.03, 0.26, 0.06, 1.06, 1.14)];
+    case 'bath': return [b(0, 0, w, d, 0, 0.55), b(0, -d / 2 + 0.05, 0.26, 0.08, 0.55, 0.7)];
+    case 'sink': return [b(0, 0, w, d, 0.72, 0.9), b(0, 0, w - 0.04, d - 0.04, 0, 0.72), b(0, -d / 2 + 0.06, 0.05, 0.05, 0.9, 1.15)];
     case 'heater': return [b(0, 0, w, d, 1.75, 2.4)];
     case 'hose': return [b(0, 0, 0.08, 0.1, 0.55, 0.65)];
     case 'fd': case 'gd': case 'rd': return [b(0, 0, w, d, -0.02, 0.005), b(0, 0, w * 0.6, d * 0.6, -0.12, -0.02)];
-    default: return [b(0, 0, w, d, f.type === 'mop' ? 0.3 : 0, f.type === 'df' ? 0.95 : 0.85)];
+    case 'mop': return [b(0, 0, w, d, 0, 0.6), b(0, -d / 2 + 0.05, 0.26, 0.1, 0.6, 0.95)];
+    default: return [b(0, 0, w, d, 0, f.type === 'df' ? 0.95 : 0.85)];
   }
 }
 
@@ -115,6 +101,9 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
     const f = [...floors].reverse().find((q) => d.storeys[q.index].z <= z + 0.01) ?? first;
     return f.level.elev + (z - d.storeys[f.index].z);
   };
+  const set = tableSet(p.code, p.settings);
+  /** Services that a fixture must be connected to. */
+  const needs = (t: Fixture['type']): string => [...(wsfuOf(t, false, set)[0] > 0 || (t === 'heater' && p.settings.hot === 'local') ? ['cold'] : []), ...(p.settings.hot !== 'none' && wsfuOf(t, false, set)[1] > 0 ? ['hot'] : []), ...(dfuOf(t, false, set) > 0 ? ['drain'] : [])].join(' ');
   const waterZ = (f: Floor): { cold: number; hot: number } => {
     const b = f.zones.bands.find((q) => q.band === 'water');
     const w = waterDepth(p, d, f.index);
@@ -130,6 +119,12 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
     return { x: r.x, y: zone && service === 'hot' ? s.y - 0.14 - 0.13 * zone : r.y - 0.13 * zone };
   };
 
+  /** Height of the low end of the drains of a floor at a stack. */
+  const rootZ = (f: Floor, shaftId: string, service: 'drain' | 'garage' = 'drain'): number => {
+    const mine = (d.floorPipes[d.storeys[f.index].levelId] ?? []).filter((q) => q.service === service && q.shaftId === shaftId);
+    return (f.below ? f.below.zones.soffit : f.level.elev - IN_GROUND) - DRAIN_GAP - mine.reduce((m, q) => Math.max(m, pipeOd(q, 'upvc')), 0) / 2 - Math.max(0, ...falls(mine).values());
+  };
+
   for (const f of floors) {
     const st = d.storeys[f.index];
     const l = p.levels.find((q) => q.id === st.levelId)!;
@@ -138,25 +133,40 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
     const base = { disc: 'PLUMBING' as const, levelId: f.level.id };
     const netOf = (service: string, shaftId: string): string => `P-${f.level.id}-${service}-${shaftId}`;
     const wz = waterZ(f);
-    const byId = new Map(l.fixtures.map((q) => [q.id, q]));
     for (const q of l.fixtures) {
+      // with central hot water nothing is connected to a room heater
+      if (q.type === 'heater' && p.settings.hot === 'central') continue;
       const [x, y] = f.at(q.x, q.y);
       const sh = p.shafts.length ? shaftOf(q, p.shafts).id : '';
       const def = FIXTURES[q.type];
       const drain = q.type === 'fd' || q.type === 'gd' || q.type === 'rd';
-      out.push({ ...base, id: `P-${f.level.id}-fx-${q.id}`, system: q.type === 'rd' ? 'STORM' : q.type === 'gd' ? 'GARAGE-DRAIN' : 'SANITARY', cat: drain ? 'drain' : 'fixture', family: def.label, type: def.tag, parts: fixtureParts(q, x, y, elev), nets: [netOf('cold', sh), netOf('hot', sh), netOf('drain', sh), netOf('garage', ''), `P-fx-${q.id}`, ...(q.type === 'rd' ? ['P-storm'] : [])], ref: 'Typical fixture dimensions; rough-in from the approved submittal', props: { Tag: def.tag } });
+      out.push({ ...base, id: `P-${f.level.id}-fx-${q.id}`, system: q.type === 'rd' ? 'STORM' : q.type === 'gd' ? 'GARAGE-DRAIN' : 'SANITARY', cat: drain ? 'drain' : 'fixture', family: def.label, type: def.tag, parts: fixtureParts(q, x, y, elev), nets: [netOf('cold', sh), netOf('hot', sh), netOf('drain', sh), netOf('garage', ''), `P-fx-${q.id}`, ...(q.type === 'rd' ? ['P-storm'] : [])], ref: 'Typical fixture dimensions; rough-in from the approved submittal', props: { Tag: def.tag, ...(needs(q.type) ? { Needs: needs(q.type) } : {}), ...(q.type === 'heater' ? { Heater: 1 } : {}) } });
     }
     for (const service of ['cold', 'hot'] as const) {
       for (const shaftId of new Set(pipes.filter((q) => q.service === service).map((q) => q.shaftId))) {
         const mine = pipes.filter((q) => q.service === service && q.shaftId === shaftId);
         const z = wz[service];
         const edges: PipeEdge[] = mine.map((q, i) => ({ id: `${i}`, a: V(f, q.a, z), b: V(f, q.b, z), od: pipeOd(q, mat), nominalIn: q.sizeIn, label: q.label, props: { 'Flow L/s': Math.round(q.flow * 100) / 100 } }));
-        for (const q of mine) {
-          const fx = q.fixtureId ? byId.get(q.fixtureId) : undefined;
-          if (!fx) continue;
+        const valves: BimElement[] = [];
+        /** From the run under the ceiling, down in the wall, through the stop valve into the body. */
+        const connect = (fx: Fixture, q: FloorPipe, from: Point): void => {
+          const k = INLET[fx.type];
+          if (!k || edges.some((e) => e.id === `d-${fx.id}`)) return;
+          const e = { od: pipeOd(q, mat), nominalIn: q.sizeIn, label: q.label, props: { Fixture: FIXTURES[fx.type].tag } };
+          const [down, inlet] = [dropPoint(fx, service), inletPoint(fx, service)];
+          if (Math.hypot(down.x - from.x, down.y - from.y) > 0.01) edges.push({ id: `w-${fx.id}`, a: V(f, from, z), b: V(f, down, z), ...e });
+          edges.push({ id: `d-${fx.id}`, a: V(f, down, z), b: V(f, down, elev + k.z), ...e }, { id: `i-${fx.id}`, a: V(f, down, elev + k.z), b: V(f, inlet, elev + k.z), ...e });
+          if (k.body !== k.z) edges.push({ id: `u-${fx.id}`, a: V(f, inlet, elev + k.z), b: V(f, inlet, elev + k.body), ...e });
+          if (['shower', 'bath', 'mop', 'hose', 'urinal', 'wcv'].includes(fx.type)) return;
+          const side = down.x === inlet.x && down.y === inlet.y ? 0 : 1 / Math.hypot(inlet.x - down.x, inlet.y - down.y);
+          const on = (t: number): V3 => V(f, { x: down.x + (inlet.x - down.x) * side * t, y: down.y + (inlet.y - down.y) * side * t }, elev + k.z);
+          valves.push({ ...base, id: `P-${f.level.id}-${service[0]}v-${fx.id}`, system: service === 'cold' ? 'COLD-WATER' : 'HOT-WATER', cat: 'valve', family: 'Stop valve of a fixture', type: q.label, parts: [rod(on(0.085), on(0.125), e.od * 0.8)], nets: [netOf(service, shaftId), `P-fx-${fx.id}`], ref: 'IPC 606.2, shutoff valve on each fixture supply', props: { Fixture: FIXTURES[fx.type].tag } });
+        };
+        for (const fx of l.fixtures) {
+          if (service === 'hot' && fx.type === 'heater') continue;
           const at = port(fx, service);
-          if (Math.hypot(at.x - q.b.x, at.y - q.b.y) > 0.01 || edges.some((e) => e.id === `d-${fx.id}`)) continue;
-          edges.push({ id: `d-${fx.id}`, a: V(f, q.b, z), b: V(f, q.b, elev + (OUTLET[fx.type] ?? 0.6)), od: pipeOd(q, mat), nominalIn: q.sizeIn, label: q.label, props: { Fixture: FIXTURES[fx.type].tag } });
+          const q = mine.find((e) => Math.hypot(at.x - e.b.x, at.y - e.b.y) < 0.01);
+          if (q) connect(fx, q, at);
         }
         const zone = zoneOf(f.index);
         const shaft = p.shafts.find((q) => q.id === shaftId);
@@ -166,27 +176,31 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
         if (service === 'hot' && p.settings.hot === 'local') for (const h of l.fixtures.filter((q) => q.type === 'heater')) {
           const a = port(h, 'hot');
           const e = mine.find((q) => Math.hypot(q.a.x - a.x, q.a.y - a.y) < 0.01);
-          if (e) edges.push({ id: `h-${h.id}`, a: V(f, a, elev + 1.75), b: V(f, a, z), od: pipeOd(e, mat), nominalIn: e.sizeIn, label: e.label });
+          if (e) connect(h, e, a);
         }
+        out.push(...valves);
         out.push(...buildPipes(edges, { prefix: `P-${f.level.id}-${service[0]}w-${shaftId}-`, disc: 'PLUMBING', system: service === 'cold' ? 'COLD-WATER' : 'HOT-WATER', levelId: f.level.id, material: mat, nets: [netOf(service, shaftId), `P-riser-${service}`], soffit: f.zones.soffit, ...(service === 'hot' ? { ins: HOT_INS } : {}) }));
       }
     }
     // drains hang under the slab of their floor, or lie in the ground below the lowest one
-    const under = f.below ? f.below.zones.soffit : elev - 0.35;
+    const under = f.below ? f.below.zones.soffit : elev - IN_GROUND;
     for (const service of ['drain', 'garage'] as const) {
       for (const shaftId of new Set(pipes.filter((q) => q.service === service).map((q) => q.shaftId))) {
         const mine = pipes.filter((q) => q.service === service && q.shaftId === shaftId);
         const rise = falls(mine);
-        const big = mine.reduce((m, q) => Math.max(m, pipeOd(q, 'upvc')), 0);
-        const root = under - DRAIN_GAP - big / 2 - Math.max(0, ...rise.values());
+        const root = rootZ(f, shaftId, service);
         const zAt = (q: Point): number => root + (rise.get(key(q)) ?? 0);
         const edges: PipeEdge[] = mine.map((q, i) => ({ id: `${i}`, a: V(f, q.a, zAt(q.a)), b: V(f, q.b, zAt(q.b)), od: pipeOd(q, 'upvc'), nominalIn: q.sizeIn, label: q.label, props: { 'Fixture units': q.units } }));
         for (const fx of l.fixtures) {
           const at = service === 'garage' ? { x: fx.x, y: fx.y } : port(fx, 'drain');
-          const e = mine.find((q) => key(q.b) === key(at));
+          const e = mine.find((q) => Math.hypot(q.b.x - at.x, q.b.y - at.y) < 0.002);
           if (!e || (service === 'garage') !== (fx.type === 'gd')) continue;
           const trap = FIXTURES[fx.type].trapIn || e.sizeIn;
-          edges.push({ id: `d-${fx.id}`, a: V(f, at, elev - 0.02), b: V(f, at, zAt(at)), od: Math.min(pipeOd(e, 'upvc'), Math.max(0.05, trap * 0.0275)), nominalIn: trap, label: e.label, props: { Fixture: FIXTURES[fx.type].tag } });
+          const top = elev + (fx.type === 'urinal' ? 0.62 : fx.type === 'fd' || fx.type === 'gd' ? -0.05 : 0.03);
+          const w = { od: Math.min(pipeOd(e, 'upvc'), Math.max(0.05, trap * 0.0275)), nominalIn: trap, label: `Ø${Math.round(Math.min(pipeOd(e, 'upvc'), Math.max(0.05, trap * 0.0275)) * 1000)}`, props: { Fixture: FIXTURES[fx.type].tag } };
+          edges.push({ id: `d-${fx.id}`, a: V(f, e.b, top), b: V(f, e.b, zAt(e.b)), ...w });
+          // the waste of a wall fixture leaves through the wall
+          if (fx.type === 'urinal') edges.push({ id: `o-${fx.id}`, a: V(f, onFixture(fx, 0, 0.06 - 0.5 * FIXTURES.urinal.d), top), b: V(f, e.b, top), ...w });
         }
         if (service === 'garage' && (d.drainage.sumps[0] || d.drainage.interceptor)) {
           const at = d.drainage.interceptor ? trapPoint(p) : plantPoint(p, 'sump');
@@ -200,11 +214,17 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
   const sys = { disc: 'PLUMBING' as const };
   const disc: PipeEdge[] = [];
   // water risers of each pressure zone
+  /** Heights of the ends of the pieces of a riser: the branch of each storey leaves at the height of its runs. */
+  const riserHeights = (r: Riser): number[] => {
+    if (!r.segments.length) return [];
+    return [mapZ(r.segments[0].from), ...r.segments.map((g) => { const f = floors.find((q) => q.index === g.storey); return f && (d.floorPipes[d.storeys[g.storey].levelId] ?? []).some((q) => q.service === r.service) ? waterZ(f)[r.service] : mapZ(g.to); })];
+  };
   d.water.zones.forEach((z, zi) => z.risers.forEach((r) => {
     const s = p.shafts.find((q) => q.tag === r.shaftTag);
     if (!s) return;
     const at = riserAt(s.id, r.service, zi);
-    const edges = r.segments.map((g, i): PipeEdge => ({ id: `${i}`, a: V(first, at, mapZ(g.from)), b: V(first, at, mapZ(g.to)), od: pipeOd(g, mat), nominalIn: g.sizeIn, label: g.label, props: { Zone: z.tag, 'Flow L/s': Math.round(g.flow * 100) / 100 } }));
+    const h = riserHeights(r);
+    const edges = r.segments.map((g, i): PipeEdge => ({ id: `${i}`, a: V(first, at, h[i]), b: V(first, at, h[i + 1]), od: pipeOd(g, mat), nominalIn: g.sizeIn, label: g.label, props: { Source: 1, Zone: z.tag, 'Flow L/s': Math.round(g.flow * 100) / 100 } }));
     const levelNets = floors.map((f) => `P-${f.level.id}-${r.service}-${s.id}`);
     out.push(...buildPipes(edges, { prefix: `P-riser-${z.tag}-${r.service}-${s.tag}-`, ...sys, system: r.service === 'cold' ? 'COLD-WATER' : 'HOT-WATER', levelId: first.level.id, material: mat, nets: [`P-riser-${r.service}`, ...levelNets], ...(r.service === 'hot' ? { ins: HOT_INS } : {}) }));
   }));
@@ -242,7 +262,7 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
   const chamberAt = chamberPoints(p);
   const inv = (tag: string): number => zGround + (chambers.find((c) => c.tag === tag)?.invert ?? -1);
   const roof = d.storeys[last.index].use === 'roof' ? last.level.elev : last.level.elev + last.level.height;
-  const drains = d.mains.filter((m) => m.service === 'drain');
+  const drains = d.mains.filter((m) => m.service === 'drain' && !d.drainage.sumps.some((q) => q.tag === m.to));
   let run: typeof drains = [];
   const runs: (typeof drains)[] = [];
   for (const m of drains) {
@@ -261,7 +281,7 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
     const pick = { sizeIn: st.sizeIn, label: `Ø${Math.round(st.sizeIn * 25.4)}` };
     const od = pipeOd({ sizeIn: st.sizeIn, label: mine?.[0].label ?? pick.label }, 'upvc');
     const top = roof + 0.3;
-    const edges: PipeEdge[] = [{ id: 's', a: V(first, at, zb), b: V(first, at, top), od, nominalIn: st.sizeIn, label: `Ø${Math.round(od * 1000)}`, props: { Tag: st.tag, 'Fixture units': st.units } }];
+    const edges: PipeEdge[] = [{ id: 's', a: V(first, at, zb), b: V(first, at, top), od, nominalIn: st.sizeIn, label: `Ø${Math.round(od * 1000)}`, props: { Source: 1, Tag: st.tag, 'Fixture units': st.units } }];
     let z = zb;
     mine?.forEach((m, j) => { const e = z - Math.hypot(m.a.x - m.b.x, m.a.y - m.b.y) * slope; edges.push({ id: `m${j}`, a: V(ground, m.a, z), b: V(ground, m.b, e), od: pipeOd({ sizeIn: st.baseIn, label: m.label }, 'upvc'), nominalIn: st.baseIn, label: m.label, props: { To: m.to ?? '' } }); z = e; });
     const lowest = Math.min(...st.loads.map((q) => q.storey), last.index);
@@ -289,13 +309,30 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
     out.push(...buildPipes([{ id: 'n', a: V(ground, q, zi + od / 2), b: V(ground, n, zGround + c.next.invertEnd + od / 2), od, nominalIn: c.next.sizeIn, label: `Ø${Math.round(od * 1000)}`, props: { Slope: `${c.next.slope}%` } }], { prefix: `P-${c.tag}-`, ...sys, system: 'DRAINAGE', levelId: ground.level.id, material: 'upvc', nets: ['P-site'] }));
   });
   d.drainage.sumps.forEach((q, i) => {
-    const at = plantPoint(p, 'sump');
-    const [x, y] = first.at(at.x + (q.length + 0.5) * i, at.y);
+    const at = sumpPoint(p, d.drainage.sumps, i);
+    const [x, y] = first.at(at.x, at.y);
     const z0 = first.level.elev - q.depth;
     const net = ['P-stack', 'P-site', ...floors.map((f) => `P-${f.level.id}-garage-`)];
     const g = { ...sys, system: q.kind === 'garage' ? 'GARAGE-DRAIN' as const : 'DRAINAGE' as const, levelId: first.level.id, nets: net, ref: 'Drainage design, sump pit' };
     out.push({ ...g, id: `P-${q.tag}`, cat: 'chamber', family: 'Sump pit with two submersible pumps', type: `${q.length}x${q.width}x${q.depth} m`, parts: [box(x, y, q.length + 0.4, q.width + 0.4, z0 - 0.2, z0), ...([[-1, 0], [1, 0], [0, -1], [0, 1]] as const).map(([u, v]) => box(x + (u * (q.length + 0.2)) / 2, y + (v * (q.width + 0.2)) / 2, u ? 0.2 : q.length + 0.4, u ? q.width : 0.2, z0, first.level.elev))], props: { Tag: q.tag } });
     for (const s of [-1, 1]) out.push({ ...g, id: `P-${q.tag}-p${s}`, cat: 'pump', family: 'Submersible drainage pump', type: `${q.pumps.flowEach.toFixed(1)} L/s, ${q.pumps.headM.toFixed(0)} m`, parts: [rod([x + (s * q.length) / 4, y, z0], [x + (s * q.length) / 4, y, z0 + 0.5], 0.13)], props: { Tag: q.pumps.tag } });
+    if (q.kind === 'sewage') {
+      // stacks of the floors below ground, and the drain to the pit under the lowest floor
+      const flow = d.mains.filter((m) => m.to === q.tag);
+      const rise = new Map([[key(at), z0 + q.depth - q.inletDepth]]);
+      for (let n = -1; n !== rise.size; ) { n = rise.size; for (const m of flow) if (rise.has(key(m.b)) && !rise.has(key(m.a))) rise.set(key(m.a), rise.get(key(m.b))! + ((Math.abs(m.a.x - m.b.x) + Math.abs(m.a.y - m.b.y)) * SUMP_SLOPE) / 100); }
+      const edges: PipeEdge[] = flow.map((m, j) => ({ id: `${j}`, a: V(first, m.a, rise.get(key(m.a)) ?? z0), b: V(first, m.b, rise.get(key(m.b)) ?? z0), od: pipeOd({ sizeIn: m.sizeIn!, label: m.label }, 'upvc'), nominalIn: m.sizeIn!, label: m.label, props: { To: q.tag } }));
+      const heights = new Map<string, { at: Point; z: number[]; od: number; nominalIn: number; label: string }>();
+      for (const f of floors.filter((e) => d.storeys[e.index].below)) for (const r of drainRoots(d.floorPipes[d.storeys[f.index].levelId] ?? [])) {
+        const e = r.pipes.reduce((m, o) => ((o.sizeIn ?? 0) > (m.sizeIn ?? 0) ? o : m));
+        const own = heights.get(key(r.at)) ?? { at: r.at, z: [rise.get(key(r.at)) ?? z0], od: 0, nominalIn: 0, label: '' };
+        if (pipeOd(e, 'upvc') > own.od) Object.assign(own, { od: pipeOd(e, 'upvc'), nominalIn: e.sizeIn, label: e.label });
+        own.z.push(rootZ(f, r.shaftId));
+        heights.set(key(r.at), own);
+      }
+      for (const [k, h] of heights) { h.z.sort((a, b) => a - b); h.z.slice(1).forEach((t, j) => t - h.z[j] > 0.01 && edges.push({ id: `s-${k}-${j}`, a: V(first, h.at, t), b: V(first, h.at, h.z[j]), od: h.od, nominalIn: h.nominalIn, label: h.label, props: { To: q.tag } })); }
+      out.push(...buildPipes(edges, { prefix: `P-${q.tag}-in-`, ...sys, system: 'DRAINAGE', levelId: first.level.id, material: 'upvc', nets: net }));
+    }
     const mine = d.mains.filter((m) => m.service === 'pumped' && m.label.startsWith(q.tag));
     if (!mine.length) return;
     const od = pipeOd({ sizeIn: q.dischargeIn, label: '' }, 'upvc');
@@ -325,7 +362,7 @@ export function plumbingElements(p: PlumbingProject, d: PlumbingDesign, floors: 
       if (!end) continue;
       const to = service === 'return' ? { x: riserPoint(s, 'return').x, y: riserAt(s.id, 'hot', zone).y } : riserAt(s.id, service as 'cold' | 'hot', zone);
       edges.push({ id: `l-${s.id}`, a: V(f, end, z), b: V(f, { x: end.x, y: to.y }, z), ...e }, { id: `m-${s.id}`, a: V(f, { x: end.x, y: to.y }, z), b: V(f, to, z), ...e });
-      const reach = W.zones[zone].risers.filter((r) => r.shaftTag === s.tag && r.service === (service === 'return' ? 'hot' : service)).flatMap((r) => r.segments.flatMap((g) => [mapZ(g.from), mapZ(g.to)]));
+      const reach = W.zones[zone].risers.filter((r) => r.shaftTag === s.tag && r.service === (service === 'return' ? 'hot' : service)).flatMap(riserHeights);
       if (service === 'return') {
         // the return riser joins the hot riser at its far end
         const far = reach.reduce((a, q) => (Math.abs(q - z) > Math.abs(a - z) ? q : a), reach[0] ?? z);

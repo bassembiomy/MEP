@@ -8,6 +8,7 @@
  * display-only.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type Konva from 'konva'
 import { Circle, Layer, Line, Shape, Stage, Text } from 'react-konva'
 import { useShallow } from 'zustand/react/shallow'
 import { pumpRoomLevelId, useFireProjectStore } from '../../store/fireProjectStore'
@@ -250,6 +251,17 @@ export const PumpRoomCanvas: React.FC<{ fitSignal: number; hiddenLayers: Set<str
   const [hoverEdge, setHoverEdge] = useState<number | null>(null)
   const [spaceDown, setSpaceDown] = useState(false)
   const panRef = useRef<{ sx: number; sy: number; view: View } | null>(null)
+  const stageRef = useRef<Konva.Stage>(null)
+  /** A pan moves the stage itself; the view takes the place at the release, so nothing is made again on the way. */
+  const endPan = (): void => {
+    const d = panRef.current
+    panRef.current = null
+    const stage = stageRef.current
+    if (!d || !stage) return
+    const [dx, dy] = [stage.x(), stage.y()]
+    stage.position({ x: 0, y: 0 })
+    if (dx || dy) setView({ ...d.view, x: d.view.x + dx, y: d.view.y + dy })
+  }
   const [panning, setPanning] = useState(false)
   const dragRef = useRef<DragState | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -525,6 +537,7 @@ export const PumpRoomCanvas: React.FC<{ fitSignal: number; hiddenLayers: Set<str
       const r = el.getBoundingClientRect()
       const sx = e.clientX - r.left
       const sy = e.clientY - r.top
+      if (panRef.current) return
       const v = viewRef.current
       const factor = Math.exp(-e.deltaY * 0.0015)
       const zoom = Math.min(Math.max(v.zoom * factor, 1e-6), 1e6)
@@ -631,7 +644,8 @@ export const PumpRoomCanvas: React.FC<{ fitSignal: number; hiddenLayers: Set<str
     const p = local(e)
     if (panRef.current) {
       const d = panRef.current
-      setView({ ...d.view, x: d.view.x + (p.x - d.sx), y: d.view.y + (p.y - d.sy) })
+      stageRef.current?.position({ x: p.x - d.sx, y: p.y - d.sy })
+      stageRef.current?.batchDraw()
       return
     }
     const w = toWorld(p.x, p.y)
@@ -664,7 +678,7 @@ export const PumpRoomCanvas: React.FC<{ fitSignal: number; hiddenLayers: Set<str
 
   const endPointer = (): void => {
     if (panRef.current) {
-      panRef.current = null
+      endPan()
       setPanning(false)
     }
     const dg = dragRef.current
@@ -884,7 +898,7 @@ export const PumpRoomCanvas: React.FC<{ fitSignal: number; hiddenLayers: Set<str
         className="relative w-full h-[60vh] min-h-[380px] bg-[#0c0c0c] border border-neutral-800 rounded-2xl overflow-hidden outline-none focus:border-neutral-600"
       >
         {ready && (
-          <Stage width={size.width} height={size.height} listening={false}>
+          <Stage ref={stageRef} width={size.width} height={size.height} listening={false}>
             <Layer listening={false} x={view.x} y={view.y} scaleX={view.zoom} scaleY={-view.zoom}>
               <DrawingShapes
                 drawing={drawing}

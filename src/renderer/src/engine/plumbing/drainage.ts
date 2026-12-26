@@ -1,9 +1,9 @@
 /** Building drainage: stacks and vents, storm water, garage drainage, sump pits and the outside chambers. */
 import { FIXTURES, buildingDrainIn, demandGpm, minSlope, stackIn, tableSet, ventIn } from './codes';
 import { centroid, choiceOf, roomPoints } from './plantRoom';
-import { levelLoads, shaftsOf } from './floors';
+import { drainRoots, levelLoads, rootDepth, shaftOf, shaftsOf } from './floors';
 import { GPM, drainIdMm, drainVelocity, pumpSet } from './pipes';
-import type { Chamber, DrainageDesign, PlumbingProject, Point, RainLeader, Stack, Storey, SumpPit } from './plTypes';
+import type { Chamber, DrainageDesign, FloorPipe, PlumbingProject, Point, RainLeader, Stack, Storey, SumpPit } from './plTypes';
 
 /** Vertical leader running one third full (Dawson and Hunter), L/s. */
 const leaderFlow = (sizeIn: number): number => 27.8 * (1 / 3) ** (5 / 3) * (drainIdMm(sizeIn) / 25.4) ** (8 / 3) * GPM;
@@ -39,6 +39,11 @@ export function plantPoint(p: PlumbingProject, k: 'groundTank' | 'roofTank' | 's
   return k === 'groundTank' ? { x: Math.min(b.x0 + 5, (b.x0 + b.x1) / 2), y: Math.max(b.y1 - 6, (b.y0 + b.y1) / 2) } : { x: b.x1 - 2, y: b.y1 - 2 };
 }
 
+/** The pits stand side by side, the first one at the chosen place. */
+export function sumpPoint(p: PlumbingProject, sumps: readonly Pick<SumpPit, 'width'>[], i: number): Point {
+  const at = plantPoint(p, 'sump');
+  return { x: Math.round((at.x - sumps.slice(0, i).reduce((a, q, k) => a + (q.width + sumps[k + 1].width) / 2 + 0.6, 0)) * 1000) / 1000, y: at.y };
+}
 /** Sand trap of the garage drains, and the oil interceptor behind it on the way to the sump. */
 export function trapPoint(p: PlumbingProject): Point {
   const s = plantPoint(p, 'sump');
@@ -142,8 +147,8 @@ export function insertChamber(p: PlumbingProject, q: Point & { id: string }): (P
 
 const chamberSize = (depth: number): string => (depth <= 0.9 ? '600 x 600' : depth <= 1.2 ? '800 x 800' : depth <= 1.8 ? '1000 x 1000' : 'Ø1200 MANHOLE');
 
-function sump(tag: string, kind: SumpPit['kind'], inflow: number, floorZ: number, siteZ: number, minIn: number): SumpPit {
-  const inletDepth = kind === 'garage' ? 0.9 : 0.8;
+function sump(tag: string, kind: SumpPit['kind'], inflow: number, floorZ: number, siteZ: number, minIn: number, inlet = 0): SumpPit {
+  const inletDepth = Math.max(kind === 'garage' ? 0.9 : 0.8, Math.ceil(inlet * 20) / 20);
   const q = Math.max(1.25 * inflow, minIn === 2 ? 21 * GPM : 46 * GPM);
   // one pump, at most 10 starts an hour, and no less than three minutes of inflow
   const effectiveL = Math.max((3600 * q) / (4 * 10), inflow * 180);
@@ -159,7 +164,15 @@ function sump(tag: string, kind: SumpPit['kind'], inflow: number, floorZ: number
   return { tag, kind, inflow, effectiveL, length: width, width, depth, inletDepth, pumps: pumpSet(`${tag}-P`, kind === 'garage' ? 'Garage drainage' : 'Sewage ejector', q, lift + friction + 1, { duty: 1 }), dischargeIn: size, dischargeVelocity: v, floorZ };
 }
 
-export function designDrainage(p: PlumbingProject, storeys: Storey[]): DrainageDesign {
+/** Drains of the lowest floor to the sewage sump: 1 % fall from the low end of each tree. */
+export const SUMP_SLOPE = 1;
+function lowestInlet(p: PlumbingProject, pipes: readonly FloorPipe[], sumps: readonly SumpPit[]): number {
+  if (!p.shafts.length) return 0;
+  const at = sumpPoint(p, [...sumps, { width: 1.5 }], sumps.length);
+  return Math.max(0, ...drainRoots(pipes).map((q) => rootDepth(q.pipes) + 0.1 + ((Math.abs(q.at.x - at.x) + Math.abs(q.at.y - at.y) + 2) * SUMP_SLOPE) / 100));
+}
+
+export function designDrainage(p: PlumbingProject, storeys: Storey[], pipes: Record<string, FloorPipe[]> = {}): DrainageDesign {
   const s = p.settings;
   const set = tableSet(p.code, s);
   const levelOf = new Map(p.levels.map((l) => [l.id, l]));
@@ -223,7 +236,7 @@ export function designDrainage(p: PlumbingProject, storeys: Storey[]): DrainageD
   const lowUnits = below.reduce((a, q) => a + [...loads.get(q.levelId)!.values()].reduce((b, l) => b + l.dfu, 0), 0);
   if (lowUnits > 0) {
     const wc = below.some((q) => [...loads.get(q.levelId)!.values()].some((l) => l.hasWc));
-    sumps.push(sump('SE-1', 'sewage', demandGpm(lowUnits, false) * GPM, lowest, s.siteLevel, wc ? 3 : 2));
+    sumps.push(sump('SE-1', 'sewage', demandGpm(lowUnits, false) * GPM, lowest, s.siteLevel, wc ? 3 : 2, lowestInlet(p, pipes[p.levels[0].id] ?? [], sumps)));
   }
 
   // ── chambers ──
@@ -245,6 +258,13 @@ export function designDrainage(p: PlumbingProject, storeys: Storey[]): DrainageD
       // the farthest stack leaves the building about 0.4 m below the ground floor
       const far = p.shafts.length ? Math.min(...shafts.map((q) => Math.hypot(q.x - c.x, q.y - c.y))) : 5;
       invert = Math.min(invert, -0.4 - (far * s.sewerSlope) / 100);
+      // and low enough for the longest branch under the ground floor
+      const floor = above.length ? pipes[above[0].levelId] ?? [] : [];
+      for (const q of p.shafts.length ? drainRoots(floor) : []) {
+        const e = run[near(shaftOf({ ...q.at, shaftId: q.shaftId }, shafts))];
+        const way = Math.abs(e.x - q.at.x) + Math.abs(e.y - q.at.y) + 2;
+        invert = Math.min(invert, Math.round((-rootDepth(q.pipes) - 0.15 - (way * s.sewerSlope) / 100) * 1000) / 1000);
+      }
     }
     const to = run[i + 1] ?? sewer;
     const length = Math.hypot(to.x - c.x, to.y - c.y);

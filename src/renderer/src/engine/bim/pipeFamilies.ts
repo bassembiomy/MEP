@@ -79,6 +79,27 @@ const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const go = (p: V3, d: V3, t: number): V3 => [p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t];
 const mm = (v: number): number => Math.round(v * 1000);
 
+/** A pipe that ends on the side of another one needs a tee there: the other pipe is cut at that point. */
+function withTees(list: PipeEdge[]): PipeEdge[] {
+  const ends = list.flatMap((e) => [e.a, e.b]).sort((p, q) => p[0] - q[0]);
+  const from = (x: number): number => { let [lo, hi] = [0, ends.length]; while (lo < hi) { const m = (lo + hi) >> 1; if (ends[m][0] < x) lo = m + 1; else hi = m; } return lo; };
+  return list.flatMap((e) => {
+    const l = dist3(e.a, e.b);
+    if (l < 0.02) return [e];
+    const cuts: number[] = [];
+    const [x1, y0, y1, z0, z1] = [Math.max(e.a[0], e.b[0]) + 0.003, Math.min(e.a[1], e.b[1]) - 0.003, Math.max(e.a[1], e.b[1]) + 0.003, Math.min(e.a[2], e.b[2]) - 0.003, Math.max(e.a[2], e.b[2]) + 0.003];
+    for (let i = from(Math.min(e.a[0], e.b[0]) - 0.003); i < ends.length && ends[i][0] <= x1; i++) {
+      const p = ends[i];
+      if (p[1] < y0 || p[1] > y1 || p[2] < z0 || p[2] > z1) continue;
+      const t = ((p[0] - e.a[0]) * (e.b[0] - e.a[0]) + (p[1] - e.a[1]) * (e.b[1] - e.a[1]) + (p[2] - e.a[2]) * (e.b[2] - e.a[2])) / (l * l);
+      if (t * l > 0.008 && (1 - t) * l > 0.008 && dist3(lerp(e.a, e.b, t), p) < 0.003) cuts.push(t);
+    }
+    if (!cuts.length) return [e];
+    const all = [0, ...cuts.sort((p, q) => p - q).filter((t, i, k) => !i || (t - k[i - 1]) * l > 0.008), 1];
+    return all.slice(1).map((t, i) => ({ ...e, id: i ? `${e.id}~t${i}` : e.id, a: i ? lerp(e.a, e.b, all[i]) : e.a, b: t === 1 ? e.b : lerp(e.a, e.b, t) }));
+  });
+}
+
 export function buildPipes(input: readonly PipeEdge[], o: PipeOptions): BimElement[] {
   const out: BimElement[] = [];
   const nodes: V3[] = [];
@@ -94,7 +115,7 @@ export function buildPipes(input: readonly PipeEdge[], o: PipeOptions): BimEleme
   };
   type E = PipeEdge & { n: [number, number]; cut: [number, number]; len: number };
   const edges: E[] = [];
-  for (const e of input.flatMap((q) => stepped(q, o.prefix))) {
+  for (const e of withTees(input.flatMap((q) => stepped(q, o.prefix)))) {
     const n: [number, number] = [node(e.a), node(e.b)];
     if (n[0] === n[1]) continue;
     const [a, b] = [nodes[n[0]], nodes[n[1]]];

@@ -20,6 +20,8 @@ interface Props {
   onSelect: (e: BimElement | null) => void
 }
 interface Group { system: SystemId; levelId: string; support: boolean; mesh: THREE.Mesh; lines: THREE.LineSegments; owner: Uint32Array; from: Uint32Array }
+/** Triangles above which the edges are left out during a move. */
+const HEAVY = 150_000
 interface Scene { renderer: THREE.WebGLRenderer; camera: THREE.PerspectiveCamera; nav: Navigation; scene: THREE.Scene; root: THREE.Group; marks: THREE.Group; groups: Group[]; center: V3; /** Building the view was fitted to. */ of: string; draw: () => void; /** Everything that is shown. */ ball: THREE.Sphere }
 
 function buffers(q: Solids): { solid: THREE.BufferGeometry; edges: THREE.BufferGeometry } {
@@ -47,7 +49,7 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
   useEffect(() => {
     const el = host.current!
     let renderer: THREE.WebGLRenderer
-    try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }) } catch { setFailed(true); return }
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' }) } catch { setFailed(true); return }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
     renderer.setClearColor(0xf4f6f9)
     el.appendChild(renderer.domElement)
@@ -63,11 +65,20 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
     scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa3b2, 1.5), sun, back, root, marks)
     let asked = 0
     const draw = (): void => { if (!asked) asked = requestAnimationFrame(() => { asked = 0; renderer.render(scene, camera) }) }
+    // a large model leaves out the edges while it moves and gets them back at rest
+    let rest = 0
+    const moving = (): void => {
+      const all = view.current?.groups ?? []
+      if (all.reduce((n, g) => n + g.mesh.geometry.getAttribute('position').count / 3, 0) < HEAVY) return
+      for (const g of all) g.lines.visible = false
+      clearTimeout(rest)
+      rest = window.setTimeout(() => { for (const g of view.current?.groups ?? []) g.lines.visible = g.mesh.visible; draw() }, 220)
+    }
     const shown = (): Group[] => view.current?.groups.filter((g) => g.mesh.visible && g.system !== 'SLAB' && g.system !== 'WALL') ?? []
     const ray = new THREE.Raycaster()
     const ball = new THREE.Sphere()
     const nav = new Navigation({
-      camera, element: renderer.domElement, changed: () => { limits(); draw() },
+      camera, element: renderer.domElement, changed: () => { limits(); moving(); draw() },
       hit: (line) => { ray.ray.copy(line); return ray.intersectObjects(shown().map((g) => g.mesh), false)[0]?.point ?? null },
       bounds: () => view.current?.ball ?? ball
     })
@@ -101,7 +112,7 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
-    return () => { cancelAnimationFrame(asked); size.disconnect(); nav.dispose(); clear(root); clear(marks); renderer.dispose(); renderer.domElement.remove(); view.current = null }
+    return () => { clearTimeout(rest); cancelAnimationFrame(asked); size.disconnect(); nav.dispose(); clear(root); clear(marks); renderer.dispose(); renderer.domElement.remove(); view.current = null }
   }, [])
 
   const fit = (v: ViewName): void => {

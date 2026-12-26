@@ -5,9 +5,9 @@ import type { DuctPiece } from '../ducts/ductGeometry';
 import { CONDENSER, ductWidthMm, refrigerantRoute, terminalWidthMm, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from '../hvacDrawing/components';
 import { catalogOf } from '../hvacDrawing/hvacData';
 import { isReturn, outdoorTags, outdoorUnitsOf, terminalMarks, terminalsOf, unitTags, unitsOf } from '../hvacDrawing/tags';
-import { type Band, type BimElement, type LevelZones, type ModelNote, type Part, type V2, type V3, box, lerp, rod } from './bimTypes';
+import { type Band, type BimElement, type LevelZones, type ModelNote, type Part, type V2, type V3, box, lerp, rectPts, rod } from './bimTypes';
 import { PlacedParts } from './clash';
-import { convexPieces, overlap2, polyDist } from './geom2';
+import { convexPieces, overlap2, pointIn, polyDist } from './geom2';
 import { CONDENSATE_FALL, type CondensateDesign, condensateSize } from '../hvacCondensate';
 import { type PipeEdge, buildPipes } from './pipeFamilies';
 
@@ -77,6 +77,18 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
     const big = z.systemType === 'packaged' || z.systemType === 'ahu';
     const geo = zoneDuctGeometry(z, project, world(at));
     const terminals = terminalsOf(z).map((t) => ({ t, p: at(t.x, t.y), half: terminalWidthMm(t.size) / 2000, ret: isReturn(t) }));
+    /** Nearest duct of a service: the point just inside it, the height of its axis and its depth. */
+    const collar = (svc: 'supply' | 'return', p: V2, reach = 1.5): { at: V2; z: number; h: number } | null => {
+      let best: { at: V2; z: number; h: number; d: number } | null = null;
+      const b = band(svc);
+      for (const q of geo.pieces) {
+        if (q.service !== svc || q.kind === 'flex' || q.kind === 'spigot' || q.outline.length < 3) continue;
+        const h = q.heightMm / 1000;
+        const { at: e, d } = pointIn(p, m2(q.outline), 0.06);
+        if (!best || d < best.d) best = { d, z: b.z + b.depth / 2 - DUCT_INS - h / 2, h, at: e };
+      }
+      return best && best.d <= reach ? best : null;
+    };
     // units first: ducts have to meet them
     const units = unitsOf(z);
     const S = band('supply');
@@ -95,7 +107,7 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
       const parts: Part[] = [box(x, y, w, d, zu - h / 2, zu + h / 2, turn)];
       if (z.systemType === 'cassette') parts.push(box(x, y, w + 0.1, d + 0.1, ceiling - 0.03, ceiling, turn));
       if (big) parts.push(box(x, y, w + 0.2, d + 0.2, zu - h / 2 - (roofUnit ? 0.3 : 0.1), zu - h / 2, turn));
-      if (hung) for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      if (hung || z.systemType === 'cassette') for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
         const a = (turn * Math.PI) / 180;
         const [ux, uy] = [(sx * (w + 0.05)) / 2, (sy * d) / 2.6];
         const q: V2 = [x + ux * Math.cos(a) - uy * Math.sin(a), y + ux * Math.sin(a) + uy * Math.cos(a)];
@@ -109,6 +121,13 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
       if (big) {
         // ducts drop to the unit, supply and return beside each other
         const a = (turn * Math.PI) / 180;
+        /** From the foot of the vertical duct to the duct on the floor, where that one starts beside it. */
+        const foot = (svc: 'supply' | 'return', p: V2, dw: number): Part[] => {
+          const to = collar(svc, p, 4);
+          if (!to || Math.hypot(to.at[0] - p[0], to.at[1] - p[1]) < 0.05) return [];
+          const [ux, uy] = [to.at[0] - p[0], to.at[1] - p[1]];
+          return [box((p[0] + to.at[0]) / 2, (p[1] + to.at[1]) / 2, Math.hypot(ux, uy), Math.min(dw, 0.5), to.z - to.h / 2, to.z + to.h / 2, (Math.atan2(uy, ux) * 180) / Math.PI)];
+        };
         for (const [side, svc] of [[-1, 'supply'], [1, 'return']] as const) {
           const main = z.ducts.filter((q) => (q.type === 'return') === (svc === 'return')).sort((p, q) => q.cfm - p.cfm)[0];
           if (!main) continue;
@@ -116,7 +135,7 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
           const [dw, dh] = [ductWidthMm(main) / 1000, main.shape === 'round' ? ductWidthMm(main) / 1000 : (main.heightIn * 25) / 1000];
           const off = side * Math.min(w / 4, dw / 2 + 0.1);
           const [zl, zh] = zu > b.z ? [b.z - dh / 2, zu - h / 2] : [zu + h / 2, b.z + dh / 2];
-          if (zh - zl > 0.05) out.push({ ...base, id: `${net}-u${i}-${svc}`, system: svc === 'supply' ? 'SUPPLY' : 'RETURN', cat: 'duct', family: `Vertical ${svc} duct to the unit`, type: `${Math.round(dw * 1000)}x${Math.round(dh * 1000)}`, parts: [box(x + off * Math.cos(a), y + off * Math.sin(a), dw, dh, zl, zh, turn)], ins: DUCT_INS, nets: [net], ref: SMACNA, props: { Tag: tag, ...room } });
+          if (zh - zl > 0.05) out.push({ ...base, id: `${net}-u${i}-${svc}`, system: svc === 'supply' ? 'SUPPLY' : 'RETURN', cat: 'duct', family: `Vertical ${svc} duct to the unit`, type: `${Math.round(dw * 1000)}x${Math.round(dh * 1000)}`, parts: [box(x + off * Math.cos(a), y + off * Math.sin(a), dw, dh, zl, zh, turn), ...foot(svc, [x + off * Math.cos(a), y + off * Math.sin(a)], dw)], ins: DUCT_INS, nets: [net], ref: SMACNA, props: { Tag: tag, ...room } });
         }
       }
     });
@@ -203,6 +222,28 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
         }
       }
     });
+    // a duct that starts beside a hung unit at another height gets a plenum box
+    if (hung) units.forEach((u, i) => {
+      const [x, y] = at(u.x, u.y);
+      const w = shape.w / 1000;
+      const body = rectPts(x, y, w, w * shape.ratio, unitTurn(z, u));
+      for (const svc of ['supply', 'return'] as const) {
+        const mine = geo.pieces.filter((q) => q.service === svc && q.kind !== 'flex' && q.outline.length > 2);
+        const gap = (q: (typeof mine)[number]): number => Math.min(...m2(q.outline).map((v) => polyDist(v, body)));
+        if (!mine.length || mine.some((q) => q.kind === 'connector' && gap(q) < 0.05)) continue;
+        const q = mine.reduce((m, e) => (gap(e) < gap(m) ? e : m));
+        if (gap(q) > 0.6) continue;
+        const b = band(svc);
+        const top = b.z + b.depth / 2 - DUCT_INS;
+        const o = m2(q.outline);
+        const c: V2 = [o.reduce((s, v) => s + v[0], 0) / o.length, o.reduce((s, v) => s + v[1], 0) / o.length];
+        const from = pointIn(c, body, 0.02).at;
+        const to = pointIn(from, o, 0.1).at;
+        const l = Math.hypot(to[0] - from[0], to[1] - from[1]);
+        if (l < 0.01) continue;
+        out.push({ ...base, id: `${net}-u${i}-${svc}-box`, system: svc === 'supply' ? 'SUPPLY' : 'RETURN', cat: 'duct-fitting', family: `${svc === 'supply' ? 'Supply' : 'Return'} plenum box with flexible connector`, type: size(q), parts: [box((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, l, Math.min(q.widthMm / 1000, 0.6), Math.min(top - q.heightMm / 1000, zu - h / 2 + 0.03), Math.max(top, zu + h / 2 - 0.03), (Math.atan2(to[1] - from[1], to[0] - from[0]) * 180) / Math.PI)], ins: DUCT_INS, nets: [net], ref: SMACNA, props: room });
+      }
+    });
     geo.dampers.forEach((q, i) => {
       const b = band(z.ducts.find((d) => d.id === q.ductId)?.type === 'return' ? 'return' : 'supply');
       const top = b.z + b.depth / 2 - DUCT_INS;
@@ -222,6 +263,15 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
       const main = z.ducts.filter((d) => (d.type === 'return') === ret).reduce((a, d) => Math.min(a, d.heightIn * 0.025), 1);
       const bottom = b.z + b.depth / 2 - DUCT_INS - main;
       if (!flexed.has(t.id) && over && bottom > ceiling + 0.2) parts.push(box(p[0], p[1], n * 0.9, n * 0.9, ceiling + 0.2, bottom + 0.02));
+      const link = flexed.has(t.id) ? null : collar(svc, p);
+      if (link) {
+        // a short collar from the plenum box to the side or the bottom of the duct
+        const r = Math.min(n / 2 - 0.01, link.h / 2 - 0.01, 0.125);
+        const zc = link.z;
+        if (zc - r > ceiling + 0.2) parts.push(box(p[0], p[1], n * 0.9, n * 0.9, ceiling + 0.2, zc + r));
+        else if (zc + r < ceiling) parts.push(box(p[0], p[1], n * 0.9, n * 0.9, zc - r, ceiling));
+        parts.push(rod([p[0], p[1], zc], [link.at[0], link.at[1], zc], r));
+      }
       out.push({ ...base, id: `${net}-t-${t.id}`, system: ret ? 'RETURN' : 'SUPPLY', cat: 'air-terminal', family: ret ? 'Return air grille with plenum box' : 'Ceiling diffuser with plenum box', type: t.size.replace(/"/g, ' in'), parts, nets: [net], ref: 'ASHRAE Fundamentals, space air diffusion; plenum box confirm with the maker', props: { Mark: marks.get(t.id) ?? '', 'Flow cfm': Math.round(t.cfm), Connection: flexed.has(t.id) ? 'Flexible duct' : over ? 'Direct on duct' : 'Open to the ceiling void', ...room } });
     }
     // outdoor units and their line sets
@@ -313,8 +363,18 @@ function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top
   const V = (p: { x: number; y: number }, z: number): V3 => { const [x, y] = at(p.x, p.y); return [x, y, z]; };
   const edges: PipeEdge[] = mine!.pipes.map((q, i) => ({ id: `${i}`, a: V(q.a, root + q.toA * CONDENSATE_FALL), b: V(q.b, root + q.toB * CONDENSATE_FALL), od: q.mm / 1000, nominalIn: q.sizeIn, label: `Ø${q.mm}`, props: { Slope: '1 %', 'Load tons': Math.round(q.tons * 10) / 10 } }));
   mine!.drops.forEach((q, i) => {
-    const z = root + q.run * CONDENSATE_FALL;
+    const spot = V(q.at, 0);
+    const meets = edges.slice(0, mine!.pipes.length).flatMap((p) => [p.a, p.b]).find((v) => Math.hypot(v[0] - spot[0], v[1] - spot[1]) < 0.005);
+    const z = meets?.[2] ?? root + q.run * CONDENSATE_FALL;
     if (Math.abs(portZ(q.zoneId) - z) > 0.03) edges.push({ id: `u${i}`, a: V(q.at, portZ(q.zoneId)), b: V(q.at, z), od: condensateSize(q.tons).mm / 1000, nominalIn: 0.75, label: `Ø${condensateSize(q.tons).mm}`, props: { Lift: q.lift === 'gravity' && z > portZ(q.zoneId) + 0.03 ? 'drain pump' : q.lift } });
+  });
+  // from the drain point beside the unit into its drain pan
+  mine!.drops.forEach((q, i) => {
+    const spot = V(q.at, 0);
+    const hit = others.filter((u) => u.cat === 'unit' && u.nets.includes(`H-${q.zoneId}-cd`)).flatMap((u) => (u.parts[0].k === 'prism' ? [pointIn([spot[0], spot[1]], u.parts[0].pts, 0.03)] : [])).sort((m, n) => m.d - n.d)[0];
+    const own = edges.find((k) => k.id === `u${i}`);
+    const z = own ? own.a[2] : edges.flatMap((k) => [k.a, k.b]).find((v) => Math.hypot(v[0] - spot[0], v[1] - spot[1]) < 0.005)?.[2];
+    if (hit && z !== undefined && hit.d > 0.005 && hit.d < 0.8) edges.push({ id: `c${i}`, a: [...hit.at, z], b: V(q.at, z), od: condensateSize(q.tons).mm / 1000, nominalIn: 0.75, label: `Ø${condensateSize(q.tons).mm}` });
   });
   const e = { od, nominalIn: d.sizeIn, label: `Ø${d.mm}`, props: { Tag: 'CDR-1' } };
   const foot = c.below ?? floor.elev + 0.1;
@@ -328,7 +388,7 @@ function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top
   function touch(id: string): string[] {
     const i = id.slice(`H-cds-${l.id}-`.length).split(/[-~]/)[0];
     const e = edges.find((q) => q.id === i);
-    return e ? mine!.drops.filter((q) => { const [x, y] = at(q.at.x, q.at.y); return [e.a, e.b].some((v) => Math.hypot(v[0] - x, v[1] - y) < 0.02); }).map((q) => `H-${q.zoneId}-cd`) : [];
+    return e ? mine!.drops.filter((q) => { const [x, y] = at(q.at.x, q.at.y); return [e.a, e.b].some((v) => Math.hypot(v[0] - x, v[1] - y) < 0.02); }).flatMap((q) => [`H-${q.zoneId}-cd`, ...(i.startsWith('c') ? [`H-${q.zoneId}`] : [])]) : [];
   }
   function build(list: PipeEdge[]): BimElement[] {
     return buildPipes(list, { prefix: `H-cds-${l.id}-`, disc: 'HVAC', system: 'CONDENSATE', levelId: floor.id, material: 'upvc', nets: ['H-cds'], soffit: zones.soffit }).map((q) => ({ ...q, nets: [...q.nets, ...touch(q.id)], ref: q.cat === 'support' ? q.ref : 'IMC 307.2 and Table 307.2.2; insulate against sweating' }));

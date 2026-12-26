@@ -5,7 +5,8 @@ import { plantLayout } from '../chilledWater/plantLayout';
 import { mmPerPixel } from '../hvacDrawing/components';
 import type { HvacLevel } from '../hvacProject/hvacProjectFile';
 import { designGarage, designStair, fanPlaces } from '../smoke/smokeControl';
-import { type BimElement, type Part, type V2, type V3, box, boundsOf, rod } from './bimTypes';
+import { type BimElement, type Part, type V2, type V3, box, boundsOf, dist3, lerp, rod } from './bimTypes';
+import { pointIn } from './geom2';
 import { PlacedParts } from './clash';
 import { unitHeight } from './fromHvac';
 import type { ChwRoute } from './bimLevels';
@@ -67,6 +68,8 @@ export function chwLevelElements(l: HvacLevel, d: ChwDesign, others: readonly Bi
       const [ux, uy] = at(u.at.x, u.at.y);
       const [sx, sy] = side(u.at);
       steps(`v${i}`, [[ux + o + sx, uy + o + sy, to], turn ? [ux + o + sx, uy + o, to] : [ux + o, uy + o + sy, to], [ux + o, uy + o, to]], dn, props, net);
+      const coil = others.filter((e) => e.cat === 'unit' && e.nets.includes(`H-${u.zoneId}-cd`)).flatMap((e) => (e.parts[0].k === 'prism' ? [pointIn([ux + o, uy + o], e.parts[0].pts, 0.03)] : [])).sort((p, q) => p.d - q.d)[0];
+      if (coil && coil.d > 0.005 && coil.d < 0.8) { edges.push(edge(`c${i}`, [ux + o, uy + o, to], [...coil.at, to], dn, props)); nets.set(`c${i}`, net); }
     });
     const [sx, sy] = side(d.riser);
     steps('link', [[rx + o, ry + o, h], [rx + o + sx, ry + o, h], [rx + o + sx, ry + o + sy, h]], main, { Line: line }, []);
@@ -137,10 +140,10 @@ export function chwPlantElements(d: ChwDesign, project: ProjectMetadata, levels:
   for (const b of [...lay.chillers, ...lay.pumps]) {
     const [x, y] = P(b.x, b.y);
     const ch = b.tag.startsWith('CH-');
-    out.push({ ...common, ...((ch ? d.settings.chillerSize : d.settings.pumpSize) ? entered : {}), id: `H-chp-${b.tag}`, system: 'HVAC-EQUIPMENT', cat: ch ? 'outdoor-unit' : 'pump', family: ch ? 'Air cooled chiller on plinth' : 'Chilled water pump on inertia base', type: ch ? `${d.chillerKw} kW` : `${d.pumps.flow.toFixed(1)} L/s, ${d.pumps.headM.toFixed(0)} m`, parts: [box(x, y, b.w, b.d, base + 0.15, base + b.h), box(x, y, b.w + 0.2, b.d + 0.2, base + 0.02, base + 0.15)], props: { Tag: b.tag, ...(ch ? {} : { 'Motor kW': d.pumps.motorKw }) } });
+    out.push({ ...common, ...((ch ? d.settings.chillerSize : d.settings.pumpSize) ? entered : {}), id: `H-chp-${b.tag}`, system: 'HVAC-EQUIPMENT', cat: ch ? 'outdoor-unit' : 'pump', family: ch ? 'Air cooled chiller on plinth' : 'Chilled water pump on inertia base', type: ch ? `${d.chillerKw} kW` : `${d.pumps.flow.toFixed(1)} L/s, ${d.pumps.headM.toFixed(0)} m`, parts: [box(x, y, b.w, b.d, base + 0.15, base + b.h), box(x, y, b.w + 0.2, b.d + 0.2, base, base + 0.15)], props: { Tag: b.tag, ...(ch ? {} : { 'Motor kW': d.pumps.motorKw }) } });
   }
   const [tx, ty] = P(lay.tank.x, lay.tank.y);
-  out.push({ ...common, id: 'H-chp-ET-1', system: 'HVAC-EQUIPMENT', cat: 'tank', family: 'Diaphragm expansion tank', type: `${d.expansion.tankL} L`, parts: [rod([tx, ty, base + 0.05], [tx, ty, base + 0.4], 0.25)], props: { Tag: 'ET-1' } });
+  out.push({ ...common, id: 'H-chp-ET-1', system: 'HVAC-EQUIPMENT', cat: 'tank', family: 'Diaphragm expansion tank', type: `${d.expansion.tankL} L`, parts: [rod([tx, ty, base], [tx, ty, base + 0.05], 0.15), rod([tx, ty, base + 0.05], [tx, ty, base + 0.4], 0.25)], props: { Tag: 'ET-1' } });
   const eachDn = pipeFor(d.pumps.flow / 1000).dn;
   const riserAt = at(d.riser.x, d.riser.y);
   const [ex] = P(lay.entry, 0);
@@ -169,6 +172,18 @@ export function chwPlantElements(d: ChwDesign, project: ProjectMetadata, levels:
     }
     out.push(...buildPipes(edges, { prefix: `H-chp-${service}-`, disc: 'HVAC', system: 'CHILLED-WATER', levelId, material: 'steel', nets: ['H-chw'], ins }).map((e) => ({ ...e, ref: REF })));
   });
+  // the expansion tank is connected to the return pipe, on the suction side of the pumps
+  const top: V3 = [tx, ty, base + 0.4];
+  let near: V3 | null = null;
+  for (const e of out) if (e.cat === 'pipe' && e.id.startsWith('H-chp-return-p')) for (const q of e.parts) if (q.k === 'rod') {
+    const l2 = (q.b[0] - q.a[0]) ** 2 + (q.b[1] - q.a[1]) ** 2 || 1;
+    const c = lerp(q.a, q.b, Math.min(1, Math.max(0, ((tx - q.a[0]) * (q.b[0] - q.a[0]) + (ty - q.a[1]) * (q.b[1] - q.a[1])) / l2)));
+    if (!near || dist3(c, top) < dist3(near, top)) near = c;
+  }
+  if (near) {
+    const up: V3 = [tx, ty, near[2]];
+    out.push({ ...common, id: 'H-chp-ET-1-line', system: 'CHILLED-WATER', cat: 'pipe', family: 'Steel pipe', type: 'DN25', parts: [rod(top, up, 0.017), ...(dist3(up, near) > 0.01 ? [rod(up, near, 0.017)] : [])], props: { Line: 'expansion tank' } });
+  }
   return out;
 }
 
