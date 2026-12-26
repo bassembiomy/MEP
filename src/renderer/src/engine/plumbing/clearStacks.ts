@@ -1,6 +1,6 @@
 /** Stacks, risers and rain leaders run through every floor: none of them may pass through a fixture. */
 import { FIXTURES } from './codes';
-import { WASTE_BESIDE, riserPoint } from './floors';
+import { WASTE_BESIDE, dropPoint, riserPoint } from './floors';
 import type { Fixture, PlumbingProject, Point, Shaft } from './plTypes';
 
 /** Half of a stack with its hubs, and the room to work on it, m. */
@@ -18,7 +18,7 @@ export function toFixture(f: Fixture, q: Point): number {
 const DRAINS = new Set(['fd', 'rd', 'gd']);
 /** The first fixture that a vertical pipe at one of these points runs through. */
 export function inTheWay(p: PlumbingProject, points: readonly Point[], clear = PIPE): { fixture: Fixture; level: string } | null {
-  for (const l of p.levels) for (const f of l.fixtures) if (!(l.use === 'roof' && f.type === 'rd') && points.some((q) => toFixture(f, q) < (DRAINS.has(f.type) ? clear + 0.05 : clear))) return { fixture: f, level: l.name };
+  for (const l of p.levels) for (const f of l.fixtures) if (!(l.use === 'roof' && f.type === 'rd') && points.some((q) => toFixture(f, q) < (DRAINS.has(f.type) ? clear + 0.05 : clear) || (!DRAINS.has(f.type) && (['cold', 'hot'] as const).some((v) => { const t = dropPoint(f, v); return Math.hypot(t.x - q.x, t.y - q.y) < clear + 0.02; })))) return { fixture: f, level: l.name };
   return null;
 }
 

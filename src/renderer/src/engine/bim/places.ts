@@ -2,12 +2,13 @@
 import type { BimSettings, BimSources } from './bimLevels';
 import { type BimElement, type BimModel, type Part, type V2, boundsOf } from './bimTypes';
 import { buildBimModel, placer } from './buildModel';
-import { type HeadJob, headJob, settled, withHeadsMoved } from './moveHeads';
+import { type HeadJob, headJob, settled, withHeadsMoved, withStandpipeMoved } from './moveHeads';
 import { type Clash, PlacedParts, findClashes } from './clash';
 import { inside } from './routeTree';
 import { mmPerPixel } from '../hvacDrawing/components';
 import { outdoorUnitsOf } from '../hvacDrawing/tags';
-import { plantPoint } from '../plumbing/drainage';
+import { inTheWay } from '../plumbing/clearStacks';
+import { buildingBox, plantPoint } from '../plumbing/drainage';
 import { designChilledWater } from '../chilledWater/chwDesign';
 import { designPlumbing } from '../plumbing/design';
 import type { Zone } from '../../store/projectStore';
@@ -15,7 +16,7 @@ import { type HvacPart, beginMove, partPosition } from '../hvacEdit/moveParts';
 import type { Point } from '../plumbing/plTypes';
 
 export interface OutdoorPlace { levelId: string; zoneId: string; index: number; x: number; y: number }
-export interface Places { /** Chilled water riser, on the HVAC plan. */ chwRiser?: Point; /** The fire project with sprinklers moved. */ fire?: BimSources['fire']; /** On the plumbing plan, m. */ groundTank?: Point; sump?: Point; /** On the HVAC plan. */ outdoor?: OutdoorPlace[]; /** Rooms in which a unit or grille moved, with their ducts. */ rooms?: { levelId: string; zone: Zone }[] }
+export interface Places { /** Chilled water riser, on the HVAC plan. */ chwRiser?: Point; /** The fire project with sprinklers moved. */ fire?: BimSources['fire']; /** On the plumbing plan, m. */ groundTank?: Point; sump?: Point; /** Rain leaders by roof drain. */ leaders?: Record<string, Point>; /** On the HVAC plan. */ outdoor?: OutdoorPlace[]; /** Rooms in which a unit or grille moved, with their ducts. */ rooms?: { levelId: string; zone: Zone }[] }
 
 type Levels = BimSources['hvac']['levels'];
 export const moveOutdoor = (levels: Levels, list: readonly OutdoorPlace[]): Levels => levels.map((l) => (!list.some((q) => q.levelId === l.id) ? l : {
@@ -34,8 +35,8 @@ export function withPlaces(src: BimSources, q: Places): BimSources {
   if (q.chwRiser) out = { ...out, hvac: { ...out.hvac, project: { ...out.hvac.project, chilledWater: { ...out.hvac.project.chilledWater, riser: q.chwRiser } } } };
   if (q.rooms?.length) out = { ...out, hvac: { ...out.hvac, levels: moveRooms(out.hvac.levels, q.rooms) } };
   if (q.outdoor?.length) out = { ...out, hvac: { ...out.hvac, levels: moveOutdoor(out.hvac.levels, q.outdoor) } };
-  if (q.groundTank || q.sump) {
-    const project = { ...src.plumbing.project, site: { ...src.plumbing.project.site, ...(q.groundTank ? { groundTank: q.groundTank } : {}), ...(q.sump ? { sump: q.sump } : {}) } };
+  if (q.groundTank || q.sump || q.leaders) {
+    const project = { ...src.plumbing.project, site: { ...src.plumbing.project.site, ...(q.groundTank ? { groundTank: q.groundTank } : {}), ...(q.sump ? { sump: q.sump } : {}), ...(q.leaders ? { leaders: { ...src.plumbing.project.site.leaders, ...q.leaders } } : {}) } };
     out = { ...out, plumbing: { project, design: designPlumbing(project) } };
   }
   return out;
@@ -64,6 +65,21 @@ function chwRiserPlaces(levels: Levels, project: BimSources['hvac']['project']):
   return list.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) }));
 }
 
+/** Places for a rain leader: along its wall, then the other walls straight from the drain. */
+function leaderPlaces(p: BimSources['plumbing']['project'], q: { drain: Point; at: Point }): Point[] {
+  const b = buildingBox(p);
+  const o = 0.15;
+  const list: Point[] = [];
+  for (const [x, y] of [[b.x0 - o, null], [b.x1 + o, null], [null, b.y0 - o], [null, b.y1 + o]] as const) {
+    for (const d of [0, -0.3, 0.3, -0.6, 0.6, -1, 1, -1.5, 1.5, -2.5, 2.5]) {
+      const t = { x: x ?? q.drain.x + d, y: y ?? q.drain.y + d };
+      if (t.x < b.x0 - o || t.x > b.x1 + o || t.y < b.y0 - o || t.y > b.y1 + o || Math.hypot(t.x - q.at.x, t.y - q.at.y) < 0.05) continue;
+      if (!inTheWay(p, [t])) list.push({ x: Math.round(t.x * 1000) / 1000, y: Math.round(t.y * 1000) / 1000 });
+    }
+  }
+  return list.sort((a, c) => Math.hypot(a.x - q.at.x, a.y - q.at.y) - Math.hypot(c.x - q.at.x, c.y - q.at.y));
+}
+
 /** Room to walk round a part, m. */
 const ROUND = 0.3;
 const score = (list: readonly Clash[]): number => list.reduce((a, c) => a + (c.kind === 'hard' ? 10 : c.kind === 'access' ? 5 : 1), 0);
@@ -72,9 +88,12 @@ const score = (list: readonly Clash[]): number => list.reduce((a, c) => a + (c.k
 export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes have stepped aside already: what they still meet moves. */ late = false): Places {
   let places: Places = {};
   let now = src;
-  const look = (q: BimSources): { model: BimModel; clashes: Clash[]; s: number } => { const model = buildBimModel(q, { ...set, supports: false }, true); const clashes = findClashes(model, set); return { model, clashes, s: score(clashes) }; };
+  let quick = true;
+  const look = (q: BimSources): { model: BimModel; clashes: Clash[]; s: number } => { const model = buildBimModel(q, { ...set, supports: false }, quick); const clashes = findClashes(model, set); return { model, clashes, s: score(clashes) }; };
   let at = look(now);
   const big = at.model.elements.length > 4000;
+  // what is left after the pipes stepped aside shows only in the model with all ways looked for
+  if (late && !big) { quick = false; at = look(now); }
   const hits = (own: ReadonlySet<BimElement>): boolean => at.clashes.some((c) => c.kind === 'hard' && own.has(c.a) !== own.has(c.b));
   /** Tries the nearest free places of a group of parts and keeps the best one. */
   const search = (own: readonly BimElement[], make: (d: V2) => Places, ok: (d: V2) => boolean, reach: number, /** Pipes that move with it. */ pipes: readonly BimElement[] = []): void => {
@@ -120,19 +139,33 @@ export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes ha
   const sumps = src.plumbing.design.drainage.sumps;
   if (!site.sump && sumps.length) search(tags(sumps.map((q) => q.tag)), plan('sump'), () => true, 15, at.model.elements.filter((e) => sumps.some((q) => e.id.startsWith(`P-${q.tag}-`))));
   const plant = src.plumbing.design.plant.ground;
-  if (!site.groundTank && plant && !plant.drawn) search(tags([plant.tank.tag, ...plant.blocks.map((q) => q.tag)]), plan('groundTank'), () => true, 20);
+  if (!site.groundTank && plant && !plant.drawn) search(tags([plant.tank.tag, ...plant.blocks.map((q) => q.tag)]), plan('groundTank'), () => true, 20, at.model.elements.filter((e) => e.id.startsWith('P-suction-ground')));
 
   // units at the ceiling or on the wall, and grilles, that hang where a sprinkler, a fixture or a drain is
-  const still = (e: BimElement): boolean => e.disc !== 'HVAC' && (late || ['SPRINKLER', 'SANITARY', 'DRAINAGE', 'STORM', 'STANDPIPE'].includes(e.system) || (e.cat === 'pipe' && e.parts[0].k === 'rod' && Math.hypot(e.parts[0].a[0] - e.parts[0].b[0], e.parts[0].a[1] - e.parts[0].b[1]) < 0.01));
+  const plantPart = (e: BimElement): boolean => e.id.startsWith('H-chp-');
+  const still = (e: BimElement): boolean => plantPart(e) || e.disc !== 'HVAC' && (late || ['SPRINKLER', 'SANITARY', 'DRAINAGE', 'STORM', 'STANDPIPE'].includes(e.system) || (e.cat === 'pipe' && e.parts[0].k === 'rod' && Math.hypot(e.parts[0].a[0] - e.parts[0].b[0], e.parts[0].a[1] - e.parts[0].b[1]) < 0.01));
   const tried = new Set<string>();
   for (let turn = 0; turn < (big ? 4 : 12); turn++) {
     const jobs: { l: Levels[number]; z: Zone; part: HvacPart; e: BimElement }[] = [];
     for (const c of at.clashes) {
-      const e = c.a.disc === 'HVAC' ? c.a : c.b;
-      if (c.kind !== 'hard' || !still(e === c.a ? c.b : c.a) || !['unit', 'air-terminal'].includes(e.cat) || tried.has(e.id)) continue;
+      const e = c.a.disc === 'HVAC' && !plantPart(c.a) ? c.a : c.b;
+      if (c.kind !== 'hard' || !still(e === c.a ? c.b : c.a) || !['unit', 'air-terminal', ...(late && !big ? ['duct', 'duct-fitting', 'flex-duct', 'damper'] : [])].includes(e.cat)) continue;
       for (const l of now.hvac.levels) for (const z of l.zones) {
         const unit = numberAfter(e.id, `H-${z.id}-u`);
         const grille = z.diffusers.find((d) => e.id === `H-${z.id}-t-${d.id}`);
+        if (late && !big && e.id.startsWith(`H-${z.id}-`) && unit === null && !grille) {
+          // a duct follows its unit and its diffusers: those nearest to the clash move
+          const [cx, cy] = middle(e);
+          const near = at.model.elements.filter((q) => q.id.startsWith(`H-${z.id}-u`) ? numberAfter(q.id, `H-${z.id}-u`) !== null : q.id.startsWith(`H-${z.id}-t-`) && q.cat === 'air-terminal')
+            .filter((q) => !tried.has(q.id)).sort((p, q) => Math.hypot(middle(p)[0] - cx, middle(p)[1] - cy) - Math.hypot(middle(q)[0] - cx, middle(q)[1] - cy)).slice(0, 6);
+          for (const q of near) {
+            const own = numberAfter(q.id, `H-${z.id}-u`);
+            const d = z.diffusers.find((w) => q.id === `H-${z.id}-t-${w.id}`);
+            if (own !== null) jobs.push({ l, z, part: { kind: 'unit', index: own }, e: q }); else if (d) jobs.push({ l, z, part: { kind: 'terminal', id: d.id }, e: q });
+          }
+          continue;
+        }
+        if (tried.has(e.id)) continue;
         if (unit !== null) jobs.push({ l, z, part: { kind: 'unit', index: unit }, e }); else if (grille) jobs.push({ l, z, part: { kind: 'terminal', id: grille.id }, e });
       }
       if (jobs.length) break;
@@ -143,7 +176,7 @@ export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes ha
     const start = partPosition(z, part);
     if (!start) continue;
     const go = beginMove(z, src.hvac.project, l.zones, part);
-    const others = new PlacedParts(at.model.elements.filter((q) => q !== e && q.disc !== 'HVAC' && still(q)), 0.05);
+    const others = new PlacedParts(at.model.elements.filter((q) => q !== e && (q.disc !== 'HVAC' || plantPart(q)) && still(q)), 0.05);
     let best: { q: Places; src: BimSources; r: typeof at } | null = null;
     let left = big ? 2 : 5;
     const seen = new Set<string>();
@@ -177,6 +210,40 @@ export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes ha
     if (found) { places = found; now = withPlaces(src, found); at = look(now); }
   }
 
+  // rain leaders that the user has not placed: along the outside walls, each way round
+  for (const q of src.plumbing.design.leaders) {
+    if (src.plumbing.project.site.leaders?.[q.id]) continue;
+    const own = new Set(at.model.elements.filter((e) => e.id.startsWith(`P-${q.tag}-`)));
+    if (!hits(own)) continue;
+    let best: { q: Places; src: BimSources; r: typeof at } | null = null;
+    for (const to of leaderPlaces(src.plumbing.project, q).slice(0, big ? 3 : 14)) {
+      const t: Places = { ...places, leaders: { ...places.leaders, [q.id]: to } };
+      const s = withPlaces(src, t);
+      const m = look(s);
+      if (m.s < (best?.r.s ?? at.s)) best = { q: t, src: s, r: m };
+      if (![...m.clashes].some((c) => c.kind === 'hard' && [c.a, c.b].some((e) => e.id.startsWith(`P-${q.tag}-`)))) break;
+    }
+    if (best) { places = best.q; now = best.src; at = best.r; }
+  }
+
+  // standpipes, to another place in their stair
+  for (const tag of new Set(now.fire.levels.flatMap((l) => l.stairAreas.map((s) => s.tag)))) {
+    const own = at.model.elements.filter((e) => e.id.startsWith(`F-sp-${tag}-`) || e.id.startsWith(`F-hv-${tag}-`));
+    if (!hits(new Set(own))) continue;
+    const solid = new PlacedParts(at.model.elements.filter((e) => e.disc !== 'FIRE'), 0.03);
+    let left = big ? 2 : 6;
+    for (const [dx, dy] of moves(2, 0.25)) {
+      if (solid.count(own.map((e) => ({ ...e, nets: [], parts: e.parts.map((w) => shifted(w, dx, dy)) })), false, 1)) continue;
+      const fire = withStandpipeMoved(now.fire, tag, dx, -dy);
+      if (!fire) continue;
+      const t: Places = { ...places, fire };
+      const s = withPlaces(src, t);
+      const m = look(s);
+      if (m.s < at.s) { places = t; now = s; at = m; break; }
+      if (!--left) break;
+    }
+  }
+
   // sprinklers, along their branch line or with it
   const stuck = new Set<string>();
   for (let turn = 0; turn < (big ? 4 : 16); turn++) {
@@ -202,5 +269,6 @@ export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes ha
   if (places.fire) places = { ...places, fire: settled(places.fire) };
   return places;
 }
+const middle = (e: BimElement): V2 => { const b = boundsOf(e.parts); return [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2]; };
 /** Number at the end of an element id. */
 const numberAfter = (id: string, prefix: string): number | null => { const n = id.startsWith(prefix) ? id.slice(prefix.length) : ''; return /^\d+$/.test(n) ? Number(n) : null; };

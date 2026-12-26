@@ -1,7 +1,7 @@
 /** Every ducted room gets return ducts to its grilles, in every way of designing it. */
 import { useProjectStore, type Zone } from '../../store/projectStore';
 import { buildDeploymentManifest, executeDeploymentTransaction } from '../deploymentManager';
-import { coverRoom } from '../coverageLayout';
+import { coverRoom, ductOutside } from '../coverageLayout';
 import { mmPerPixel } from '../hvacDrawing/components';
 import { isReturn } from '../hvacDrawing/tags';
 import { layoutClashes } from '../hvacEdit/moveParts';
@@ -104,4 +104,17 @@ console.log(`return ducts: ${rooms} designs checked, ${narrow} through the ceili
   st.getState().designRooms(['tiny']);
   const large = st.getState().zones[0];
   assert(!large.freeSupply && large.ducts.some((d) => d.type !== 'return') && large.diffusers.some((d) => !isReturn(d)), 'ducts again in a larger room');
+}
+
+// no duct leaves its room: across the open side of an L or U, or through the wall of a narrow room
+{
+  const mm = mmPerPixel(st.getState().project);
+  const shapes = [[0, 0, 16, 0, 16, 11, 12.6, 11, 12.6, 4, 3.4, 4, 3.4, 11, 0, 11], [0, 0, 15, 0, 15, 4, 4, 4, 4, 12, 0, 12], [0, 0, 6.5, 0, 6.5, 1.5, 0, 1.5], [0, 0, 1.6, 0, 1.6, 8.4, 0, 8.4], [0, 0, 11, 0.4, 10.7, 1.8, 0.2, 1.4]];
+  for (const shape of shapes) for (const systemType of ['packaged', 'ahu', 'fcu', 'concealed']) {
+    st.setState({ zones: [{ id: 'q', name: 'Q', points: shape.map((v) => Math.round((v * 1000) / mm + 100)), spaceTypeId: 'office', ceilingHeight: 3, occupants: 3, diffusers: [], ducts: [], systemType } as unknown as Zone] });
+    st.getState().designRooms(['q']);
+    const z = st.getState().zones[0];
+    const far = Math.max(0, ...z.ducts.map((d) => ductOutside(d, z.points, mm) * mm));
+    assert(!!z.unitPos && far <= 51, `${systemType} in a room of ${shape.length / 2} corners, ${shape[2]} m wide: a duct stands ${Math.round(far)} mm outside`);
+  }
 }

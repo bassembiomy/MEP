@@ -190,13 +190,14 @@ export function coordinate(given: BimSources, start: BimSettings, progress: (don
   }
   const levels = start.levels.map((l) => ({ ...l, order: best.get(l.id)!.order, shared: best.get(l.id)!.shared }));
   let r = resolvePipes(src, { ...clean, levels }, 12, (d) => progress(0.8 + 0.2 * d));
-  if (r.after && model.elements.length < 4000) {
+  for (let round = 0; round < 3 && r.after && model.elements.length < 4000; round++) {
     // what no pipe could step round: the unit or grille moves, and the pipes look again
     const more = betterPlaces(src, r.settings, true);
     const next = withPlaces(src, more);
     const again = Object.keys(more).length ? resolvePipes(next, { ...clean, levels }) : r;
-    if (again.after < r.after) {
-      places = { ...places, ...more, rooms: [...(places.rooms ?? []).filter((q) => !more.rooms?.some((v) => v.levelId === q.levelId && v.zone.id === q.zone.id)), ...(more.rooms ?? [])], outdoor: [...(places.outdoor ?? []).filter((q) => !more.outdoor?.some((v) => v.levelId === q.levelId && v.zoneId === q.zoneId && v.index === q.index)), ...(more.outdoor ?? [])] };
+    if (again.after >= r.after) break;
+    {
+      places = { ...places, ...more, ...(more.leaders ? { leaders: { ...places.leaders, ...more.leaders } } : {}), rooms: [...(places.rooms ?? []).filter((q) => !more.rooms?.some((v) => v.levelId === q.levelId && v.zone.id === q.zone.id)), ...(more.rooms ?? [])], outdoor: [...(places.outdoor ?? []).filter((q) => !more.outdoor?.some((v) => v.levelId === q.levelId && v.zoneId === q.zoneId && v.index === q.index)), ...(more.outdoor ?? [])] };
       src = next;
       r = again;
     }
@@ -207,12 +208,15 @@ export function coordinate(given: BimSources, start: BimSettings, progress: (don
   const placed = betterRiser(src, r.settings, still);
   const again = placed && resolvePipes(placed.src, { ...clean, levels });
   const other = placed && buildBimModel(placed.src, again!.settings);
-  const better = !!other && items(other, findClashes(other, again!.settings)) < items(still, findClashes(still, r.settings));
+  // fewer hard clashes first, then fewer clashes of any kind
+  const hard = (l: readonly Clash[]): number => l.filter((c) => c.kind === 'hard').length;
+  const [a, b] = [findClashes(still, r.settings), other ? findClashes(other, again!.settings) : []];
+  const better = !!other && (hard(b) < hard(a) || (hard(b) === hard(a) && items(other, b) < items(still, a)));
   if (better) r = again!;
   const last = better ? other! : still;
   const short = (m: BimModel): number => m.zones.filter((z) => z.bands.length > 0 && z.needed > z.available + 0.005).length;
   const [before, after] = [items(model, first), items(last, findClashes(last, r.settings))];
   // no better than what the user had: leave it
-  if (after > before && short(last) >= short(model)) return { settings: start, before, after: before, offsets: 0, reordered: [], shortBefore: short(model), shortAfter: short(model) };
+  if (after > before && hard(better ? b : a) >= hard(first) && short(last) >= short(model)) return { settings: start, before, after: before, offsets: 0, reordered: [], shortBefore: short(model), shortAfter: short(model) };
   return { ...r, ...(Object.keys(places).length ? { places } : {}), ...(better ? { riser: placed!.riser } : {}), before, after, shortBefore: short(model), shortAfter: short(last), reordered: start.levels.filter((l) => l.order.join() !== best.get(l.id)!.order.join() || !!l.shared !== best.get(l.id)!.shared).map((l) => l.name) };
 }

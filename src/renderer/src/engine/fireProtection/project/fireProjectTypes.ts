@@ -96,6 +96,8 @@ export interface StairArea {
   tag: string;
   polygon: number[];
   servesRoof: boolean;
+  /** The standpipe stands this far from its automatic place, m. */
+  pipeShift?: { x: number; y: number };
 }
 
 /** A polygon the user marks as "no piping" on a level (routing obstacle, sub-project 7). Drawing units. */

@@ -1,4 +1,6 @@
 /** Sprinklers that meet other services: the head moves along its branch line, or the whole line moves aside, within the spacing rules of NFPA 13 that the fire module checks. */
+import { isPointInPolygon } from '../geometry';
+import { standpipeAnchor } from '../fireProtection/riser/riserPlanOverlay';
 import type { BimSources } from './bimLevels';
 import type { BimElement, V2 } from './bimTypes';
 import type { Clash } from './clash';
@@ -91,3 +93,18 @@ export function headJob(p: Fire, c: Clash, elements: readonly BimElement[], leve
   }
   return tries.length ? { levelId: l.id, roomId: r.id, key: `${l.id}/${r.id}/${flat ? 'line' : ''}${h.id}`, tries } : null;
 }
+
+/** The standpipe of a stair moved by some metres on every floor, as long as it stays in the stair. */
+export function withStandpipeMoved(p: FireProject, tag: string, x: number, y: number): FireProject | null {
+  let ok = true;
+  const levels = p.levels.map((l) => (!l.stairAreas.some((s) => s.tag === tag) ? l : { ...l, stairAreas: l.stairAreas.map((s) => {
+    if (s.tag !== tag) return s;
+    const had = s.pipeShift ?? { x: 0, y: 0 };
+    const moved = { ...s, pipeShift: { x: Math.round((had.x + x) * 1000) / 1000, y: Math.round((had.y + y) * 1000) / 1000 } };
+    const at = standpipeAnchor(l, moved);
+    ok = ok && isPointInPolygon(at.x, at.y, s.polygon);
+    return moved;
+  }) }));
+  return ok ? { ...p, levels } : null;
+}
+export const standpipesMoved = (a: FireProject, b: FireProject): number => new Set(b.levels.flatMap((l) => l.stairAreas.filter((s) => { const was = a.levels.find((q) => q.id === l.id)?.stairAreas.find((q) => q.id === s.id); return was && (was.pipeShift?.x !== s.pipeShift?.x || was.pipeShift?.y !== s.pipeShift?.y); }).map((s) => s.tag))).size;

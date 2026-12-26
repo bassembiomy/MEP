@@ -5,6 +5,7 @@ import { levelsFromProjects, type BimSettings, type BimSources } from '../bim/bi
 import type { BimElement } from '../bim/bimTypes';
 import { buildBimModel, placer } from '../bim/buildModel';
 import { findClashes, type Clash } from '../bim/clash';
+import { standpipesMoved, withStandpipeMoved } from '../bim/moveHeads';
 import { continuityOf } from '../bim/continuity';
 import { headJob, headsMoved, withHeadsMoved } from '../bim/moveHeads';
 import { clearRods } from '../bim/unitHangers';
@@ -134,6 +135,25 @@ for (const standpipe of [true, false]) {
   const m = buildBimModel(src, settings(src));
   const c = continuityOf(m);
   check(`sprinklers reach their riser, ${standpipe ? 'combined standpipe' : 'own riser'}`, m.elements.filter((e) => e.cat === 'sprinkler').length > 10 && m.elements.some((e) => e.system === 'STANDPIPE' && e.cat === 'pipe') && !c.dry.length && !c.floating.length, `${c.dry.length} dry, ${c.floating.length} loose`);
+}
+
+// a standpipe with a fixture in its way finds another place in its stair, and the floor stays joined to it
+{
+  let fire = FM.createFireProject({ name: 'T', number: '1', designer: 'T' });
+  const level = FM.addLevel(fire, { name: 'Ground Floor', elevationM: 0, floorToFloorM: 3.6 });
+  fire = FM.setDrawing(level.project, level.id, mmDrawing('x.dxf', [wall(rect(0, 0, 14000, 8000))]));
+  fire = FM.addRoom(fire, level.id, { polygon: rect(0, 0, 10000, 8000), roomTypeId: 'office' }).project;
+  fire = FM.addStairArea(fire, level.id, { polygon: rect(10500, 0, 3000, 5000), tag: 'ST-1' }).project;
+  fire = FM.addSystem(FM.addSystem(fire, level.id, { kind: 'sprinkler', systemType: 'wet' }).project, level.id, { kind: 'standpipe' }).project;
+  fire = FM.setProjectFinished(FM.setFloorFinished(fire, level.id, true), true);
+  const moved = withStandpipeMoved(fire, 'ST-1', 0.25, 0.5)!;
+  const at = (p: typeof fire): number[] => { const e = buildBimModel(sources([], p), settings(sources([], p))).elements.find((q) => q.id === 'F-sp-ST-1-v0')!.parts[0]; return e.k === 'rod' ? [e.a[0], e.a[1]] : [0, 0]; };
+  const [a, b] = [at(fire), at(moved)];
+  check('the standpipe moves', Math.abs(Math.hypot(a[0] - b[0], a[1] - b[1]) - Math.hypot(0.25, 0.5)) < 0.01, `${a} ${b}`);
+  check('it does not leave the stair', withStandpipeMoved(fire, 'ST-1', 5, 0) === null);
+  const src = sources([], moved);
+  check('the sprinklers stay joined to it', !continuityOf(buildBimModel(src, settings(src))).dry.length);
+  check('one standpipe is counted', standpipesMoved(fire, moved) === 1 && standpipesMoved(fire, fire) === 0);
 }
 
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }

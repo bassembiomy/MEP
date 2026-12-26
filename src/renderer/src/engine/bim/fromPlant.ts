@@ -303,7 +303,7 @@ export function freePlace(make: (dx: number, dy: number) => BimElement[], others
   let best = { parts: first, n: placed.count(first, false), moved: [0, 0] as V2 };
   if (fixed || !best.n) return best;
   const tries: V2[] = [];
-  for (let x = -18; x <= 18; x += 0.5) for (let y = -18; y <= 18; y += 0.5) if ((x || y) && (Math.hypot(x, y) < 2.6 || (x % 1.5 === 0 && y % 1.5 === 0))) tries.push([x, y]);
+  for (let x = -18; x <= 18; x += 0.5) for (let y = -18; y <= 18; y += 0.5) if ((x || y) && (inside || Math.hypot(x, y) < 2.6 || (x % 1.5 === 0 && y % 1.5 === 0))) tries.push([x, y]);
   // small steps for a small roof
   for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) if (i % 5 || j % 5) tries.push([i / 10, j / 10]);
   tries.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));

@@ -6,7 +6,7 @@
 import type { Diffuser, DuctSegment, ProjectMetadata, Zone } from '../store/projectStore';
 import { COVERAGE_TARGET, coverageOf, floorOf, frontOf, servedShare, serves, unitReachFt, type Floor, type Reaching, type Spot } from './coverage';
 import { STANDARD_EQUIPMENT_CATALOG } from './hvacCatalogs';
-import { mmPerPixel, terminalWidthMm, unitShape } from './hvacDrawing/components';
+import { ductWidthMm, mmPerPixel, terminalWidthMm, unitShape } from './hvacDrawing/components';
 import { catalogOf, zoneLoads } from './hvacDrawing/hvacData';
 import { badReturns, lacksReturn, unitsWithoutReturn, withFreeReturns, withReturnDucts } from './hvacEdit/returnPath';
 import { ductless, isReturn, outdoorUnitsOf, unitsOf } from './hvacDrawing/tags';
@@ -346,9 +346,131 @@ function withWayBack(z: Zone, project: ProjectMetadata): Zone {
   return best?.zone ?? z;
 }
 
+/** How far a duct with its width stands outside the outline of its room, canvas units; 0 inside. */
+export function ductOutside(d: DuctSegment, room: readonly number[], mm: number): number {
+  const half = ductWidthMm(d) / 2 / mm;
+  let most = 0;
+  for (let i = 0; i + 3 < d.points.length; i += 2) for (let t = 0; t <= 1; t += 0.25) {
+    const [x, y] = [d.points[i] + t * (d.points[i + 2] - d.points[i]), d.points[i + 1] + t * (d.points[i + 3] - d.points[i + 1])];
+    let near = Infinity;
+    let within = false;
+    for (let k = 0; k < room.length; k += 2) {
+      const n = (k + 2) % room.length;
+      const [ax, ay, bx, by] = [room[k], room[k + 1], room[n], room[n + 1]];
+      const f = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1)));
+      near = Math.min(near, Math.hypot(x - ax - f * (bx - ax), y - ay - f * (by - ay)));
+      if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) within = !within;
+    }
+    most = Math.max(most, (within ? -near : near) + half);
+  }
+  return most;
+}
+
+const SMALL_ROOM_M2 = 8;
+const areaOf = (p: readonly number[]): number => { let a = 0; for (let i = 0; i < p.length; i += 2) { const n = (i + 2) % p.length; a += p[i] * p[n + 1] - p[n] * p[i + 1]; } return Math.abs(a) / 2; };
+
+/** Supply ducts that cross the open side of an L or U shaped room take the way through the room instead. */
+function roundCorners(z: Zone, out: readonly DuctSegment[], mm: number): Zone | null {
+  if (!out.length) return null;
+  const key = (x: number, y: number): string => `${Math.round(x)},${Math.round(y)}`;
+  const ends = (d: DuctSegment): [string, string] => [key(d.points[0], d.points[1]), key(d.points[d.points.length - 2], d.points[d.points.length - 1])];
+  const at = (k: string): Spot => { const [x, y] = k.split(',').map(Number); return { x, y }; };
+  const inside = (k: string): boolean => { const q = at(k); return isPointInPolygon(q.x, q.y, z.points as number[]); };
+  const fed = new Set(out.map((d) => ends(d)[1]));
+  const first = out.find((d) => !fed.has(ends(d)[0]) && inside(ends(d)[0]));
+  if (!first) return null;
+  const wide = Math.max(...out.map((d) => ductWidthMm(d))) / 2 / mm + 60 / mm;
+  const step = 200 / mm;
+  const xs = z.points.filter((_, i) => i % 2 === 0);
+  const ys = z.points.filter((_, i) => i % 2 === 1);
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+  const [nx, ny] = [Math.ceil((Math.max(...xs) - x0) / step) + 1, Math.ceil((Math.max(...ys) - y0) / step) + 1];
+  if (nx * ny > 40000) return null;
+  // round the diffusers and grilles, except those at the ends
+  const stops = z.diffusers.filter((t) => !out.some((d) => d.points.some((_, i) => i % 2 === 0 && Math.hypot(d.points[i] - t.x, d.points[i + 1] - t.y) < 2 * step)));
+  const blocked = (x: number, y: number): boolean => stops.some((t) => Math.max(Math.abs(x - t.x), Math.abs(y - t.y)) < wide + terminalWidthMm(t.size) / 2 / mm);
+  const probe = { widthIn: (wide * 2 * mm) / 25 } as DuctSegment;
+  const open = Array.from({ length: nx * ny }, (_, i) => { const [x, y] = [x0 + (i % nx) * step, y0 + Math.floor(i / nx) * step]; return !blocked(x, y) && ductOutside({ ...probe, points: [x, y, x + 0.01, y] }, z.points, mm) <= 0; });
+  const cell = (q: Spot): number => { let best = -1; let d = Infinity; open.forEach((ok, i) => { if (!ok) return; const v = Math.hypot(x0 + (i % nx) * step - q.x, y0 + Math.floor(i / nx) * step - q.y); if (v < d) { d = v; best = i; } }); return d < step * 3 ? best : -1; };
+  /** Corners of the way with the fewest turns among the short ones. */
+  const way = (a: Spot, b: Spot): number[] | null => {
+    const [s, t] = [cell(a), cell(b)];
+    if (s < 0 || t < 0) return null;
+    const cost = new Map<number, number>();
+    const from = new Map<number, number>();
+    const rings: number[][] = [[]];
+    for (let k = 0; k < 4; k++) { cost.set(s * 4 + k, 0); rings[0].push(s * 4 + k); }
+    const next = [1, -1, nx, -nx];
+    let end = -1;
+    for (let c = 0; c < rings.length && end < 0; c++) for (const n of rings[c] ?? []) {
+      if (cost.get(n) !== c) continue;
+      const [i, k] = [Math.floor(n / 4), n % 4];
+      if (i === t) { end = n; break; }
+      for (let m = 0; m < 4; m++) {
+        if ((m === 0 && i % nx === nx - 1) || (m === 1 && i % nx === 0)) continue;
+        const j = i + next[m];
+        if (!open[j]) continue;
+        const v = c + 1 + (m === k ? 0 : 8);
+        if (v < (cost.get(j * 4 + m) ?? Infinity)) { cost.set(j * 4 + m, v); from.set(j * 4 + m, n); (rings[v] ??= []).push(j * 4 + m); }
+      }
+    }
+    if (end < 0) return null;
+    const cells: number[] = [];
+    for (let n: number | undefined = end; n !== undefined; n = from.get(n)) cells.unshift(Math.floor(n / 4));
+    const pts = cells.map((i): Spot => ({ x: x0 + (i % nx) * step, y: y0 + Math.floor(i / nx) * step })).filter((_, i, l) => i === 0 || i === l.length - 1 || (l[i - 1].x !== l[i + 1].x && l[i - 1].y !== l[i + 1].y));
+    if (pts.length < 2) return [a.x, a.y, b.x, b.y];
+    // the ends of the way line up with the ducts that it joins
+    const level = (p: Spot, q: Spot): boolean => p.y === q.y;
+    const [l1, l2] = [level(pts[0], pts[1]), level(pts[pts.length - 2], pts[pts.length - 1])];
+    const [p, q] = [pts[0], pts[pts.length - 1]];
+    for (const v of pts) { if (l1 ? v.y === p.y && v !== p : v.x === p.x && v !== p) { if (l1) v.y = a.y; else v.x = a.x; } }
+    for (const v of [...pts].reverse()) { if (l2 ? v.y === q.y && v !== q : v.x === q.x && v !== q) { if (l2) v.y = b.y; else v.x = b.x; } }
+    pts[0] = a;
+    pts[pts.length - 1] = b;
+    return pts.flatMap((v) => [v.x, v.y]);
+  };
+  // the ends inside the room, one after the other
+  const targets = out.filter((d) => inside(ends(d)[1])).map((d) => ({ d, q: at(ends(d)[1]) }));
+  if (!targets.length) return null;
+  let here = at(ends(first)[0]);
+  let flow = targets.reduce((a, t) => a + t.d.cfm, 0);
+  const made: DuctSegment[] = [];
+  while (targets.length) {
+    const routes = targets.map((t) => ({ t, w: way(here, t.q) }));
+    if (routes.some((v) => !v.w)) return null;
+    const long = (w: number[]): number => w.reduce((a, _, i) => (i % 2 || i + 3 >= w.length ? a : a + Math.hypot(w[i + 2] - w[i], w[i + 3] - w[i + 1])), 0);
+    const { t, w } = routes.sort((a, b) => long(a.w!) - long(b.w!))[0];
+    const like = [...out].sort((a, b) => Math.abs(a.cfm - flow) - Math.abs(b.cfm - flow))[0];
+    for (let i = 0; i + 3 < w!.length; i += 2) if (Math.hypot(w![i + 2] - w![i], w![i + 3] - w![i + 1]) > 1) made.push({ ...like, id: `${t.d.id}-r${i / 2}`, cfm: flow, type: targets.length === 1 && t.d.type === 'branch' && i + 5 >= w!.length ? 'branch' : 'trunk', points: w!.slice(i, i + 4) });
+    flow -= t.d.cfm;
+    here = t.q;
+    targets.splice(targets.indexOf(t), 1);
+  }
+  const gone = new Set(out.map((d) => d.id));
+  return { ...z, ducts: [...z.ducts.filter((d) => !gone.has(d.id)), ...made] };
+}
+
+/** No duct leaves its room through a wall. In a room too narrow for a return duct the air goes back free; units on the floor or roof blow free where the supply does not fit either. */
+function insideWalls(z: Zone, project: ProjectMetadata): Zone {
+  const mm = mmPerPixel(project);
+  // a cupboard of a room is one jet long: the grille of the unit does what a few diffusers side by side would do
+  if (['packaged', 'ahu'].includes(z.systemType ?? '') && z.ducts.length && areaOf(z.points) * (mm / 1000) ** 2 < SMALL_ROOM_M2) return { ...z, ducts: [] };
+  const outside = (q: Zone): DuctSegment[] => q.ducts.filter((d) => ductOutside(d, q.points, mm) > 50 / mm);
+  let out = outside(z);
+  if (!out.length) return z;
+  // round the corner of a room that is not a rectangle
+  const turned = roundCorners(z, out.filter((d) => d.type !== 'return'), mm);
+  if (turned && outside(turned).length < out.length && layoutClashes(turned, project).length <= layoutClashes(z, project).length + 1) { z = turned; out = outside(z); }
+  if (!out.length) return z;
+  const free = ['packaged', 'ahu'].includes(z.systemType ?? '') && areaOf(z.points) * (mm / 1000) ** 2 < 20;
+  if (free && out.some((d) => d.type !== 'return')) return { ...z, ducts: [] };
+  if (!out.some((d) => d.type === 'return')) return z;
+  return { ...z, ducts: z.ducts.filter((d) => d.type !== 'return'), diffusers: free ? z.diffusers.filter((d) => !isReturn(d)) : z.diffusers };
+}
+
 /** The room with its air devices reaching the whole floor, as far as its kind of system can. `resize`: ductless units may change size within their range. */
 export function coverRoom(z: Zone, project: ProjectMetadata, resize = false): Zone {
   if (z.manualLayout || z.points.length < 6) return z;
   if ((z.freeReturn || z.freeSupply) && !['packaged', 'ahu'].includes(z.systemType ?? '')) return coverRoom({ ...z, freeReturn: undefined, freeSupply: undefined }, project, resize);
-  return z.systemType === 'cassette' || z.systemType === 'high-wall' ? (ductless(z) ? coverWithUnits(z, project, resize) : z) : withFreeReturns(withWayBack(withReturnDucts(coverWithDiffusers(z, project), project), project), project);
+  return z.systemType === 'cassette' || z.systemType === 'high-wall' ? (ductless(z) ? coverWithUnits(z, project, resize) : z) : withFreeReturns(insideWalls(withWayBack(withReturnDucts(coverWithDiffusers(z, project), project), project), project), project);
 }

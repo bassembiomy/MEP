@@ -70,7 +70,10 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
         const pipe = stair && sr?.standpipes.some((q) => q.tag === stair.tag && q.levelIds.includes(src.id)) ? standpipeAnchor(owner, stair) : null;
         if (!pipe) own.push({ f, at: [x, y], z: v[2], feed });
         const from = pipe ? f.at(pipe.x, pipe.y) : ([x, y] as V2);
-        if (Math.hypot(from[0] - v[0], from[1] - v[1]) > 0.05) edges.push({ id: 'riser-link', a: [...from, zm], b: v, od: steelOd(feed), nominalIn: feed, label: size(feed) });
+        // square to the building: along the side of the stair first, then to the valves
+        const turn: V3 = Math.abs(from[1] - v[1]) > 0.05 && Math.abs(from[0] - v[0]) > 0.05 ? [from[0], v[1], zm] : [...from, zm];
+        if (turn[1] !== from[1]) edges.push({ id: 'riser-side', a: [...from, zm], b: turn, od: steelOd(feed), nominalIn: feed, label: size(feed) });
+        if (Math.hypot(from[0] - v[0], from[1] - v[1]) > 0.05) edges.push({ id: 'riser-link', a: turn, b: v, od: steelOd(feed), nominalIn: feed, label: size(feed) });
       }
       out.push(...buildPipes(edges, { prefix: `${net}-`, disc: 'FIRE', system: 'SPRINKLER', levelId: f.level.id, material: 'steel', nets: [net], soffit: f.zones.soffit }));
       for (const n of s.nodes) {
@@ -88,7 +91,7 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
       for (let n = -1; line.length && n !== line.length && line.length < 12; ) {
         n = line.length;
         const last = line[n - 1];
-        const next = edges.filter((e) => e.id !== 'riser-link' && !e.id.endsWith('-d') && Math.min(dist3(e.a, last), dist3(e.b, last)) < 0.01 && !(n > 1 && (dist3(e.a, line[n - 2]) < 0.01 || dist3(e.b, line[n - 2]) < 0.01))).sort((p, q) => q.od - p.od)[0];
+        const next = edges.filter((e) => !e.id.startsWith('riser-') && !e.id.endsWith('-d') && Math.min(dist3(e.a, last), dist3(e.b, last)) < 0.01 && !(n > 1 && (dist3(e.a, line[n - 2]) < 0.01 || dist3(e.b, line[n - 2]) < 0.01))).sort((p, q) => q.od - p.od)[0];
         if (next) line.push(dist3(next.a, last) < 0.01 ? next.b : next.a);
       }
       const whole = line.slice(1).reduce((a, q, i) => a + dist3(q, line[i]), 0);

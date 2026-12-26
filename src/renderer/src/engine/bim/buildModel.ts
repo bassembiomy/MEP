@@ -153,12 +153,15 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
     }
     if (pl && plUsed && Math.abs(st[l.plumbing!].z - l.elev) > 0.01) notes.push({ status: 'WARN', text: `${l.name} is at ${l.elev.toFixed(2)} m here and at ${st[l.plumbing!].z.toFixed(2)} m in the plumbing project.` });
   });
-  if (fireUsed(s)) elements.push(...fireElements(s.fire, fireResult(s), levels.flatMap((level, i) => (level.fire && fireLevel(level) ? [{ level, zones: zones[i], ...((): { at: ToWorld; mpu: number } => { const q = place.fire(level.fire); return { at: q.at, mpu: 1 }; })() }] : [])), elements));
+  // the drain valves of the sprinklers turn away from the water pipes, so these are made first
+  const wet: BimElement[] = [];
   if (plUsed) {
     const list = levels.flatMap((level, i) => (level.plumbing !== null && st[level.plumbing] ? [{ level, zones: zones[i], at: place.plumbing(st[level.plumbing].levelId).at, below: i ? { level: levels[i - 1], zones: zones[i - 1] } : null, index: level.plumbing }] : []));
-    elements.push(...plumbingElements(s.plumbing.project, s.plumbing.design, list, notes));
+    wet.push(...plumbingElements(s.plumbing.project, s.plumbing.design, list, notes));
     if (list.length < st.length) notes.push({ status: 'WARN', text: `${st.length - list.length} plumbing storeys have no level in the building model. Take the levels from the projects again.` });
   }
+  if (fireUsed(s)) elements.push(...fireElements(s.fire, fireResult(s), levels.flatMap((level, i) => (level.fire && fireLevel(level) ? [{ level, zones: zones[i], ...((): { at: ToWorld; mpu: number } => { const q = place.fire(level.fire); return { at: q.at, mpu: 1 }; })() }] : [])), [...elements, ...wet]));
+  elements.push(...wet);
   // the plant, its pipes and the fans go in last: they take the free places
   if (hvacFloors.length) {
     const [low, top] = [hvacFloors[0], hvacFloors[hvacFloors.length - 1]];
@@ -181,6 +184,8 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
       const q = freePlace((x, y) => chwPlantElements(chw, s.hvac.project, s.hvac.levels, chwAt, top.at, top.floor, low.floor, [x, y]), elements, chw.settings.place === 'roof' ? plan : null, quick || !!s.hvac.project.chilledWater?.plant);
       elements.push(...q.parts);
       say('The chiller plant was', q.moved);
+      const beyond = chw.settings.place !== 'roof' ? 0 : q.parts.filter((e) => e.system === 'HVAC-EQUIPMENT').reduce((a, e) => { const b = boundsOf(e.parts); return Math.max(a, plan.x0 - b[0], plan.y0 - b[1], b[3] - plan.x1, b[4] - plan.y1); }, 0);
+      if (beyond > 0.1) notes.push({ status: 'WARN', text: `The roof is too small for the chiller plant: it stands ${beyond.toFixed(1)} m over the edge. Put the plant on the ground in the chilled water panel, or choose DX units for this building.` });
     }
     for (const fan of smokeElements(s.hvac.project, hvacFloors, top.at, s.hvac.project.units === 'metric' ? s.hvac.project.outdoorDb : fToC(s.hvac.project.outdoorDb), garage >= 0 ? { floor: { elev: levels[garage].elev, id: levels[garage].id, slabTop: levels[garage].elev + levels[garage].height }, soffit: zones[garage].soffit } : undefined)) {
       const q = freePlace(fan.make, elements, fan.garage ? plan : null, quick || fan.fixed);
