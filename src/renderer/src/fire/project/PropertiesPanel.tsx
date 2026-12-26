@@ -47,7 +47,7 @@ const OverrideRow: React.FC<{
   children: React.ReactNode
 }> = ({ label, overridden, disabled, onToggle, children }) => (
   <div className="flex flex-col gap-1">
-    <div className="flex items-center justify-between text-[10px] font-bold text-neutral-500 uppercase">
+    <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-500">
       {label}
       <label className="flex items-center gap-1 normal-case font-normal text-neutral-400">
         <input
@@ -117,12 +117,12 @@ export const PropertiesPanel: React.FC = () => {
       : ''
 
   const header = (title: string): React.ReactNode => (
-    <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-300 uppercase tracking-wider">
+    <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-300">
       <SlidersHorizontal size={13} className="text-red-500" /> {title}
     </div>
   )
   const lockNote = locked ? (
-    <div className="flex items-start gap-1.5 text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
+    <div className="flex items-start gap-1.5 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
       <Lock size={11} className="shrink-0 mt-0.5" /> {lockReason}
     </div>
   ) : null
@@ -189,10 +189,10 @@ export const PropertiesPanel: React.FC = () => {
           Roof level
         </label>
         <div className="border-t border-neutral-850 pt-2 flex flex-col gap-1 text-[11px] text-neutral-400">
-          <div className="text-[10px] font-bold text-neutral-500 uppercase">Drawing</div>
+          <div className="text-[11px] font-semibold text-neutral-500">Drawing</div>
           {r.drawing ? (
             <>
-              <div className="font-mono text-neutral-300 break-all" data-testid="prop-drawing-file">
+              <div className=" text-neutral-300 break-all" data-testid="prop-drawing-file">
                 {r.drawing.fileName}
               </div>
               <div data-testid="prop-scale-source">
@@ -357,7 +357,7 @@ export const PropertiesPanel: React.FC = () => {
           </Field>
           <div className="text-[11px] text-neutral-400">
             Area:{' '}
-            <strong className="font-mono text-neutral-200" data-testid="prop-room-area">
+            <strong className=" text-neutral-200" data-testid="prop-room-area">
               {polygonAreaM2(room.polygon, mpu).toFixed(1)} m²
             </strong>
           </div>
@@ -403,7 +403,7 @@ export const PropertiesPanel: React.FC = () => {
             />
             Serves the roof
           </label>
-          <div className="text-[10px] text-neutral-500">
+          <div className="text-[11px] text-neutral-500">
             The same tag on several levels is one stair / standpipe riser.
           </div>
         </div>
@@ -421,7 +421,7 @@ export const PropertiesPanel: React.FC = () => {
             <strong className="text-neutral-200">{ng.label}</strong> -{' '}
             {polygonAreaM2(ng.polygon, resolved.drawing?.metresPerUnit ?? 0.001).toFixed(1)} m²
           </div>
-          <div className="text-[10px] text-neutral-500">
+          <div className="text-[11px] text-neutral-500">
             Piping is routed around this area (plus the routing clearance).
           </div>
           <button

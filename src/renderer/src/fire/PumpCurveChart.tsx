@@ -77,7 +77,7 @@ export const PumpCurveChart: React.FC<Props> = ({ pump, demandFlowGpm, demandPre
 
   return (
     <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3">
-      <div className="text-[10px] font-bold text-neutral-400 uppercase mb-1">
+      <div className="text-[11px] font-semibold text-neutral-400 mb-1">
         {pump.tag} - net pressure vs flow ({pump.driver})
       </div>
       <svg

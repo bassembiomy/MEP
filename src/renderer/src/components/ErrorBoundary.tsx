@@ -34,11 +34,11 @@ export class ErrorBoundary extends React.Component<Props, State> {
     if (!error) return this.props.children
     return (
       <div className="flex flex-col gap-3 bg-red-950/30 border border-red-800/60 rounded-2xl p-5 text-xs text-red-200">
-        <div className="flex items-center gap-2 font-bold uppercase tracking-wider">
+        <div className="flex items-center gap-2 font-semibold">
           <AlertTriangle size={16} />
           {this.props.area} could not be displayed
         </div>
-        <div className="font-mono text-[11px] text-red-300/90 break-words">{error.message}</div>
+        <div className=" text-[11px] text-red-300/90 break-words">{error.message}</div>
         <div className="flex gap-2">
           <button
             onClick={() => this.setState({ error: null })}

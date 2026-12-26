@@ -34,13 +34,13 @@ export const LoadSummaryPanel: React.FC = () => {
   const totalTons = isImperial ? totals.totalLoad / 12000 : totals.totalLoad / 3517;
 
   return (
-    <div className="bg-neutral-900 border border-neutral-800 p-5 rounded-2xl backdrop-blur-md shadow-2xl overflow-x-auto w-full">
+    <div className="bg-neutral-900 border border-neutral-800 p-5 rounded-2xl overflow-x-auto w-full">
       <div className="flex justify-between items-center mb-4">
-        <h2 className="text-sm font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-1.5">
+        <h2 className="text-sm font-semibold text-neutral-200 flex items-center gap-1.5">
           <Table size={16} className="text-emerald-500" />
           Building Load Schedule & Air Balance
         </h2>
-        <span className="text-[10px] text-neutral-500 font-medium">
+        <span className="text-[11px] text-neutral-500 font-medium">
           Totals: {totals.area.toLocaleString()} {isImperial ? 'ft²' : 'm²'} |{' '}
           {Math.round(totalTons * 10) / 10} TR
         </span>
@@ -51,7 +51,7 @@ export const LoadSummaryPanel: React.FC = () => {
       ) : (
         <table className="w-full text-[11px] text-left border-collapse">
           <thead>
-            <tr className="border-b border-neutral-800 text-neutral-500 font-bold uppercase tracking-wider text-[9px]">
+            <tr className="border-b border-neutral-800 text-neutral-500 font-semibold text-[11px]">
               <th className="py-2.5">Zone Name</th>
               <th className="py-2.5">Space Type</th>
               <th className="py-2.5 text-right">Area</th>
@@ -64,7 +64,7 @@ export const LoadSummaryPanel: React.FC = () => {
               <th className="py-2.5 text-right">Return</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-neutral-850 text-neutral-300 font-mono">
+          <tbody className="divide-y divide-neutral-850 text-neutral-300">
             {zones.map((z) => {
               const load = loadOfZone(z, project);
               return (
@@ -76,7 +76,7 @@ export const LoadSummaryPanel: React.FC = () => {
                   <td className="py-3 text-right">
                     {load.totalLoad.toLocaleString()} {isImperial ? 'Btu/h' : 'W'}
                   </td>
-                  <td className="py-3 text-right text-amber-500 font-bold">{load.totalTons}</td>
+                  <td className="py-3 text-right text-amber-500 font-semibold">{load.totalTons}</td>
                   <td className="py-3 text-right text-emerald-400">{load.supplyCfm}</td>
                   <td className="py-3 text-right text-neutral-400">{load.oaCfm}</td>
                   <td className="py-3 text-right text-neutral-400">{load.exhaustCfm}</td>
@@ -84,7 +84,7 @@ export const LoadSummaryPanel: React.FC = () => {
                 </tr>
               );
             })}
-            <tr className="border-t-2 border-neutral-800 font-bold bg-neutral-950/60 text-white">
+            <tr className="border-t-2 border-neutral-800 font-semibold bg-neutral-950/60 text-white">
               <td className="py-3 font-sans">Total Schedule</td>
               <td className="py-3 font-sans"></td>
               <td className="py-3 text-right">{totals.area.toLocaleString()}</td>
@@ -92,7 +92,7 @@ export const LoadSummaryPanel: React.FC = () => {
               <td className="py-3 text-right text-neutral-300">
                 {totals.totalLoad.toLocaleString()} {isImperial ? 'Btu/h' : 'W'}
               </td>
-              <td className="py-3 text-right text-amber-500 font-extrabold">{Math.round(totalTons * 10) / 10}</td>
+              <td className="py-3 text-right text-amber-500 font-semibold">{Math.round(totalTons * 10) / 10}</td>
               <td className="py-3 text-right text-emerald-400">{totals.supplyCfm}</td>
               <td className="py-3 text-right text-neutral-400">{totals.oaCfm}</td>
               <td className="py-3 text-right text-neutral-400">{totals.exhaustCfm}</td>

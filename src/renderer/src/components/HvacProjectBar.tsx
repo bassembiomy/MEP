@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
-import { Check, Copy, Plus, Trash2 } from 'lucide-react'
+import { Copy, Plus, Trash2 } from 'lucide-react'
+import { Steps } from './Tabs'
 import { allLevels } from '../store/projectStore'
 import { useCalmProject } from '../store/calmStore'
 import { unitsOf } from '../engine/hvacDrawing/tags'
@@ -24,29 +25,19 @@ export const HvacProjectBar: React.FC = () => {
   const metric = project.units === 'metric'
   const setBuilding = (b: NonNullable<ProjectMetadata['building']>): void => setProject({ building: { ...project.building, ...b } })
 
-  const steps: { title: string; info: string; done: boolean; go: () => void }[] = [
-    { title: 'Project data', info: project.outdoorWb === undefined ? 'Wet bulb not entered' : project.location || 'Location not entered', done: project.outdoorWb !== undefined && !!project.location, go: () => setShowInfo(!showInfo) },
-    { title: 'Floor plan', info: s.underlay ? s.underlay.fileName : 'Optional: DXF or DWG', done: !!s.underlay, go: () => document.getElementById('underlay-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) },
-    { title: 'Rooms', info: rooms.length ? `${rooms.length} rooms` : 'Draw the first room', done: rooms.length > 0, go: () => (s.zones.length ? s.setActiveTab('rooms') : s.setDrawMode('polyline')) },
-    { title: 'Design', info: rooms.length === 0 ? 'After the rooms' : open ? `${open} rooms to design` : 'All rooms designed', done: rooms.length > 0 && open === 0, go: () => s.setActiveTab('rooms') },
-    { title: 'Drawings', info: 'DXF, DWG, package', done: false, go: () => s.setActiveTab('drawings') }
+  const steps: { id: string; title: string; info: string; done: boolean; go: () => void }[] = [
+    { id: 'data', title: 'Project data', info: project.outdoorWb === undefined ? 'Wet bulb not entered' : project.location || 'Location not entered', done: project.outdoorWb !== undefined && !!project.location, go: () => setShowInfo(!showInfo) },
+    { id: 'plan', title: 'Floor plan', info: s.underlay ? s.underlay.fileName : 'Optional: DXF or DWG', done: !!s.underlay, go: () => document.getElementById('underlay-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) },
+    { id: 'rooms', title: 'Rooms', info: rooms.length ? `${rooms.length} rooms` : 'Draw the first room', done: rooms.length > 0, go: () => (s.zones.length ? s.setActiveTab('rooms') : s.setDrawMode('polyline')) },
+    { id: 'design', title: 'Design', info: rooms.length === 0 ? 'After the rooms' : open ? `${open} rooms to design` : 'All rooms designed', done: rooms.length > 0 && open === 0, go: () => s.setActiveTab('rooms') },
+    { id: 'drawings', title: 'Drawings', info: 'DXF, DWG, package', done: false, go: () => s.setActiveTab('drawings') }
   ]
 
   return (
-    <div className="bg-neutral-900/60 border border-neutral-850 rounded-2xl px-4 py-3 flex flex-col gap-3">
-      <div className="flex flex-wrap gap-2">
-        {steps.map((st, i) => (
-          <button key={st.title} onClick={st.go} aria-expanded={i === 0 ? showInfo : undefined} className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-neutral-950 hover:bg-neutral-850 cursor-pointer text-left">
-            <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${st.done ? 'bg-emerald-600 text-white' : 'bg-neutral-800 text-neutral-300'}`}>{st.done ? <Check size={12} /> : i + 1}</span>
-            <span>
-              <span className="block text-xs font-bold text-neutral-200">{st.title}</span>
-              <span className="block text-[10px] text-neutral-500">{st.info}</span>
-            </span>
-          </button>
-        ))}
-      </div>
+    <div className="flex flex-col gap-3">
+      <Steps items={steps} active={showInfo ? 'data' : undefined} onPick={(id) => steps.find((q) => q.id === id)!.go()} prefix="hvac-step" />
       {showInfo && (
-        <div className="flex flex-wrap gap-3 text-[10px] text-neutral-400">
+        <div className="flex flex-wrap gap-3 text-[11px] text-neutral-400">
           {([['number', 'Project number'], ['designer', 'Drawn by'], ['location', 'Location']] as const).map(([k, title]) => (
             <label key={k} className="flex flex-col gap-1">
               {title}
@@ -94,7 +85,7 @@ export const HvacProjectBar: React.FC = () => {
       )}
       <div className="flex flex-wrap items-center gap-2">
         {levels.map((l) => (
-          <button key={l.id} onClick={() => s.setActiveLevel(l.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${l.id === active.id ? 'bg-blue-600 text-white' : 'bg-neutral-950 text-neutral-400 hover:text-neutral-200'}`}>
+          <button key={l.id} onClick={() => s.setActiveLevel(l.id)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${l.id === active.id ? 'bg-blue-600 text-white' : 'bg-neutral-950 text-neutral-400 hover:text-neutral-200'}`}>
             {l.name} <span className="font-normal opacity-70">({l.zones.length})</span>
           </button>
         ))}
@@ -102,7 +93,7 @@ export const HvacProjectBar: React.FC = () => {
         <button data-testid="copy-level" title="New level above with the same rooms, design and floor plan" onClick={s.copyLevel} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-neutral-300 bg-neutral-950 hover:bg-neutral-850 cursor-pointer"><Copy size={13} /> Copy level</button>
         <div className="flex-1" />
         <input aria-label="Level name" value={active.name} onChange={(e) => s.updateLevel(active.id, { name: e.target.value })} className={`${input} w-36`} />
-        <label className="text-[10px] text-neutral-400 flex items-center gap-1.5">
+        <label className="text-[11px] text-neutral-400 flex items-center gap-1.5">
           Elevation, m
           <input key={active.id} type="number" step={0.1} defaultValue={active.elevation} onBlur={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v !== active.elevation) s.updateLevel(active.id, { elevation: v }) }} className={`${input} w-20`} />
         </label>

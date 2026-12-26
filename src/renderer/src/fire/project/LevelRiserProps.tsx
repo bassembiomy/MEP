@@ -29,7 +29,7 @@ export const LevelRiserProps: React.FC<{ levelId: Id; locked: boolean }> = ({
       className="border-t border-neutral-850 pt-2 flex flex-col gap-1 text-[11px] text-neutral-400"
       data-testid="props-level-riser"
     >
-      <div className="text-[10px] font-bold text-neutral-500 uppercase">Riser (floor valve)</div>
+      <div className="text-[11px] font-semibold text-neutral-500">Riser (floor valve)</div>
       {riser ? (
         <>
           <div>

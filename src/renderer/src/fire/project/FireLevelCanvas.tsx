@@ -1815,7 +1815,7 @@ export const FireLevelCanvas: React.FC<{
           </div>
         )}
       </div>
-      <div className="text-[10px] text-neutral-500 px-1" data-testid="canvas-hint">
+      <div className="text-[11px] text-neutral-500 px-1" data-testid="canvas-hint">
         <span className="inline-flex gap-1 mr-2 align-middle">
           <button
             type="button"

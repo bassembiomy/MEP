@@ -159,9 +159,9 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
             key={s.number}
             onClick={() => setActiveSheet(i)}
             title={s.title}
-            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
               i === sheetIndex
-                ? 'bg-red-600 text-white'
+                ? 'bg-blue-600 text-white'
                 : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200 hover:bg-neutral-850'
             }`}
           >
@@ -172,7 +172,7 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
         {writing && <Working small text="Writing the file" />}
         <button
           onClick={fit}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-neutral-900 text-neutral-300 hover:bg-neutral-850 cursor-pointer"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-neutral-900 text-neutral-300 hover:bg-neutral-850 cursor-pointer"
         >
           <Maximize size={13} /> Fit
         </button>
@@ -184,14 +184,14 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
               'image/svg+xml'
             )
           }
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-neutral-900 text-neutral-300 hover:bg-neutral-850 cursor-pointer"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-neutral-900 text-neutral-300 hover:bg-neutral-850 cursor-pointer"
         >
           <FileImage size={13} /> Export SVG
         </button>
         <button
           disabled={writing}
           onClick={() => void write(async () => { const text = await dxf(); if (text) downloadText(`${prefix}_${base}.dxf`, text, 'application/dxf') })}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-gradient-to-r from-red-600 to-orange-500 text-white shadow-lg shadow-red-500/20 cursor-pointer"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
         >
           <Download size={13} /> Export DXF
         </button>
@@ -203,7 +203,7 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
             const zip = await buildPackage()
             if (zip) downloadBytes(zip.name, zip.data, 'application/zip')
           })}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-neutral-900 text-neutral-300 hover:bg-neutral-850 cursor-pointer"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-neutral-900 text-neutral-300 hover:bg-neutral-850 cursor-pointer"
         >
           <Package size={13} /> Export package (.zip)
         </button>
@@ -222,7 +222,7 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
               setDwgBusy(false)
             }
           }}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-neutral-100 text-neutral-900 hover:bg-white cursor-pointer disabled:opacity-50"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-neutral-100 text-neutral-900 hover:bg-white cursor-pointer disabled:opacity-50"
         >
           <Download size={13} /> Export DWG
         </button>
@@ -235,7 +235,7 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
         </div>
       )}
       {sheet && (
-        <div className="text-[10px] text-neutral-500">
+        <div className="text-[11px] text-neutral-500">
           {sheet.number} - {sheet.title} | {sheet.paper} | 1:{sheet.scale} | scroll to zoom, drag to
           pan
         </div>
@@ -257,7 +257,7 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
       >
         <div
           ref={layerRef}
-          className="absolute top-0 left-0 bg-white shadow-2xl"
+          className="absolute top-0 left-0 bg-white"
           style={{
             width: rasterW,
             height: rasterW * aspect,

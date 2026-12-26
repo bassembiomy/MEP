@@ -24,14 +24,14 @@ export const BimCostStep: React.FC<{ src: BimSources; model: BimModel; busy?: bo
       <div className={`${card} flex flex-wrap gap-6 items-start`}>
         <div>
           <div className="text-[11px] text-neutral-400">{c.complete ? 'All services with VAT' : 'All services with VAT, not complete'}</div>
-          <div data-testid="building-total" className={`text-2xl font-bold ${c.complete ? 'text-neutral-100' : 'text-amber-300'}`}>{egp(c.total)} EGP</div>
+          <div data-testid="building-total" className={`text-2xl font-semibold ${c.complete ? 'text-neutral-100' : 'text-amber-300'}`}>{egp(c.total)} EGP</div>
           <div className="text-[11px] text-neutral-400 mt-1">Range without safety margin: {egp(c.low)} to {egp(c.high)}</div>
         </div>
         <button disabled={busy} className={`${button} ml-auto disabled:opacity-50`} onClick={() => downloadText(`Building_cost_${safeFileName(model.name)}.csv`, buildingCostCsv(c, model.name, today), 'text/csv')}><Download size={13} /> Bill of quantities of all services (CSV)</button>
       </div>
       <div className={`${card} overflow-x-auto`}>
         <table className="w-full text-xs text-neutral-300">
-          <thead className="text-[10px] text-neutral-500 text-left"><tr><th className="py-1">Discipline</th>{['Direct cost', 'Overhead, margin, profit', 'VAT', 'Total, EGP', 'On assumed rates'].map((h) => <th key={h} className="text-right">{h}</th>)}<th className="pl-4">State</th></tr></thead>
+          <thead className="text-[11px] text-neutral-500 text-left"><tr><th className="py-1">Discipline</th>{['Direct cost', 'Overhead, margin, profit', 'VAT', 'Total, EGP', 'On assumed rates'].map((h) => <th key={h} className="text-right">{h}</th>)}<th className="pl-4">State</th></tr></thead>
           <tbody>
             {c.parts.map(({ id, title, e }) => (
               <tr key={id} className="border-t border-neutral-800">

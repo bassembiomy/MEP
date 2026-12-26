@@ -54,7 +54,7 @@ const RoomRow = React.memo(function RoomRow({ z, project, selected, tags }: { z:
               aria-label={`Outside wall ${side}`}
               aria-pressed={on}
               onClick={() => updateZone(z.id, { exteriorSides: on ? z.exteriorSides!.filter((s) => s !== side) : [...(z.exteriorSides ?? []), side] })}
-              className={`w-6 h-7 mr-0.5 rounded text-[11px] font-bold cursor-pointer ${on ? 'bg-blue-600 text-white' : 'bg-neutral-950 text-neutral-500 border border-neutral-800'}`}
+              className={`w-6 h-7 mr-0.5 rounded text-[11px] font-semibold cursor-pointer ${on ? 'bg-blue-600 text-white' : 'bg-neutral-950 text-neutral-500 border border-neutral-800'}`}
             >
               {side[0].toUpperCase()}
             </button>
@@ -74,8 +74,8 @@ const RoomRow = React.memo(function RoomRow({ z, project, selected, tags }: { z:
           {SYSTEMS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
       </td>
-      <td className="px-1.5 text-right font-mono">{heatText(load.totalLoad, metric)}</td>
-      <td className="px-1.5 text-right font-mono">{flowForDisplay(load.supplyCfm, project.units)}</td>
+      <td className="px-1.5 text-right">{heatText(load.totalLoad, metric)}</td>
+      <td className="px-1.5 text-right">{flowForDisplay(load.supplyCfm, project.units)}</td>
       <td className="px-1.5 whitespace-nowrap" title={z.catalogModel}>{n === 0 ? '-' : n > 2 ? `${n} units` : tags}{locked(z) && <Lock size={11} className="inline ml-1 text-neutral-500" />}</td>
       <td className={`px-1.5 min-w-32 leading-tight ${st.kind === 'ok' ? 'text-emerald-400' : st.kind === 'check' ? 'text-amber-300' : 'text-neutral-500'}`}><Icon size={13} className="inline mr-1 -mt-0.5" />{st.text}</td>
     </tr>
@@ -107,7 +107,7 @@ export const RoomsPanel: React.FC = () => {
         <button
           data-testid="design-rooms"
           onClick={() => setFailed(designRooms(zones.map((z) => z.id)))}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
+          className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
         >
           <Sparkles size={14} /> Design all rooms
         </button>
@@ -119,7 +119,7 @@ export const RoomsPanel: React.FC = () => {
       )}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs text-neutral-300 border-separate border-spacing-y-1">
-          <thead className="text-[10px] text-neutral-500">
+          <thead className="text-[11px] text-neutral-500">
             <tr>
               {['Room', 'Space type', `Height, ${metric ? 'm' : 'ft'}`, 'People', 'Outside walls', 'Glass, %', 'Above', 'System', `Load, ${metric ? 'kW' : 'MBH'}`, `Supply, ${flowUnit(project.units)}`, 'Units', 'Status'].map((h) => (
                 <th key={h} className="px-1.5 py-1 font-semibold whitespace-nowrap">{h}</th>

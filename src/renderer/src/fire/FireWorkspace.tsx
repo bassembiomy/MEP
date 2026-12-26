@@ -9,7 +9,6 @@ import {
   FileText,
   FlameKindling,
   Building2,
-  Flame,
   Droplets,
   Network,
   GraduationCap,
@@ -43,6 +42,7 @@ import { SystemCheckPanel } from './SystemCheckPanel'
 import { ServiceCostPanel } from '../panels/ServiceCostPanel'
 import { AgentPanel } from './AgentPanel'
 import { gpmToLpm, psiToBar } from '../engine/fireProtection/hydraulics'
+import { Tabs } from '../components/Tabs'
 
 const FireCost: React.FC = () => {
   const project = useFireProjectStore((s) => s.project)
@@ -80,9 +80,9 @@ const Stat: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactN
   sub
 }) => (
   <div className="flex flex-col min-w-0">
-    <span className="text-[9px] font-bold text-neutral-500 uppercase">{label}</span>
-    <span className="text-sm font-bold text-neutral-100 font-mono">{value}</span>
-    {sub && <span className="text-[10px] text-neutral-500 font-mono">{sub}</span>}
+    <span className="text-[11px] font-semibold text-neutral-500">{label}</span>
+    <span className="text-sm font-semibold text-neutral-100">{value}</span>
+    {sub && <span className="text-[11px] text-neutral-500">{sub}</span>}
   </div>
 )
 
@@ -112,7 +112,7 @@ export const FireWorkspace: React.FC = () => {
       const t = result.tank
       return (
         <div
-          className={`bg-neutral-900 border border-neutral-850 rounded-2xl p-5 grid grid-cols-2 md:grid-cols-4 ${XL_COLS[7 + (result.standpipe ? 1 : 0) + (result.extinguishers ? 1 : 0)]} gap-4 shadow-xl`}
+          className={`bg-neutral-900 border border-neutral-850 rounded-2xl p-5 grid grid-cols-2 md:grid-cols-4 ${XL_COLS[7 + (result.standpipe ? 1 : 0) + (result.extinguishers ? 1 : 0)]} gap-4`}
         >
           <Stat
             label="Pump rated"
@@ -170,20 +170,12 @@ export const FireWorkspace: React.FC = () => {
     })()
 
   return (
-    <main className="relative z-10 flex-1 grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)_300px] gap-6 p-6">
-      <aside className="flex flex-col gap-3 min-w-0 xl:sticky xl:top-6 xl:self-start">
+    <main className="flex-1 grid grid-cols-1 xl:grid-cols-[260px_minmax(0,1fr)_300px] gap-4 p-4">
+      <aside className="flex flex-col gap-3 min-w-0 xl:sticky xl:top-17 xl:self-start">
         <ProjectTree />
       </aside>
       <div className="flex flex-col gap-5 min-w-0">
-        <div className="flex items-center gap-2 text-xs text-neutral-400">
-          <Flame size={16} className="text-red-500" />
-          <span className="font-bold uppercase tracking-wider text-neutral-300">
-            Fire Pump Room & Water Tank Design
-          </span>
-          {pending && (
-            <span className="text-[10px] text-orange-400 animate-pulse">Recalculating...</span>
-          )}
-        </div>
+        {pending && <div role="status" className="text-xs text-amber-300">Recalculating...</div>}
         {lastError && (
           <div
             data-testid="project-error"
@@ -214,22 +206,7 @@ export const FireWorkspace: React.FC = () => {
         {header}
         {(result || activeView === 'project' || activeView === 'cost') && (
           <>
-            <div className="flex flex-wrap items-center gap-2 border-b border-neutral-850 pb-2">
-              {TABS.map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setActiveView(t.id)}
-                  className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    activeView === t.id
-                      ? 'bg-gradient-to-r from-red-600 to-orange-500 text-white shadow-lg shadow-red-500/20'
-                      : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200 hover:bg-neutral-850'
-                  }`}
-                >
-                  {t.icon}
-                  {t.label}
-                </button>
-              ))}
-            </div>
+            <Tabs label="Fire fighting views" items={TABS} active={activeView} onPick={setActiveView} />
             <ErrorBoundary
               key={activeView}
               area={`The ${activeView} tab`}
@@ -263,7 +240,7 @@ export const FireWorkspace: React.FC = () => {
           <div className="text-xs text-neutral-500">Computing...</div>
         )}
       </div>
-      <aside className="flex flex-col gap-3 min-w-0 xl:sticky xl:top-6 xl:self-start">
+      <aside className="flex flex-col gap-3 min-w-0 xl:sticky xl:top-17 xl:self-start">
         <PropertiesPanel />
       </aside>
     </main>

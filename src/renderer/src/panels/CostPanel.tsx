@@ -78,11 +78,11 @@ export const CostPanel: React.FC = () => {
       )}
 
       <div className={card}>
-        <div className="text-xs font-bold text-neutral-200 mb-2">Units and brands</div>
+        <div className="text-xs font-semibold text-neutral-200 mb-2">Units and brands</div>
         <div className="flex flex-col gap-2">
           {e.offers.map(({ group, options, chosen }) => (
             <div key={group.key} className="flex flex-wrap items-center gap-2 text-xs text-neutral-300">
-              <span className="w-64">{group.qty} x {group.model}, {(group.btuh / 12000).toFixed(1)} TR<span className="block text-[10px] text-neutral-500">{group.rooms.join(', ')}</span></span>
+              <span className="w-64">{group.qty} x {group.model}, {(group.btuh / 12000).toFixed(1)} TR<span className="block text-[11px] text-neutral-500">{group.rooms.join(', ')}</span></span>
               {options.length > 0 ? (
                 <select aria-label={`Market unit for ${group.model}`} value={chosen?.id} onChange={(ev) => set({ offers: { ...pricing.offers, [group.key]: ev.target.value } })} className={`${input} flex-1 min-w-72`}>
                   {options.map((m) => <option key={m.id} value={m.id}>{offerText(m)}</option>)}
@@ -99,12 +99,12 @@ export const CostPanel: React.FC = () => {
       <CostTable lines={e.lines} rates={pricing.rates} setRate={(key, text) => setKey('rates', key, text)} fixed={(l) => l.section === 'Equipment'} />
 
       <div className={card}>
-        <button className="text-xs font-bold text-neutral-200 cursor-pointer" aria-expanded={showList} onClick={() => setShowList(!showList)}>Price list: {list.length} prices, {new Set(list.map((m) => m.brand)).size} brands {showList ? '−' : '+'}</button>
+        <button className="text-xs font-semibold text-neutral-200 cursor-pointer" aria-expanded={showList} onClick={() => setShowList(!showList)}>Price list: {list.length} prices, {new Set(list.map((m) => m.brand)).size} brands {showList ? '−' : '+'}</button>
         <p className="text-[11px] text-neutral-500 mt-1">Egypt, EGP. Shop prices include 14 % VAT and no installation; the estimate takes the VAT out and adds it once at the end. Prices change: confirm them with the supplier before you send an offer.</p>
         {showList && (
           <div className="max-h-96 overflow-auto mt-2">
             <table className="w-full text-xs text-neutral-300">
-              <thead className="text-[10px] text-neutral-500 text-left"><tr>{['Brand', 'Model', 'Type', 'HP', 'Btu/h', 'Heating', 'Inverter', 'Price, EGP', 'Date', 'Source'].map((h) => <th key={h} className="py-1">{h}</th>)}</tr></thead>
+              <thead className="text-[11px] text-neutral-500 text-left"><tr>{['Brand', 'Model', 'Type', 'HP', 'Btu/h', 'Heating', 'Inverter', 'Price, EGP', 'Date', 'Source'].map((h) => <th key={h} className="py-1">{h}</th>)}</tr></thead>
               <tbody>
                 {list.map((m) => (
                   <tr key={m.id} className="border-t border-neutral-800">

@@ -74,7 +74,7 @@ export const ModelStep: React.FC<{ data: BimData; clashMode: boolean }> = ({ dat
         {clashMode ? <ClashList list={clashes} model={data.model} active={clash} onPick={setClash} /> : (
           <>
             <section className={`${card} flex flex-col gap-1`}>
-              <h2 className="text-sm font-bold text-neutral-200 mb-1">Systems</h2>
+              <h2 className="text-sm font-semibold text-neutral-200 mb-1">Systems</h2>
               {systems.map((s) => (
                 <div key={s} className="flex items-center gap-2 text-xs text-neutral-300">
                   <label className="flex items-center gap-2 flex-1 cursor-pointer"><input type="checkbox" checked={!hidden.has(s)} onChange={() => toggle(s)} /><span className="w-3 h-3 rounded-sm shrink-0" style={{ background: SYSTEMS[s].color }} />{SYSTEMS[s].name}</label>
@@ -103,7 +103,7 @@ const PartData: React.FC<{ e: BimElement; data: BimData }> = ({ e, data }) => {
   const to = e.disc === 'HVAC' ? 'hvac' : e.disc === 'FIRE' ? 'fire' : e.disc === 'PLUMBING' ? 'plumbing' : null
   return (
     <section className={`${card} flex flex-col gap-2`} data-testid="bim-part">
-      <h2 className="text-sm font-bold text-neutral-200">{e.family}</h2>
+      <h2 className="text-sm font-semibold text-neutral-200">{e.family}</h2>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">{rows.map(([k, v]) => <React.Fragment key={k}><dt className="text-neutral-400">{k}</dt><dd className="text-neutral-200 break-words min-w-0">{v}</dd></React.Fragment>)}</dl>
       {to && <button className={`${btn} self-start`} onClick={() => setDiscipline(to)}><ExternalLink size={14} /> Change it in {to === 'hvac' ? 'HVAC' : to === 'fire' ? 'Fire Fighting' : 'Plumbing'}</button>}
     </section>
@@ -120,7 +120,7 @@ const ClashList: React.FC<{ list: ClashGroup[]; model: BimData['model']; active:
   const name = new Map(model.levels.map((l) => [l.id, l.name]))
   return (
     <section className={`${card} flex flex-col gap-2 min-h-0 xl:max-h-[calc(100vh-220px)]`}>
-      <div className="flex items-center gap-2"><h2 className="text-sm font-bold text-neutral-200 mr-auto">{list.length ? `${list.length} clashes` : 'No clashes'}</h2>
+      <div className="flex items-center gap-2"><h2 className="text-sm font-semibold text-neutral-200 mr-auto">{list.length ? `${list.length} clashes` : 'No clashes'}</h2>
         {list.length > 0 && <select aria-label="Show clashes" className={input} value={filter} onChange={(e) => setFilter(e.target.value as 'open' | 'all')}><option value="open">Open</option><option value="all">All</option></select>}
       </div>
       {!list.length && <p className="text-xs text-neutral-400">Every service keeps the free gap to the others, the columns and the slabs.</p>}

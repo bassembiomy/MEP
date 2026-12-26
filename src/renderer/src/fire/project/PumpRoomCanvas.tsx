@@ -1041,7 +1041,7 @@ export const PumpRoomCanvas: React.FC<{ fitSignal: number; hiddenLayers: Set<str
           </div>
         )}
       </div>
-      <div className="text-[10px] text-neutral-500 px-1" data-testid="pr-hint">
+      <div className="text-[11px] text-neutral-500 px-1" data-testid="pr-hint">
         {hint}
       </div>
     </div>

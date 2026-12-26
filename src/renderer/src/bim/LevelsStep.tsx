@@ -27,7 +27,7 @@ export const LevelsStep: React.FC<{ data: BimData }> = ({ data }) => {
     <div className="grid grid-cols-1 2xl:grid-cols-4 gap-4 items-start">
       <section className={`${card} 2xl:col-span-3 min-w-0 flex flex-col gap-3`}>
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-bold text-neutral-200 mr-auto">Heights of the building</h2>
+          <h2 className="text-sm font-semibold text-neutral-200 mr-auto">Heights of the building</h2>
           <button className={btn} data-testid="bim-auto" disabled={busy} onClick={() => void s.autoCoordinate()} title="Tries the order of the layers on every level and steps small pipes around each other"><Wand2 size={14} /> {busy ? `Coordinating ${Math.round(s.coordinating! * 100)} %` : 'Coordinate heights'}</button>
           {busy && <button className={btn} data-testid="bim-auto-stop" onClick={s.stopCoordination}>Stop</button>}
           <button className={btn} onClick={s.relink} title="Read the levels from the projects again"><RefreshCw size={14} /> Levels from projects</button>
@@ -45,13 +45,13 @@ export const LevelsStep: React.FC<{ data: BimData }> = ({ data }) => {
                   <React.Fragment key={l.id}>
                     <tr className="border-t border-neutral-800" data-testid="bim-level">
                       <td className="px-1"><button aria-label={`Layers of ${l.name}`} aria-expanded={open === l.id} className="p-1 cursor-pointer text-neutral-400 hover:text-white" onClick={() => setOpen(open === l.id ? null : l.id)}>{open === l.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button></td>
-                      <td className="px-2 py-1.5 font-bold">{l.name}</td>
+                      <td className="px-2 py-1.5 font-semibold">{l.name}</td>
                       <td className="px-2 tabular-nums">{lvl(l.elev)}</td>
                       <td className="px-2"><Num bare label={`Floor to floor, ${l.name}`} value={l.height} min={2} max={30} step={0.05} className="w-20" onChange={(v) => s.setHeight(l.id, v)} /></td>
                       <td className="px-2"><Num bare label={`Slab, ${l.name}`} value={l.slab * 1000} min={80} max={1500} step={10} className="w-20" onChange={(v) => s.setLevel(l.id, { slab: v / 1000 })} /></td>
                       <td className="px-2"><Num bare label={`Beam, ${l.name}`} value={l.beam * 1000} max={2500} step={50} className="w-20" onChange={(v) => s.setLevel(l.id, { beam: v / 1000 })} /></td>
                       <td className="px-2"><Num bare label={`Ceiling, ${l.name}`} value={l.ceiling ?? 0} max={l.height - l.slab} step={0.05} className="w-20" onChange={(v) => s.setLevel(l.id, { ceiling: v >= 1.5 ? v : null })} /></td>
-                      <td className={`px-2 tabular-nums ${short ? 'text-red-300 font-bold' : ''}`}>{z?.bands.length ? `${Math.round(z.needed * 1000)} / ${Math.round(z.available * 1000)}` : '-'}</td>
+                      <td className={`px-2 tabular-nums ${short ? 'text-red-300 font-semibold' : ''}`}>{z?.bands.length ? `${Math.round(z.needed * 1000)} / ${Math.round(z.available * 1000)}` : '-'}</td>
                       <td className="px-1"><button className="p-1 cursor-pointer text-neutral-400 hover:text-white" title="Use these heights and layers for all floors above" aria-label={`Copy ${l.name} to the floors above`} onClick={() => s.copyUp(l.id)}><CopyPlus size={14} /></button></td>
                     </tr>
                     {open === l.id && <tr><td /><td colSpan={8} className="px-2 pb-3"><Layers l={l} data={data} /><div className="flex flex-wrap gap-3 mt-3">
@@ -70,7 +70,7 @@ export const LevelsStep: React.FC<{ data: BimData }> = ({ data }) => {
       </section>
       <div className="flex flex-col gap-4 min-w-0">
         <section className={`${card} flex flex-col gap-2`}>
-          <h2 className="text-sm font-bold text-neutral-200">Rules</h2>
+          <h2 className="text-sm font-semibold text-neutral-200">Rules</h2>
           <Num label="Free gap between services" unit="mm" value={settings.clearance * 1000} max={200} step={5} onChange={(v) => s.change({ clearance: v / 1000, offsets: {} })} />
           <label className="flex items-center gap-2 text-xs text-neutral-300"><input type="checkbox" checked={settings.supports} onChange={(e) => s.change({ supports: e.target.checked })} /> Show hangers and supports</label>
           <details className="text-xs text-neutral-300">
@@ -84,7 +84,7 @@ export const LevelsStep: React.FC<{ data: BimData }> = ({ data }) => {
           </details>
         </section>
         <section className={`${card} flex flex-col gap-2 max-h-[60vh] overflow-y-auto`}>
-          <h2 className="text-sm font-bold text-neutral-200">Checks</h2>
+          <h2 className="text-sm font-semibold text-neutral-200">Checks</h2>
           {lost.length > 0 && <Note status="WARN" text={`Not in the model: ${lost.join(', ')}. Link them in the table, or read the levels from the projects again.`} />}
           {notes.map((n, i) => <Note key={i} {...n} />)}
           {!notes.length && !lost.length && <p className="text-xs text-neutral-400">Nothing to report.</p>}

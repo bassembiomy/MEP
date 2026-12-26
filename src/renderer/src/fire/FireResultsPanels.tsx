@@ -27,8 +27,8 @@ export const Card: React.FC<{ title: string; children: React.ReactNode }> = ({
   title,
   children
 }) => (
-  <div className="bg-neutral-900 border border-neutral-850 p-5 rounded-2xl flex flex-col gap-3 shadow-xl">
-    <div className="text-xs font-bold text-neutral-300 uppercase tracking-wider">{title}</div>
+  <div className="bg-neutral-900 border border-neutral-850 p-5 rounded-2xl flex flex-col gap-3">
+    <div className="text-xs font-semibold text-neutral-300">{title}</div>
     {children}
   </div>
 )
@@ -38,7 +38,7 @@ export const KV: React.FC<{ rows: [string, React.ReactNode][] }> = ({ rows }) =>
     {rows.map(([k, v]) => (
       <React.Fragment key={k}>
         <dt className="text-neutral-500">{k}</dt>
-        <dd className="text-neutral-200 font-mono text-right">{v}</dd>
+        <dd className="text-neutral-200 text-right">{v}</dd>
       </React.Fragment>
     ))}
   </dl>
@@ -51,11 +51,11 @@ export const Table: React.FC<{
   rowCls?: (i: number) => string
 }> = ({ head, rows, dense, rowCls }) => (
   <div className="overflow-x-auto">
-    <table className={`w-full text-left ${dense ? 'text-[10px]' : 'text-xs'}`}>
+    <table className={`w-full text-left ${dense ? 'text-[11px]' : 'text-xs'}`}>
       <thead>
-        <tr className="border-b border-neutral-800 text-neutral-500 uppercase text-[9px] tracking-wide">
+        <tr className="border-b border-neutral-800 text-neutral-500 text-[11px]">
           {head.map((h) => (
-            <th key={h} className="py-1.5 px-2 font-bold whitespace-nowrap">
+            <th key={h} className="py-1.5 px-2 font-semibold whitespace-nowrap">
               {h}
             </th>
           ))}
@@ -68,7 +68,7 @@ export const Table: React.FC<{
             className={`border-b border-neutral-850 hover:bg-neutral-850/60 ${rowCls ? rowCls(i) : ''}`}
           >
             {r.map((c, j) => (
-              <td key={j} className="py-1.5 px-2 font-mono text-neutral-300 whitespace-nowrap">
+              <td key={j} className="py-1.5 px-2 text-neutral-300 whitespace-nowrap">
                 {c}
               </td>
             ))}
@@ -166,7 +166,7 @@ export const HydraulicCalcPanel: React.FC<R> = ({ result }) => {
               ['Governing case', d.governingCase],
               [
                 'Pump demand',
-                <span key="pd" className="text-orange-400 font-bold">
+                <span key="pd" className="text-orange-400 font-semibold">
                   {f(d.pumpDemandFlowGpm, 0)} gpm @ {f(d.pumpDemandPressurePsi, 1)} psi
                 </span>
               ]
@@ -208,13 +208,13 @@ export const StandpipePanel: React.FC<R> = ({ result }) => {
             rows={[
               [
                 'Governing riser',
-                <span key="g" className="text-orange-400 font-bold">
+                <span key="g" className="text-orange-400 font-semibold">
                   {sp.governingRiserTag}
                 </span>
               ],
               [
                 'Q @ P at pump',
-                <span key="q" className="text-orange-400 font-bold">
+                <span key="q" className="text-orange-400 font-semibold">
                   {f(q, 0)} gpm @ {f(p, 1)} psi
                 </span>
               ],
@@ -262,7 +262,7 @@ export const StandpipePanel: React.FC<R> = ({ result }) => {
           key={r.tag}
           title={`${r.tag} - ${r.location} (${formatPipeSize(r.sizeIn)} riser${r.tag === sp.governingRiserTag ? ', governing' : ''})`}
         >
-          <div className="text-[10px] text-neutral-500 font-mono">
+          <div className="text-[11px] text-neutral-500">
             Base {f(r.bottomElevationM, 2)} m · top outlet {f(r.topElevationM, 2)} m · run to pump{' '}
             {f(r.horizontalRunToPumpM, 1)} m · required at pump {f(r.requiredPressureAtPumpPsi, 1)}{' '}
             psi ({f(psiToBar(r.requiredPressureAtPumpPsi), 1)} bar)
@@ -305,7 +305,7 @@ export const StandpipePanel: React.FC<R> = ({ result }) => {
         </Card>
       ))}
       {gov && (
-        <div className="text-[10px] text-neutral-600 -mt-3">
+        <div className="text-[11px] text-neutral-600 -mt-3">
           Amber rows need a pressure-regulating device; blue rows are the flowing outlets of the
           hydraulic design (top of the floors listed first).
         </div>
@@ -327,7 +327,7 @@ export const StandpipePanel: React.FC<R> = ({ result }) => {
               </div>
               <div className="flex flex-col gap-0.5 min-w-0">
                 <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
-                <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
+                <div className="text-[11px] text-orange-400/80">{c.reference}</div>
                 <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
               </div>
             </div>
@@ -529,7 +529,7 @@ export const PumpsPanel: React.FC<R> = ({ result }) => {
                   </div>
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
-                    <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
+                    <div className="text-[11px] text-orange-400/80">{c.reference}</div>
                     <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
                   </div>
                 </div>
@@ -781,7 +781,7 @@ const STATUS_STYLE: Record<CheckStatus, { cls: string; icon: React.ReactNode }> 
 
 export const StatusChip: React.FC<{ status: CheckStatus }> = ({ status }) => (
   <span
-    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${STATUS_STYLE[status].cls}`}
+    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${STATUS_STYLE[status].cls}`}
   >
     {STATUS_STYLE[status].icon}
     {status}
@@ -857,9 +857,9 @@ export const ChecksPanel: React.FC<R> = ({ result }) => {
           <button
             key={k}
             onClick={() => setFilter(k)}
-            className={`px-3 py-1 rounded-lg text-[11px] font-bold uppercase cursor-pointer ${
+            className={`px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
               filter === k
-                ? 'bg-red-600 text-white'
+                ? 'bg-blue-600 text-white'
                 : 'bg-neutral-950 text-neutral-400 hover:text-neutral-200'
             }`}
           >
@@ -882,7 +882,7 @@ export const ChecksPanel: React.FC<R> = ({ result }) => {
               </div>
               <div className="flex flex-col gap-0.5 min-w-0 flex-1">
                 <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
-                <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
+                <div className="text-[11px] text-orange-400/80">{c.reference}</div>
                 <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
               </div>
               {showable && loc && (
@@ -898,7 +898,7 @@ export const ChecksPanel: React.FC<R> = ({ result }) => {
                   onClick={() =>
                     isPr ? showPumpRoomAt(loc.x, loc.y) : showLevelAt(c.levelId!, loc.x, loc.y)
                   }
-                  className="shrink-0 px-2.5 py-1 rounded-lg bg-neutral-950 border border-neutral-800 text-[10px] font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+                  className="shrink-0 px-2.5 py-1 rounded-lg bg-neutral-950 border border-neutral-800 text-[11px] font-semibold text-neutral-300 hover:text-red-400 cursor-pointer"
                 >
                   Show
                 </button>
@@ -931,12 +931,12 @@ export const ReportPanel: React.FC<R> = ({ result }) => {
           onClick={() =>
             downloadText(`FP_${safeFileName(result.input.projectName)}_report.txt`, text)
           }
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-gradient-to-r from-red-600 to-orange-500 text-white cursor-pointer"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
         >
           <Download size={13} /> Download .txt
         </button>
       </div>
-      <pre className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 text-[10px] leading-snug text-neutral-300 font-mono overflow-auto max-h-[70vh] whitespace-pre">
+      <pre className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 text-[11px] leading-snug text-neutral-300 overflow-auto max-h-[70vh] whitespace-pre">
         {text}
       </pre>
     </Card>

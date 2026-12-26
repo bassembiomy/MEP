@@ -1,5 +1,5 @@
 import React from 'react'
-import { Check } from 'lucide-react'
+import { Steps } from '../components/Tabs'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { ServiceCostPanel } from '../panels/ServiceCostPanel'
 import { type PlStep, usePlumbingStore } from '../store/plumbingStore'
@@ -22,16 +22,9 @@ export const PlumbingWorkspace: React.FC = () => {
     { id: 'cost', title: 'Cost and prices', info: 'Quantities and rates', done: false }
   ]
   return (
-    <main className="relative z-10 flex-1 flex flex-col gap-4 p-6">
+    <main className="flex-1 flex flex-col gap-4 p-4">
       {fileError && <div role="alert" className="text-xs rounded-xl px-4 py-3 border border-red-800 text-red-200 bg-red-950/40">{fileError}</div>}
-      <nav className="flex flex-wrap gap-2">
-        {steps.map((st, i) => (
-          <button key={st.id} data-testid={`pl-step-${st.id}`} aria-current={step === st.id ? 'step' : undefined} onClick={() => setStep(st.id)} className={`flex items-center gap-2 px-3 py-1.5 rounded-xl cursor-pointer text-left border ${step === st.id ? 'bg-cyan-950 border-cyan-700' : 'bg-neutral-900 border-neutral-800 hover:bg-neutral-800'}`}>
-            <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${st.done ? 'bg-emerald-600 text-white' : 'bg-neutral-800 text-neutral-300'}`}>{st.done ? <Check size={12} /> : i + 1}</span>
-            <span><span className="block text-xs font-bold text-neutral-200">{st.title}</span><span className="block text-[11px] text-neutral-400">{st.info}</span></span>
-          </button>
-        ))}
-      </nav>
+      <Steps items={steps} active={step} onPick={setStep} prefix="pl-step" />
       <ErrorBoundary key={step} area={steps.find((q) => q.id === step)!.title}>
         {step === 'project' ? <ProjectStep /> : step === 'plans' ? <PlansStep /> : step === 'design' ? <DesignStep /> : step === 'cost' ? <ServiceCostPanel disc="PLUMBING" name={p.name} pricing={p.pricing} save={setPricing} /> : <DrawingsStep />}
       </ErrorBoundary>

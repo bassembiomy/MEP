@@ -3,7 +3,7 @@ import { ArrowLeftRight } from 'lucide-react';
 import { airForCooling, coolingOfAir, DEFAULT_BASIS, FLOW_UNITS, fromBtuh, fromCfm, HEAT_UNITS, toBtuh, toCfm } from '../engine/airUnits';
 
 const shown = (v: number, digits: number): string => String(Number(v.toFixed(digits)));
-const box = 'w-full bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs px-2 py-1.5 rounded-lg font-mono focus:border-blue-600 focus:outline-none';
+const box = 'w-full bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs px-2 py-1.5 rounded-lg focus:border-blue-600 focus:outline-none';
 
 /** Type in any field: the others follow. `room`: airflow (CFM), cooling (Btu/h) and sensible share of the selected room. */
 export const UnitConverter: React.FC<{ room?: { cfm: number; btuh: number; shr: number }; metric: boolean }> = ({ room, metric }) => {
@@ -22,7 +22,7 @@ export const UnitConverter: React.FC<{ room?: { cfm: number; btuh: number; shr: 
     else setCfm(airForCooling(btuh, b));
   };
   const field = (id: string, label: string, value: string, apply: (v: number) => void): React.ReactElement => (
-    <label key={id} className="flex flex-col gap-1 text-[10px] text-neutral-400">
+    <label key={id} className="flex flex-col gap-1 text-[11px] text-neutral-400">
       {label}
       <input
         type="number" min={0} step="any" aria-label={`Convert ${label}`}
@@ -55,7 +55,7 @@ export const UnitConverter: React.FC<{ room?: { cfm: number; btuh: number; shr: 
           {field('drop', `Air temperature drop, ${metric ? '°C' : '°F'}`, shown(basis.dropF * k, 1), (v) => v > 0 && rebase({ ...basis, dropF: v / k }))}
           {field('shr', 'Sensible share (SHR)', shown(basis.shr, 2), (v) => v > 0 && v <= 1 && rebase({ ...basis, shr: v }))}
         </div>
-        <p className="text-[10px] text-neutral-500 leading-relaxed">
+        <p className="text-[11px] text-neutral-500 leading-relaxed">
           Total Btu/h = 1.08 × CFM × ΔT(°F) ÷ SHR, standard air at sea level. This basis gives {Math.round(airForCooling(12000, basis))} CFM per TR.
         </p>
         {room && (

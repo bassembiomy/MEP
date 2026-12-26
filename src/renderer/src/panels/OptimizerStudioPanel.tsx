@@ -64,7 +64,7 @@ export const OptimizerStudioPanel: React.FC = () => {
 
   if (!selectedZone) {
     return (
-      <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-2xl text-center text-neutral-500 text-xs shadow-xl">
+      <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-2xl text-center text-neutral-500 text-xs">
         <Sparkles size={24} className="text-neutral-700 mx-auto mb-3 animate-pulse" />
         Select or draw a zone to run the multi-objective optimizer.
       </div>
@@ -129,11 +129,11 @@ export const OptimizerStudioPanel: React.FC = () => {
     optimizationWeights.wPreference || 1.0;
 
   return (
-    <div className="flex flex-col gap-6 bg-neutral-900 border border-neutral-800 p-5 rounded-2xl backdrop-blur-md shadow-2xl">
+    <div className="flex flex-col gap-6 bg-neutral-900 border border-neutral-800 p-5 rounded-2xl">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-3 border-b border-neutral-800 pb-4">
         <div>
-          <h2 className="text-sm font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-1.5">
+          <h2 className="text-sm font-semibold text-neutral-200 flex items-center gap-1.5">
             <Sparkles size={16} className="text-amber-500" />
             Deterministic Multi-Objective HVAC Optimizer Studio
           </h2>
@@ -148,7 +148,7 @@ export const OptimizerStudioPanel: React.FC = () => {
             onClick={undo}
             disabled={undoStack.length === 0}
             title="Undo last deployment (Ctrl+Z)"
-            className="flex items-center gap-1 bg-neutral-950 hover:bg-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed border border-neutral-800 text-neutral-300 px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition-all cursor-pointer"
+            className="flex items-center gap-1 bg-neutral-950 hover:bg-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed border border-neutral-800 text-neutral-300 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
           >
             <Undo2 size={12} />
             Undo ({undoStack.length})
@@ -157,12 +157,12 @@ export const OptimizerStudioPanel: React.FC = () => {
             onClick={redo}
             disabled={redoStack.length === 0}
             title="Redo deployment (Ctrl+Y)"
-            className="flex items-center gap-1 bg-neutral-950 hover:bg-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed border border-neutral-800 text-neutral-300 px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition-all cursor-pointer"
+            className="flex items-center gap-1 bg-neutral-950 hover:bg-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed border border-neutral-800 text-neutral-300 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
           >
             <Redo2 size={12} />
             Redo ({redoStack.length})
           </button>
-          <span className="bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl text-neutral-400 font-mono text-[10px]">
+          <span className="bg-neutral-950 border border-neutral-800 px-3 py-1.5 rounded-xl text-neutral-400 text-[11px]">
             Airflow: <strong className="text-emerald-400">{loadResult.supplyCfm} {isImperial ? 'CFM' : 'L/s'}</strong>
           </span>
         </div>
@@ -177,7 +177,7 @@ export const OptimizerStudioPanel: React.FC = () => {
           </div>
           <button
             onClick={undo}
-            className="text-[10px] underline font-bold hover:text-white cursor-pointer"
+            className="text-[11px] underline font-semibold hover:text-white cursor-pointer"
           >
             Undo Deployment
           </button>
@@ -203,14 +203,14 @@ export const OptimizerStudioPanel: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setPreview(null)}
-              className="text-[10px] text-neutral-400 hover:text-white bg-neutral-900 px-2.5 py-1 rounded-lg border border-neutral-800 cursor-pointer"
+              className="text-[11px] text-neutral-400 hover:text-white bg-neutral-900 px-2.5 py-1 rounded-lg border border-neutral-800 cursor-pointer"
             >
               Clear Preview
             </button>
             <button
               onClick={() => handleApplyCandidate(activePreview.candidate)}
               disabled={activePreview.isApplyDisabled}
-              className="text-[10px] text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 font-bold px-3 py-1 rounded-lg transition-all cursor-pointer"
+              className="text-[11px] text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 font-semibold px-3 py-1 rounded-lg cursor-pointer"
             >
               Commit Design
             </button>
@@ -221,19 +221,19 @@ export const OptimizerStudioPanel: React.FC = () => {
       {/* Optimization Multi-Objective Weight Sliders */}
       <div className="bg-neutral-950/80 border border-neutral-850 p-4 rounded-xl flex flex-col gap-3">
         <div className="flex justify-between items-center">
-          <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider flex items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-neutral-400 flex items-center gap-1.5">
             <Sliders size={12} className="text-blue-500" />
             Configurable Scoring Weights & Objectives
           </span>
-          <span className="text-[9px] text-neutral-500 font-mono">Normalized Sum: 100%</span>
+          <span className="text-[11px] text-neutral-500">Normalized Sum: 100%</span>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 text-[10px]">
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 text-[11px]">
           {/* Comfort Weight */}
           <div className="flex flex-col gap-1">
             <div className="flex justify-between text-neutral-400">
               <span>Comfort</span>
-              <span className="font-mono text-blue-400 font-bold">{Math.round((optimizationWeights.wComfort / totalWeight) * 100)}%</span>
+              <span className=" text-blue-400 font-semibold">{Math.round((optimizationWeights.wComfort / totalWeight) * 100)}%</span>
             </div>
             <input
               type="range"
@@ -250,7 +250,7 @@ export const OptimizerStudioPanel: React.FC = () => {
           <div className="flex flex-col gap-1">
             <div className="flex justify-between text-neutral-400">
               <span>Energy</span>
-              <span className="font-mono text-emerald-400 font-bold">{Math.round((optimizationWeights.wEnergy / totalWeight) * 100)}%</span>
+              <span className=" text-emerald-400 font-semibold">{Math.round((optimizationWeights.wEnergy / totalWeight) * 100)}%</span>
             </div>
             <input
               type="range"
@@ -267,7 +267,7 @@ export const OptimizerStudioPanel: React.FC = () => {
           <div className="flex flex-col gap-1">
             <div className="flex justify-between text-neutral-400">
               <span>Low Cost</span>
-              <span className="font-mono text-amber-400 font-bold">{Math.round((optimizationWeights.wCost / totalWeight) * 100)}%</span>
+              <span className=" text-amber-400 font-semibold">{Math.round((optimizationWeights.wCost / totalWeight) * 100)}%</span>
             </div>
             <input
               type="range"
@@ -284,7 +284,7 @@ export const OptimizerStudioPanel: React.FC = () => {
           <div className="flex flex-col gap-1">
             <div className="flex justify-between text-neutral-400">
               <span>Acoustics</span>
-              <span className="font-mono text-purple-400 font-bold">{Math.round((optimizationWeights.wNoise / totalWeight) * 100)}%</span>
+              <span className=" text-purple-400 font-semibold">{Math.round((optimizationWeights.wNoise / totalWeight) * 100)}%</span>
             </div>
             <input
               type="range"
@@ -301,7 +301,7 @@ export const OptimizerStudioPanel: React.FC = () => {
           <div className="flex flex-col gap-1">
             <div className="flex justify-between text-neutral-400">
               <span>Low ESP</span>
-              <span className="font-mono text-teal-400 font-bold">{Math.round((optimizationWeights.wPressure / totalWeight) * 100)}%</span>
+              <span className=" text-teal-400 font-semibold">{Math.round((optimizationWeights.wPressure / totalWeight) * 100)}%</span>
             </div>
             <input
               type="range"
@@ -318,7 +318,7 @@ export const OptimizerStudioPanel: React.FC = () => {
           <div className="flex flex-col gap-1">
             <div className="flex justify-between text-neutral-400">
               <span>Plenum</span>
-              <span className="font-mono text-neutral-400 font-bold">{Math.round((optimizationWeights.wSpace / totalWeight) * 100)}%</span>
+              <span className=" text-neutral-400 font-semibold">{Math.round((optimizationWeights.wSpace / totalWeight) * 100)}%</span>
             </div>
             <input
               type="range"
@@ -335,7 +335,7 @@ export const OptimizerStudioPanel: React.FC = () => {
           <div className="flex flex-col gap-1">
             <div className="flex justify-between text-neutral-400">
               <span>Preference</span>
-              <span className="font-mono text-pink-400 font-bold">{Math.round((optimizationWeights.wPreference / totalWeight) * 100)}%</span>
+              <span className=" text-pink-400 font-semibold">{Math.round((optimizationWeights.wPreference / totalWeight) * 100)}%</span>
             </div>
             <input
               type="range"
@@ -366,9 +366,9 @@ export const OptimizerStudioPanel: React.FC = () => {
           return (
             <div
               key={cand.id}
-              className={`flex flex-col justify-between bg-neutral-950 border p-4 rounded-xl transition-all shadow-md ${
+              className={`flex flex-col justify-between bg-neutral-950 border p-4 rounded-xl ${
                 isPreviewing
-                  ? 'border-blue-500 ring-1 ring-blue-500/50 shadow-blue-500/10'
+                  ? 'border-blue-500 ring-1 ring-blue-500/50'
                   : cand.isValid
                   ? 'border-neutral-850 hover:border-neutral-750'
                   : 'border-red-900/40 opacity-75'
@@ -379,46 +379,46 @@ export const OptimizerStudioPanel: React.FC = () => {
                 <div className="flex justify-between items-start gap-2">
                   <div>
                     <div className="flex items-center gap-2">
-                      <h3 className="text-xs font-bold text-neutral-200">
+                      <h3 className="text-xs font-semibold text-neutral-200">
                         {cand.equipment.model}
                         {cand.equipment.systemType === 'concealed' || cand.equipment.systemType === 'high-wall' || cand.equipment.systemType === 'cassette' || cand.equipment.systemType === 'fcu'
                           ? ` + Outdoor ACU (${cand.equipment.model.replace('42QSS', '38QUS').replace('42CE', '38CE')})`
                           : ''}
                       </h3>
                       {cand.categoryRankings?.isBestOverall && (
-                        <span className="flex items-center gap-0.5 text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded">
+                        <span className="flex items-center gap-0.5 text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded">
                           <Award size={10} /> Best Overall
                         </span>
                       )}
                       {cand.categoryRankings?.isBestEnergy && (
-                        <span className="flex items-center gap-0.5 text-[9px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded">
+                        <span className="flex items-center gap-0.5 text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded">
                           <Zap size={10} /> Highest Efficiency
                         </span>
                       )}
                       {cand.categoryRankings?.isLowestCost && (
-                        <span className="flex items-center gap-0.5 text-[9px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded">
+                        <span className="flex items-center gap-0.5 text-[11px] font-semibold bg-blue-500/20 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded">
                           <DollarSign size={10} /> Lowest Cost
                         </span>
                       )}
                     </div>
-                    <span className="text-[10px] text-neutral-400 capitalize">
+                    <span className="text-[11px] text-neutral-400 capitalize">
                       {cand.quantity} × {cand.systemType} ({cand.equipment.nominalTons} TR)
                       {cand.equipment.systemType === 'concealed' ? ` + ${cand.quantity} × Air-Cooled Condensing Unit (ACU)` : ''}
                     </span>
                   </div>
 
-                  <span className={`text-xs font-bold font-mono px-2.5 py-1 rounded border ${scoreColor}`}>
+                  <span className={`text-xs font-semibold px-2.5 py-1 rounded border ${scoreColor}`}>
                     Score: {cand.subscores.totalScore}
                   </span>
                 </div>
 
                 {/* Candidate Card Sub-Navigation */}
-                <div className="flex items-center gap-1.5 mt-3 border-b border-neutral-850 pb-2 text-[10px]">
+                <div className="flex items-center gap-1.5 mt-3 border-b border-neutral-850 pb-2 text-[11px]">
                   <button
                     onClick={() => setCardTab(cand.id, 'overview')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                    className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer flex items-center gap-1 ${
                       activeCardTab === 'overview'
-                        ? 'bg-neutral-800 text-white border border-neutral-700 shadow-sm'
+                        ? 'bg-neutral-800 text-white border border-neutral-700'
                         : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
                     }`}
                   >
@@ -427,9 +427,9 @@ export const OptimizerStudioPanel: React.FC = () => {
                   </button>
                   <button
                     onClick={() => setCardTab(cand.id, 'components')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                    className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer flex items-center gap-1 ${
                       activeCardTab === 'components'
-                        ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40 shadow-sm'
+                        ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40'
                         : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
                     }`}
                   >
@@ -438,9 +438,9 @@ export const OptimizerStudioPanel: React.FC = () => {
                   </button>
                   <button
                     onClick={() => setCardTab(cand.id, 'algorithm')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                    className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer flex items-center gap-1 ${
                       activeCardTab === 'algorithm'
-                        ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                        ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
                         : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
                     }`}
                   >
@@ -453,47 +453,47 @@ export const OptimizerStudioPanel: React.FC = () => {
                 {activeCardTab === 'overview' && (
                   <div className="flex flex-col gap-2 mt-2">
                     {/* Trade-off summary */}
-                    <p className="text-[10px] text-neutral-400 leading-relaxed">{cand.tradeOffSummary}</p>
+                    <p className="text-[11px] text-neutral-400 leading-relaxed">{cand.tradeOffSummary}</p>
 
                     {/* Subscores Bar Meter */}
-                    <div className="grid grid-cols-4 gap-2 mt-1 bg-neutral-900/60 p-2.5 rounded-lg border border-neutral-850 text-[9px]">
+                    <div className="grid grid-cols-4 gap-2 mt-1 bg-neutral-900/60 p-2.5 rounded-lg border border-neutral-850 text-[11px]">
                       <div>
                         <span className="text-neutral-500 block">Comfort</span>
-                        <strong className="text-blue-400 font-mono">{cand.subscores.sComfort}/100</strong>
+                        <strong className="text-blue-400">{cand.subscores.sComfort}/100</strong>
                       </div>
                       <div>
                         <span className="text-neutral-500 block">Energy</span>
-                        <strong className="text-emerald-400 font-mono">{cand.subscores.sEnergy}/100</strong>
+                        <strong className="text-emerald-400">{cand.subscores.sEnergy}/100</strong>
                       </div>
                       <div>
                         <span className="text-neutral-500 block">Cost Index</span>
-                        <strong className="text-amber-400 font-mono">{cand.subscores.sCost}/100</strong>
+                        <strong className="text-amber-400">{cand.subscores.sCost}/100</strong>
                       </div>
                       <div>
                         <span className="text-neutral-500 block">Noise (NC)</span>
-                        <strong className="text-purple-400 font-mono">{cand.subscores.sNoise}/100</strong>
+                        <strong className="text-purple-400">{cand.subscores.sNoise}/100</strong>
                       </div>
                     </div>
 
                     {/* Engineering Sizing Specifications */}
-                    <div className="mt-1 flex flex-col gap-1 text-[10px] text-neutral-400">
+                    <div className="mt-1 flex flex-col gap-1 text-[11px] text-neutral-400">
                       <div className="flex justify-between border-b border-neutral-900 pb-1">
                         <span>Installed Capacity / Flow:</span>
-                        <strong className="text-neutral-200 font-mono">
+                        <strong className="text-neutral-200">
                           {(cand.quantity * cand.equipment.totalCapacityBtuPerHour).toLocaleString()} Btu/h | {cand.quantity * cand.equipment.nominalCfm} CFM
                         </strong>
                       </div>
                       {cand.ductwork && (
                         <div className="flex justify-between border-b border-neutral-900 pb-1">
                           <span>Calculated Static Pressure:</span>
-                          <strong className="text-blue-400 font-mono font-semibold">
+                          <strong className="text-blue-400 font-semibold">
                             {cand.ductwork.criticalPath.espRequiredInWg.toFixed(3)} in.wg (Max Fan ESP: {cand.equipment.maxRatedEspInWg.toFixed(2)})
                           </strong>
                         </div>
                       )}
                       <div className="flex justify-between">
                         <span>Diffuser Configuration:</span>
-                        <strong className="text-teal-400 font-mono">
+                        <strong className="text-teal-400">
                           {cand.diffusers.quantity} × {cand.diffusers.diffuserRecord.faceSizeIn.width}"x{cand.diffusers.diffuserRecord.faceSizeIn.height}" (NC {cand.diffusers.actualNc})
                         </strong>
                       </div>
@@ -505,7 +505,7 @@ export const OptimizerStudioPanel: React.FC = () => {
                         {cand.diagnostics.map((diag, i) => (
                           <div
                             key={i}
-                            className={`text-[9px] p-2 rounded flex items-start gap-1.5 ${
+                            className={`text-[11px] p-2 rounded flex items-start gap-1.5 ${
                               diag.severity === 'error' ? 'bg-red-950/30 text-red-400 border border-red-800/40' : 'bg-amber-950/20 text-amber-400 border border-amber-800/30'
                             }`}
                           >
@@ -525,21 +525,21 @@ export const OptimizerStudioPanel: React.FC = () => {
                 {activeCardTab === 'components' && (
                   <div className="flex flex-col gap-2 mt-2">
                     <div className="flex justify-between items-center bg-neutral-900/60 p-2 rounded-lg border border-neutral-850">
-                      <span className="text-[10px] font-bold text-neutral-300">
+                      <span className="text-[11px] font-semibold text-neutral-300">
                         {cand.systemArchitecture?.systemName}
                       </span>
                       <button
                         onClick={() => setInspectingCandidate(cand)}
-                        className="text-[9px] font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 cursor-pointer"
+                        className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 flex items-center gap-1 cursor-pointer"
                       >
                         <Maximize2 size={10} /> Full Inspector
                       </button>
                     </div>
 
-                    <div className="max-h-60 overflow-y-auto rounded-lg border border-neutral-850 bg-neutral-950/70 text-[10px]">
+                    <div className="max-h-60 overflow-y-auto rounded-lg border border-neutral-850 bg-neutral-950/70 text-[11px]">
                       <table className="w-full text-left border-collapse">
                         <thead>
-                          <tr className="bg-neutral-900 border-b border-neutral-800 text-[9px] text-neutral-500 uppercase font-semibold">
+                          <tr className="bg-neutral-900 border-b border-neutral-800 text-[11px] text-neutral-500 font-semibold">
                             <th className="p-2">Tag</th>
                             <th className="p-2">Item</th>
                             <th className="p-2 text-center">Qty</th>
@@ -549,16 +549,16 @@ export const OptimizerStudioPanel: React.FC = () => {
                         <tbody className="divide-y divide-neutral-900">
                           {cand.systemArchitecture?.components.map((c) => (
                             <tr key={c.id} className="hover:bg-neutral-900/30">
-                              <td className="p-2 font-mono font-bold text-teal-400">{c.tag}</td>
+                              <td className="p-2 font-semibold text-teal-400">{c.tag}</td>
                               <td className="p-2 font-medium text-neutral-200">
                                 {c.name}
-                                <span className="block text-[9px] text-neutral-500 font-mono">{c.modelOrType}</span>
+                                <span className="block text-[11px] text-neutral-500">{c.modelOrType}</span>
                               </td>
-                              <td className="p-2 text-center font-mono text-neutral-300">{c.quantity}</td>
+                              <td className="p-2 text-center text-neutral-300">{c.quantity}</td>
                               <td className="p-2 text-neutral-300">
                                 <span>{c.specification}</span>
                                 {c.connectionSize && (
-                                  <span className="block text-[9px] text-neutral-500 font-mono">Conn: {c.connectionSize}</span>
+                                  <span className="block text-[11px] text-neutral-500">Conn: {c.connectionSize}</span>
                                 )}
                               </td>
                             </tr>
@@ -582,14 +582,14 @@ export const OptimizerStudioPanel: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={() => handlePreviewCandidate(cand)}
-                    className="flex items-center gap-1 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer"
+                    className="flex items-center gap-1 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 border border-neutral-800 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
                   >
                     <Eye size={12} />
                     {isPreviewing ? 'Viewing Preview' : 'Preview Layout'}
                   </button>
                   <button
                     onClick={() => setInspectingCandidate(cand)}
-                    className="flex items-center gap-1 bg-neutral-900 hover:bg-neutral-800 text-teal-300 border border-neutral-800 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer"
+                    className="flex items-center gap-1 bg-neutral-900 hover:bg-neutral-800 text-teal-300 border border-neutral-800 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
                     title="Inspect complete system architecture, standards & bill of materials"
                   >
                     <Layers size={12} />
@@ -599,7 +599,7 @@ export const OptimizerStudioPanel: React.FC = () => {
                 <button
                   onClick={() => handleApplyCandidate(cand)}
                   disabled={!cand.isValid}
-                  className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[10px] font-bold px-3 py-1.5 rounded-lg transition-all shadow-md cursor-pointer"
+                  className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg cursor-pointer"
                 >
                   Apply Design <ArrowRight size={12} />
                 </button>

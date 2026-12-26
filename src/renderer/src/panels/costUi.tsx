@@ -28,7 +28,7 @@ export const CostTotals: React.FC<{ e: Omit<Estimate, 'offers'>; pricing: Percen
     <>
         <div>
           <div className="text-[11px] text-neutral-400">{e.complete ? 'Total price with VAT' : 'Total price with VAT, not complete'}</div>
-          <div data-testid="cost-total" className={`text-2xl font-bold ${e.complete ? 'text-neutral-100' : 'text-amber-300'}`}>{egp(e.total)} EGP</div>
+          <div data-testid="cost-total" className={`text-2xl font-semibold ${e.complete ? 'text-neutral-100' : 'text-amber-300'}`}>{egp(e.total)} EGP</div>
           <div className="text-[11px] text-neutral-400 mt-1">Range without safety margin: {egp(e.range.low)} to {egp(e.range.high)}</div>
           <div className="text-[11px] text-neutral-400">Based on assumed rates: {Math.round(e.assumedShare * 100)} % of the direct cost</div>
           {e.marginCover < 1 && <button className={`${button} mt-2`} onClick={() => set({ contingencyPct: e.fullMarginPct })}>Raise the safety margin to {e.fullMarginPct} %, to cover the high prices</button>}
@@ -59,12 +59,12 @@ export const CostTable: React.FC<{ lines: readonly CostLine[]; rates?: Record<st
   return (
       <div className={`${card} overflow-x-auto`}>
         <table className="w-full text-xs text-neutral-300">
-          <thead className="text-[10px] text-neutral-500 text-left">
+          <thead className="text-[11px] text-neutral-500 text-left">
             <tr><th className="py-1">Item</th><th>Unit</th><th className="text-right">Quantity</th><th className="text-right">Rate, EGP</th><th className="text-right">Low to high</th><th className="text-right pr-3">Amount, EGP</th><th>Price basis</th></tr>
           </thead>
           {sections.map((section) => (
             <tbody key={section}>
-              <tr><td colSpan={7} className="pt-3 pb-1 font-bold text-neutral-200">{section}</td></tr>
+              <tr><td colSpan={7} className="pt-3 pb-1 font-semibold text-neutral-200">{section}</td></tr>
               {lines.filter((l) => l.section === section).map((l) => (
                 <tr key={l.key} className="border-t border-neutral-800">
                   <td className="py-1.5 pr-2">{l.item}</td>
@@ -75,7 +75,7 @@ export const CostTable: React.FC<{ lines: readonly CostLine[]; rates?: Record<st
                   </td>
                   <td className="text-right tabular-nums text-neutral-500">{l.kind === 'missing' ? '-' : `${egp(l.low)} to ${egp(l.high)}`}</td>
                   <td className="text-right tabular-nums pr-3">{l.kind === 'missing' ? '-' : egp(l.amount)}</td>
-                  <td><span className={`px-1.5 py-0.5 rounded text-[10px] ${BADGE[l.kind][1]}`}>{BADGE[l.kind][0]}</span> <span className="text-[10px] text-neutral-500">{l.basis}{l.date ? `, ${l.date}` : ''}</span></td>
+                  <td><span className={`px-1.5 py-0.5 rounded text-[11px] ${BADGE[l.kind][1]}`}>{BADGE[l.kind][0]}</span> <span className="text-[11px] text-neutral-500">{l.basis}{l.date ? `, ${l.date}` : ''}</span></td>
                 </tr>
               ))}
             </tbody>

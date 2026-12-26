@@ -28,7 +28,7 @@ import { generateExtinguisherZonesFromFloors } from '../engine/fireProtection/ex
 import { NOMINAL_SIZES_IN, formatPipeSize } from '../engine/fireProtection/standards/pipeData'
 
 const inputCls =
-  'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1 text-xs text-neutral-200 font-mono focus:outline-none focus:border-red-600'
+  'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1 text-xs text-neutral-200 focus:outline-none focus:border-red-600'
 
 const Label: React.FC<{ text: string; children: React.ReactNode; hint?: string }> = ({
   text,
@@ -36,9 +36,9 @@ const Label: React.FC<{ text: string; children: React.ReactNode; hint?: string }
   hint
 }) => (
   <label className="flex flex-col gap-1 min-w-0">
-    <span className="text-[9px] font-bold text-neutral-500 uppercase tracking-wide">{text}</span>
+    <span className="text-[11px] font-semibold text-neutral-500">{text}</span>
     {children}
-    {hint && <span className="text-[9px] text-neutral-600">{hint}</span>}
+    {hint && <span className="text-[11px] text-neutral-600">{hint}</span>}
   </label>
 )
 
@@ -173,7 +173,7 @@ const Section: React.FC<{ title: string; defaultOpen?: boolean; children: React.
     <div className="bg-neutral-900 border border-neutral-850 rounded-2xl overflow-hidden">
       <button
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center gap-1.5 px-4 py-3 text-xs font-bold text-neutral-300 uppercase tracking-wider cursor-pointer hover:bg-neutral-850"
+        className="w-full flex items-center gap-1.5 px-4 py-3 text-xs font-semibold text-neutral-300 cursor-pointer hover:bg-neutral-850"
       >
         {open ? (
           <ChevronDown size={14} className="text-red-500" />
@@ -248,7 +248,7 @@ const PipeFields: React.FC<{ title: string; pipe: PipeSpec; onChange: (p: PipeSp
   onChange
 }) => (
   <>
-    <div className="col-span-2 text-[10px] font-bold text-orange-500 uppercase">{title}</div>
+    <div className="col-span-2 text-[11px] font-semibold text-orange-500">{title}</div>
     <Select
       label="Size"
       value={pipe.nominalIn}
@@ -276,7 +276,7 @@ const RunFields: React.FC<{
   onChange: (r: PipeRun) => void
 }> = ({ title, run, showRise, onChange }) => (
   <>
-    <div className="col-span-2 text-[10px] font-bold text-orange-500 uppercase">{title}</div>
+    <div className="col-span-2 text-[11px] font-semibold text-orange-500">{title}</div>
     <NumField
       label="Length (ft)"
       value={run.lengthFt}
@@ -296,7 +296,7 @@ const RunFields: React.FC<{
 // ───────────────────────── Building & standpipe design ─────────────────────────
 
 const cellCls =
-  'w-full bg-neutral-950 border border-neutral-800 rounded px-1.5 py-0.5 text-[10px] text-neutral-200 font-mono focus:outline-none focus:border-red-600'
+  'w-full bg-neutral-950 border border-neutral-800 rounded px-1.5 py-0.5 text-[11px] text-neutral-200 focus:outline-none focus:border-red-600'
 
 /** Compact numeric table cell; tolerates blank / partial text (blank keeps the previous value). */
 const NumCell: React.FC<{
@@ -352,7 +352,7 @@ const MiniTable: React.FC<{ head: string[]; children: React.ReactNode }> = ({ he
   <div className="col-span-2 overflow-x-auto">
     <table className="w-full text-left">
       <thead>
-        <tr className="text-[8px] font-bold text-neutral-500 uppercase tracking-wide">
+        <tr className="text-[11px] font-semibold text-neutral-500">
           {head.map((h, i) => (
             <th key={i} className="px-1 py-1 whitespace-nowrap">
               {h}
@@ -459,7 +459,7 @@ const FloorGenerator: React.FC<{
   const upd = (p: Partial<GenParams>): void => setG({ ...g, ...p })
   return (
     <>
-      <div className="col-span-2 text-[10px] font-bold text-orange-500 uppercase">
+      <div className="col-span-2 text-[11px] font-semibold text-orange-500">
         Floor generator
       </div>
       <NumField
@@ -503,7 +503,7 @@ const FloorGenerator: React.FC<{
         <button
           type="button"
           onClick={() => onGenerate(generateFloors(g, floors))}
-          className="w-full px-2 py-1 rounded-lg bg-red-600/90 hover:bg-red-600 text-white text-[10px] font-bold cursor-pointer"
+          className="w-full px-2 py-1 rounded-lg bg-red-600/90 hover:bg-red-600 text-white text-[11px] font-semibold cursor-pointer"
         >
           Regenerate floors
         </button>
@@ -570,13 +570,13 @@ const BuildingSection: React.FC<{
       />
       <FloorGenerator floors={floors} onGenerate={setFloors} />
       <div className="col-span-2 flex items-center justify-between">
-        <span className="text-[10px] font-bold text-orange-500 uppercase">
+        <span className="text-[11px] font-semibold text-orange-500">
           Floors ({floors.length}, bottom to top)
         </span>
         <button
           type="button"
           onClick={() => setFloors(recalcLevels(floors))}
-          className="px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[10px] font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+          className="px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[11px] font-semibold text-neutral-300 hover:text-red-400 cursor-pointer"
         >
           Recalculate levels from heights
         </button>
@@ -600,7 +600,7 @@ const BuildingSection: React.FC<{
             </td>
             <td className="px-0.5 py-0.5">
               {fl.isRoof ? (
-                <span className="text-[10px] text-neutral-600 px-1">-</span>
+                <span className="text-[11px] text-neutral-600 px-1">-</span>
               ) : (
                 <NumCell
                   value={fl.floorToFloorM}
@@ -660,7 +660,7 @@ const BuildingSection: React.FC<{
           </tr>
         ))}
       </MiniTable>
-      <div className="col-span-2 text-[9px] text-neutral-600">
+      <div className="col-span-2 text-[11px] text-neutral-600">
         + adds a floor above the row, chevron adds one below (levels are recalculated); the roof row
         is fixed last. Elevations are relative to the ground floor FFL.
       </div>
@@ -715,7 +715,7 @@ const StandpipeDesignSection: React.FC<{
         value={design.combinedWithSprinklers}
         onChange={(v) => onChange({ ...design, combinedWithSprinklers: v })}
       />
-      <div className="col-span-2 text-[10px] font-bold text-orange-500 uppercase">
+      <div className="col-span-2 text-[11px] font-semibold text-orange-500">
         Standpipe locations ({locs.length})
       </div>
       <MiniTable head={['Tag', 'Location', 'Run m', 'Roof', '']}>
@@ -764,7 +764,7 @@ const StandpipeDesignSection: React.FC<{
         <button
           type="button"
           onClick={addLoc}
-          className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[10px] font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+          className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[11px] font-semibold text-neutral-300 hover:text-red-400 cursor-pointer"
         >
           <Plus size={11} /> Add standpipe
         </button>
@@ -794,7 +794,7 @@ const StandpipeDesignSection: React.FC<{
         onChange={(v) => v !== undefined && onChange({ ...design, hoseValveHeightMm: v })}
       />
       {hvBad && (
-        <div className="col-span-2 text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
+        <div className="col-span-2 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
           Hose valve height should be 900-1500 mm (3-5 ft) above the floor, NFPA 14 §7.3.1.1.
         </div>
       )}
@@ -883,7 +883,7 @@ const FireExtinguisherSection: React.FC<{
   }
   return (
     <>
-      <div className="col-span-2 text-[10px] text-neutral-500 leading-relaxed bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1.5">
+      <div className="col-span-2 text-[11px] text-neutral-500 leading-relaxed bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1.5">
         NFPA 10 rules: Class A travel ≤ 75 ft (23 m); Class B 30 ft (9 m) for spills / 50 ft (15 m)
         for deep liquid; Class K ≤ 30 ft (9 m) from cooking; Class D ≤ 75 ft. Mount units ≤ 5 ft
         (1.5 m) to the top when ≤ 40 lb, ≤ 3.5 ft (1.1 m) when heavier; bottom ≥ 4 in (100 mm) above
@@ -895,19 +895,19 @@ const FireExtinguisherSection: React.FC<{
           onClick={generate}
           disabled={!building}
           title={building ? undefined : 'Enable the detailed building first'}
-          className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[10px] font-bold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+          className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[11px] font-semibold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
         >
           <RotateCcw size={11} /> Generate zones from building floors
         </button>
         <button
           type="button"
           onClick={add}
-          className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[10px] font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+          className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[11px] font-semibold text-neutral-300 hover:text-red-400 cursor-pointer"
         >
           <Plus size={11} /> Add zone
         </button>
       </div>
-      <div className="col-span-2 text-[10px] font-bold text-orange-500 uppercase">
+      <div className="col-span-2 text-[11px] font-semibold text-orange-500">
         Zones ({zones.length})
       </div>
       {zones.map((z, i) => {
@@ -918,7 +918,7 @@ const FireExtinguisherSection: React.FC<{
             className="col-span-2 grid grid-cols-2 gap-2 border border-neutral-800 rounded-xl p-2.5 bg-neutral-950/40"
           >
             <div className="col-span-2 flex items-center gap-1.5">
-              <span className="text-[10px] font-bold text-red-400 font-mono">{z.id}</span>
+              <span className="text-[11px] font-semibold text-red-400">{z.id}</span>
               <div className="flex-1 min-w-0">
                 <TextCell value={z.name} onChange={(v) => patch(i, { name: v })} />
               </div>
@@ -938,7 +938,7 @@ const FireExtinguisherSection: React.FC<{
                 label="Floor"
                 value={z.floorId}
                 options={[
-                  ...floors.map((f) => ({ value: f.id, label: `${f.id} - ${f.name}` })),
+                  ...floors.map((f) => ({ value: f.id, label: f.id.length > 12 ? f.name : `${f.id} - ${f.name}` })),
                   ...(floorKnown ? [] : [{ value: z.floorId, label: `${z.floorId} (custom)` }])
                 ]}
                 onChange={(v) => patch(i, { floorId: v })}
@@ -1044,7 +1044,7 @@ const DerivedLock: React.FC<{ locked: boolean; children: React.ReactNode }> = ({
     className="col-span-2 grid grid-cols-2 gap-3 min-w-0 border-0 p-0 m-0"
   >
     {locked && (
-      <div className="col-span-2 text-[10px] text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2 py-1">
+      <div className="col-span-2 text-[11px] text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2 py-1">
         Derived from the project tree (read-only). Edit levels, stair areas and systems in the tree.
       </div>
     )}
@@ -1112,12 +1112,12 @@ export const FireInputPanel: React.FC = () => {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">
+        <span className="text-xs font-semibold text-neutral-300">
           Design Inputs
         </span>
         <button
           onClick={reset}
-          className="flex items-center gap-1 text-[10px] font-bold text-neutral-400 hover:text-red-400 cursor-pointer"
+          className="flex items-center gap-1 text-[11px] font-semibold text-neutral-400 hover:text-red-400 cursor-pointer"
         >
           <RotateCcw size={12} /> Reset
         </button>
@@ -1292,7 +1292,7 @@ export const FireInputPanel: React.FC = () => {
             <BuildingSection building={view.building} onChange={(b) => set({ building: b })} />
           )}
           {!view.building && (
-            <div className="col-span-2 text-[10px] text-neutral-500">
+            <div className="col-span-2 text-[11px] text-neutral-500">
               Enable the detailed design to enter floors, levels and standpipe locations. The simple
               top-outlet height / friction inputs are used otherwise.
             </div>

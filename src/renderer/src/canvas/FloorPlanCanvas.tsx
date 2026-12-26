@@ -456,7 +456,7 @@ export const FloorPlanCanvas: React.FC = () => {
   const isPanActive = drawMode === 'pan' || isSpacePressed;
 
   return (
-    <div ref={containerRef} className="relative w-full h-[65vh] bg-[#0c0c0c] border border-neutral-800 rounded-3xl overflow-hidden shadow-inner flex flex-col">
+    <div ref={containerRef} className="relative w-full h-[65vh] bg-[#0c0c0c] border border-neutral-800 rounded-3xl overflow-hidden flex flex-col">
       <div className="absolute inset-0">
       <Stage
         ref={stageRef}
@@ -667,10 +667,10 @@ export const FloorPlanCanvas: React.FC = () => {
 
       {/* Top HUD Info Overlay */}
       <div className="absolute top-4 left-4 flex items-center gap-2">
-        <div className="bg-neutral-900/90 border border-neutral-800 px-3.5 py-1.5 rounded-xl text-[10px] text-neutral-400 font-medium backdrop-blur shadow flex items-center gap-2">
-          <span>Zoom: <strong className="text-blue-400 font-mono">{Math.round(stageScale * 100)}%</strong></span>
+        <div className="bg-neutral-900/90 border border-neutral-800 px-3.5 py-1.5 rounded-xl text-[11px] text-neutral-400 font-medium  flex items-center gap-2">
+          <span>Zoom: <strong className="text-blue-400">{Math.round(stageScale * 100)}%</strong></span>
           <span className="text-neutral-700">|</span>
-          <span>LOD: <strong className="text-emerald-400 font-mono">T{lodTier}</strong></span>
+          <span>LOD: <strong className="text-emerald-400">T{lodTier}</strong></span>
           <span className="text-neutral-700">|</span>
           <span>Mode: <strong className="text-blue-500 capitalize">{drawMode}</strong></span>
         </div>
@@ -678,9 +678,9 @@ export const FloorPlanCanvas: React.FC = () => {
         {/* CAD Layers & Annotations Visibility Toggle Button */}
         <button
           onClick={() => setIsLayerManagerOpen(!isLayerManagerOpen)}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all shadow-lg backdrop-blur cursor-pointer ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer ${
             isLayerManagerOpen
-              ? 'bg-blue-600 text-white shadow-blue-500/25 border border-blue-400'
+              ? 'bg-blue-600 text-white border border-blue-400'
               : 'bg-neutral-900/90 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-750'
           }`}
           title="Toggle DXF Layers and MEP Drawing Annotations"
@@ -688,7 +688,7 @@ export const FloorPlanCanvas: React.FC = () => {
           <Layers size={13} className={isLayerManagerOpen ? 'text-white' : 'text-blue-400'} />
           <span>Layers & Annotations</span>
           {Object.values(dxfLayers).length > 0 && (
-            <span className="bg-blue-500/20 text-blue-300 text-[9px] px-1.5 py-0.2 rounded-full font-mono border border-blue-400/30">
+            <span className="bg-blue-500/20 text-blue-300 text-[11px] px-1.5 py-0.2 rounded-full border border-blue-400/30">
               {Object.values(dxfLayers).filter((l) => l.visible).length}/{Object.values(dxfLayers).length}
             </span>
           )}
@@ -696,7 +696,7 @@ export const FloorPlanCanvas: React.FC = () => {
       </div>
 
       {(move.moving?.problem || move.notice || move.selected) && (
-        <div data-testid="move-hint" className={`absolute bottom-4 left-4 max-w-[45%] px-3 py-1.5 rounded-xl text-[11px] font-medium backdrop-blur border ${move.moving?.problem || move.notice ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' : 'bg-neutral-900/90 border-neutral-800 text-neutral-300'}`}>
+        <div data-testid="move-hint" className={`absolute bottom-4 left-4 max-w-[45%] px-3 py-1.5 rounded-xl text-[11px] font-medium border ${move.moving?.problem || move.notice ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' : 'bg-neutral-900/90 border-neutral-800 text-neutral-300'}`}>
           {move.moving?.problem ?? move.notice ?? 'Drag to move. Arrow keys: 50 mm, with Shift 500 mm. Esc cancels. Ctrl+Z undoes.'}
         </div>
       )}
@@ -708,7 +708,7 @@ export const FloorPlanCanvas: React.FC = () => {
       />
 
       {/* Viewport Floating Zoom Navigation Controls */}
-      <div className="absolute bottom-4 right-4 flex items-center gap-1.5 bg-neutral-900/90 border border-neutral-800 p-1.5 rounded-2xl backdrop-blur-md shadow-2xl">
+      <div className="absolute bottom-4 right-4 flex items-center gap-1.5 bg-neutral-900/90 border border-neutral-800 p-1.5 rounded-2xl">
         {([['Undo', 'Undo (Ctrl+Z)', undo, undoStack.length, Undo2], ['Redo', 'Redo (Ctrl+Y)', redo, redoStack.length, Redo2]] as const).map(([name, title, run, count, Icon]) => (
           <button key={name} onClick={run} disabled={!count} title={title} aria-label={name} className="p-1.5 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40 disabled:cursor-default text-neutral-200 hover:text-white rounded-lg transition-colors cursor-pointer">
             <Icon size={14} />
@@ -733,7 +733,7 @@ export const FloorPlanCanvas: React.FC = () => {
         <button
           onClick={handleFitDesign}
           title="Fit Complete Design (All Zones)"
-          className="flex items-center gap-1 px-2 py-1 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white rounded-lg text-[10px] font-semibold transition-colors cursor-pointer"
+          className="flex items-center gap-1 px-2 py-1 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
         >
           <Maximize2 size={12} />
           Fit All
@@ -741,7 +741,7 @@ export const FloorPlanCanvas: React.FC = () => {
         <button
           onClick={handleFitSelection}
           title="Fit Selected Zone"
-          className="flex items-center gap-1 px-2 py-1 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white rounded-lg text-[10px] font-semibold transition-colors cursor-pointer"
+          className="flex items-center gap-1 px-2 py-1 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
         >
           <Target size={12} />
           Fit Zone

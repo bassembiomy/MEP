@@ -171,7 +171,7 @@ export const LevelToolbar: React.FC<{
           disabled={edit.locked}
           title={edit.locked ? edit.lockReason : 'Import a DXF or DWG drawing for this level'}
           onClick={() => fileRef.current?.click()}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-200 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-semibold text-neutral-200 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
         >
           <Upload size={13} /> Import DXF/DWG
         </button>
@@ -193,7 +193,7 @@ export const LevelToolbar: React.FC<{
           disabled={edit.locked || !edit.hasDrawing}
           title={edit.locked ? edit.lockReason : edit.hasDrawing ? 'Read the rooms and stairs from the drawing' : noDrawingReason}
           onClick={() => setReading(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 text-xs font-bold text-white cursor-pointer disabled:opacity-40 disabled:cursor-default"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 text-xs font-semibold text-white cursor-pointer disabled:opacity-40 disabled:cursor-default"
         >
           <ScanSearch size={13} /> Find the rooms
         </button>
@@ -221,9 +221,9 @@ export const LevelToolbar: React.FC<{
               disabled={disabled}
               title={disabled ? reason : t.label}
               onClick={() => setTool(t.id)}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-default ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-default ${
                 tool === t.id && !disabled
-                  ? 'bg-gradient-to-r from-red-600 to-orange-500 text-white'
+                  ? 'bg-blue-600 hover:bg-blue-500 text-white'
                   : 'bg-neutral-950 border border-neutral-800 text-neutral-300 hover:text-red-400'
               }`}
             >
@@ -239,7 +239,7 @@ export const LevelToolbar: React.FC<{
           aria-pressed={showOverlay}
           title="Show / hide the pump room and tank overlay"
           onClick={onToggleOverlay}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
             showOverlay
               ? 'bg-neutral-800 border border-neutral-600 text-neutral-100'
               : 'bg-neutral-950 border border-neutral-800 text-neutral-500'
@@ -253,7 +253,7 @@ export const LevelToolbar: React.FC<{
           aria-pressed={showCoverage}
           title="Show / hide the extinguisher coverage gaps (red)"
           onClick={onToggleCoverage}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
             showCoverage
               ? 'bg-neutral-800 border border-neutral-600 text-neutral-100'
               : 'bg-neutral-950 border border-neutral-800 text-neutral-500'
@@ -266,7 +266,7 @@ export const LevelToolbar: React.FC<{
           data-testid="fit-view"
           title="Zoom to fit"
           onClick={onFit}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-semibold text-neutral-300 hover:text-red-400 cursor-pointer"
         >
           <Maximize size={13} /> Fit
         </button>
@@ -293,7 +293,7 @@ export const LevelToolbar: React.FC<{
             const { dxf, base } = buildLevelDxf()
             downloadText(`${base}.dxf`, dxf, 'application/dxf')
           }}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-semibold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
         >
           <Download size={13} /> Export level DXF
         </button>
@@ -309,7 +309,7 @@ export const LevelToolbar: React.FC<{
             setDwg(await exportDwgFromApp(dxf, `${base}.dwg`))
             setDwgBusy(false)
           }}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-semibold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
         >
           <Download size={13} /> Export level DWG
         </button>
@@ -320,13 +320,13 @@ export const LevelToolbar: React.FC<{
             disabled={!edit.hasDrawing}
             title="Show / hide drawing layers"
             onClick={() => setLayersOpen(!layersOpen)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-semibold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
           >
             <Layers size={13} /> Layers
           </button>
           {layersOpen && edit.hasDrawing && (
-            <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-56 max-h-64 overflow-auto bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl p-2 flex flex-col gap-1">
-              <div className="text-[9px] font-bold text-neutral-500 uppercase">
+            <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-56 max-h-64 overflow-auto bg-neutral-900 border border-neutral-800 rounded-xl p-2 flex flex-col gap-1">
+              <div className="text-[11px] font-semibold text-neutral-500">
                 Sprinkler layout and piping
               </div>
               {FLOOR_OVERLAY_LAYERS.map((l) => (
@@ -349,7 +349,7 @@ export const LevelToolbar: React.FC<{
                 </label>
               ))}
               {layers.length > 0 && (
-                <div className="text-[9px] font-bold text-neutral-500 uppercase pt-1">
+                <div className="text-[11px] font-semibold text-neutral-500 pt-1">
                   Drawing layers
                 </div>
               )}
@@ -387,7 +387,7 @@ export const LevelToolbar: React.FC<{
       )}
       {anyReason && (
         <div
-          className="flex items-start gap-1.5 text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1"
+          className="flex items-start gap-1.5 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1"
           data-testid="toolbar-reason"
         >
           <Crosshair size={11} className="shrink-0 mt-0.5" /> {anyReason}

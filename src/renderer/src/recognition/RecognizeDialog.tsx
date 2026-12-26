@@ -97,7 +97,7 @@ export function RecognizeDialog({ plan, mode, existing, onClose, onRooms, onFixt
       <div className="bg-neutral-900 border border-neutral-800 rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col text-neutral-200">
         <div className="flex items-start gap-3 px-5 py-4 border-b border-neutral-800">
           <div className="flex-1">
-            <h2 className="text-sm font-bold">Read the floor plan</h2>
+            <h2 className="text-sm font-semibold">Read the floor plan</h2>
             <p className="text-xs text-neutral-400 mt-1">
               {count(found.rooms.length, 'room')} found{found.byName ? ' from the wall layers' : layers ? ' from your layers' : ' from all lines, because no layer is named as walls'}. Check the names and types, then add them.
             </p>
@@ -140,7 +140,7 @@ export function RecognizeDialog({ plan, mode, existing, onClose, onRooms, onFixt
           <div className="w-[400px] shrink-0 overflow-y-auto flex flex-col gap-3">
             {mode === 'plumbing' && (
               <>
-                <h3 className="text-xs font-bold text-neutral-400">Blocks and fixtures</h3>
+                <h3 className="text-xs font-semibold text-neutral-400">Blocks and fixtures</h3>
                 {!plan.blocks && <p className="text-xs text-amber-300">This plan was imported by an older version without its block names. Import the file again to find the fixtures.</p>}
                 {plan.blocks && groups.length === 0 && <p className="text-xs text-neutral-400">No sanitary blocks in this file. They may be drawn as loose lines; place the fixtures by hand.</p>}
                 {groups.map((g) => (
@@ -155,7 +155,7 @@ export function RecognizeDialog({ plan, mode, existing, onClose, onRooms, onFixt
                 <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={state.shafts} onChange={(e) => setState({ ...state, shafts: e.target.checked })} />Add the shafts named on the plan ({shaftPoints(rows.map((r) => r.room), k).length})</label>
               </>
             )}
-            <h3 className="text-xs font-bold text-neutral-400">Rooms</h3>
+            <h3 className="text-xs font-semibold text-neutral-400">Rooms</h3>
             {rows.map((r, i) => (
               <div key={i} data-testid="found-room" className="flex items-center gap-2 text-xs">
                 {mode !== 'plumbing' && <input type="checkbox" aria-label={`Add ${r.room.name}`} disabled={r.there} checked={r.use} onChange={(e) => patch(i, { use: e.target.checked })} />}

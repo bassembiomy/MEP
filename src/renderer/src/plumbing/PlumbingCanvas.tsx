@@ -384,10 +384,10 @@ export const PlumbingCanvas: React.FC = () => {
         {tool.kind === 'align' && alignFrom && cursor && <line x1={alignFrom.x} y1={alignFrom.y} x2={cursor.x} y2={cursor.y} stroke="#fbbf24" strokeWidth={2 * px} />}
         {drag?.mode === 'box' && cursor && <rect x={Math.min(drag.from.x, cursor.x)} y={Math.min(drag.from.y, cursor.y)} width={Math.abs(cursor.x - drag.from.x)} height={Math.abs(cursor.y - drag.from.y)} fill="rgba(251,191,36,.1)" stroke="#fbbf24" strokeWidth={px} />}
       </svg>
-      <button onClick={fit} className="absolute right-3 top-3 px-3 py-1.5 rounded-lg text-xs font-bold bg-neutral-900 border border-neutral-700 text-neutral-200 cursor-pointer">Fit</button>
+      <button onClick={fit} className="absolute right-3 top-3 px-3 py-1.5 rounded-lg text-xs font-semibold bg-neutral-900 border border-neutral-700 text-neutral-200 cursor-pointer">Fit</button>
       <div className="absolute left-3 bottom-3 right-3 text-[11px] text-neutral-400 pointer-events-none">
         {move.state?.problem || note ? <span className="text-amber-400" data-testid="pl-move-problem">{move.state?.problem ?? note}</span> : hint(tool.kind, !!alignFrom)}
-        {cursor && <span className="float-right font-mono">{cursor.x.toFixed(2)}, {cursor.y.toFixed(2)} m</span>}
+        {cursor && <span className="float-right">{cursor.x.toFixed(2)}, {cursor.y.toFixed(2)} m</span>}
       </div>
     </div>
   )

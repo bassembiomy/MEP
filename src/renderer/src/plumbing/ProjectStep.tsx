@@ -34,7 +34,7 @@ export const ProjectStep: React.FC = () => {
 
       <section className={card}>
         <div className="flex flex-wrap items-center gap-2 mb-2">
-          <h2 className="text-sm font-bold text-neutral-200 mr-auto">Levels</h2>
+          <h2 className="text-sm font-semibold text-neutral-200 mr-auto">Levels</h2>
           <button data-testid="pl-add-basement" className={btn} onClick={() => s.addLevel('below')}><Plus size={13} /> Basement</button>
           <button data-testid="pl-add-floor" className={btn} onClick={() => s.addLevel('above')}><Plus size={13} /> Floor</button>
           {!p.levels.some((l) => l.use === 'roof') && <button className={btn} onClick={() => s.addLevel('above', 'roof')}><Plus size={13} /> Roof</button>}

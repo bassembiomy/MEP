@@ -47,7 +47,7 @@ export const PlansStep: React.FC = () => {
     }
   }
   const toolButton = (t: PlTool, children: React.ReactNode, title?: string): React.JSX.Element => (
-    <button title={title} aria-pressed={same(tool, t)} onClick={() => setTool(same(tool, t) ? { kind: 'select' } : t)} className={`${btn} ${same(tool, t) ? '!bg-cyan-700 !text-white' : ''}`}>{children}</button>
+    <button title={title} aria-pressed={same(tool, t)} onClick={() => setTool(same(tool, t) ? { kind: 'select' } : t)} className={`${btn} ${same(tool, t) ? '!bg-blue-600 !text-white' : ''}`}>{children}</button>
   )
   const picked = level.fixtures.filter((f) => selection.includes(f.id))
   const head = 'text-[11px] font-bold text-neutral-400 mt-1'
@@ -57,7 +57,7 @@ export const PlansStep: React.FC = () => {
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         {project.levels.map((l) => (
-          <button key={l.id} onClick={() => s.setActiveLevel(l.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${l.id === level.id ? 'bg-cyan-700 text-white' : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}>
+          <button key={l.id} onClick={() => s.setActiveLevel(l.id)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${l.id === level.id ? 'bg-blue-600 text-white' : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}>
             {l.name}{l.count > 1 ? ` ×${l.count}` : ''} <span className="font-normal opacity-70">({l.fixtures.length})</span>
           </button>
         ))}
@@ -102,7 +102,7 @@ export const PlansStep: React.FC = () => {
               <React.Fragment key={t}>{toolButton({ kind: 'fixture', type: t }, <>
                 <span className="flex flex-col items-center w-full gap-0.5">
                   <svg width={26} height={26} viewBox={`${-Math.max(FIXTURES[t].w, FIXTURES[t].d) * 0.62} ${-Math.max(FIXTURES[t].w, FIXTURES[t].d) * 0.62} ${Math.max(FIXTURES[t].w, FIXTURES[t].d) * 1.24} ${Math.max(FIXTURES[t].w, FIXTURES[t].d) * 1.24}`} stroke="currentColor" fill="none" strokeWidth={Math.max(FIXTURES[t].w, FIXTURES[t].d) * 0.05}><FixtureGlyph type={t} /></svg>
-                  <span className="text-[10px]">{FIXTURES[t].tag}</span>
+                  <span className="text-[11px]">{FIXTURES[t].tag}</span>
                 </span>
               </>, FIXTURES[t].label)}</React.Fragment>
             ))}
