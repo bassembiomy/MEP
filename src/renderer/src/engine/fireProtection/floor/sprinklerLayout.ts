@@ -148,7 +148,74 @@ function boundaryDist(px: number, py: number, poly: number[]): number {
 
 // ─────────────────────────────── Layout ───────────────────────────────
 
+/** Even rows of heads over the whole room; a room whose shape breaks that pattern gets its own rows in every part of it. */
 export function layoutRoomHeads(room: Room, metresPerUnit: number, rules: HeadRules): SprinklerHead[] {
+  const even = evenHeads(room, metresPerUnit, rules);
+  if (!even.length || !checkRoomHeads(room, even, metresPerUnit, rules).length) return even;
+  const frame = roomFrame(room.polygon, metresPerUnit);
+  const poly = polyToFrame(frame, room.polygon);
+  const smax = rules.maxSpacingM;
+  const corners: P2[] = Array.from({ length: poly.length / 2 }, (_, i) => [poly[2 * i], poly[2 * i + 1]]);
+  const box = (list: P2[]): [number, number, number, number] => [Math.min(...list.map((q) => q[0])), Math.min(...list.map((q) => q[1])), Math.max(...list.map((q) => q[0])), Math.max(...list.map((q) => q[1]))];
+  // the room as one part, and cut into strips at its corners along either side
+  const cuts = (k: 0 | 1): number[] => corners.map((q) => q[k]).sort((a, b) => a - b).filter((v, i, l) => !i || v - l[i - 1] > 0.6);
+  const strips = (k: 0 | 1): ReturnType<typeof box>[] => {
+    const at = cuts(k);
+    return at.slice(1).flatMap((hi, i) => {
+      const part = clipHalfPlane(clipHalfPlane(corners, k ? 0 : 1, k ? 1 : 0, i + 2 === at.length ? Infinity : hi), k ? 0 : -1, k ? -1 : 0, i ? -at[i] : Infinity);
+      return part.length < 3 ? [] : [box(part)];
+    });
+  };
+  const inside = (u: number, v: number): boolean => pointInPolygon(u, v, poly) && boundaryDist(u, v, poly) >= rules.minWallM + 0.02;
+  /** Head of one cell: its middle, or the middle of what the room leaves of it. */
+  const headOf = (u0: number, v0: number, u1: number, v1: number): P2 | null => {
+    const free: P2[] = [];
+    const N = 12;
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const q: P2 = [u0 + ((i + 0.5) * (u1 - u0)) / N, v0 + ((j + 0.5) * (v1 - v0)) / N];
+      if (pointInPolygon(q[0], q[1], poly)) free.push(q);
+    }
+    if (free.length < 3) return null;
+    const mid: P2 = free.length === N * N ? [(u0 + u1) / 2, (v0 + v1) / 2] : [free.reduce((a, q) => a + q[0], 0) / free.length, free.reduce((a, q) => a + q[1], 0) / free.length];
+    if (inside(mid[0], mid[1])) return mid;
+    const good = free.filter((q) => inside(q[0], q[1]));
+    return good.length ? good.reduce((a, q) => (Math.hypot(q[0] - mid[0], q[1] - mid[1]) < Math.hypot(a[0] - mid[0], a[1] - mid[1]) ? q : a)) : null;
+  };
+  const faults = (list: SprinklerHead[]): number => checkRoomHeads(room, list, metresPerUnit, rules).reduce((a, q) => a + Math.max(1, q.headIds.length), 0);
+  let best = { heads: even, n: faults(even) };
+  const sets = [[box(corners)], strips(0), strips(1)];
+  for (let more = 0; more <= 4 && best.n; more++) {
+    for (const parts of sets) for (let mu = 0; mu <= more; mu++) {
+      const mv = more - mu;
+      const pts = parts.flatMap(([u0, v0, u1, v1]) => {
+        const [lu, lv] = [u1 - u0, v1 - v0];
+        let [nu, nv, least] = [1, 1, Infinity];
+        for (let a = Math.max(1, Math.ceil(lu / smax - EPS)); a <= Math.ceil(lu / smax) + 12; a++) {
+          const b = Math.max(1, Math.ceil(lv / smax - EPS), Math.ceil((lu * lv) / (a * rules.maxCoverageM2) - EPS));
+          if (a * b < least || (a * b === least && Math.abs(lu / a - lv / b) < Math.abs(lu / nu - lv / nv))) [nu, nv, least] = [a, b, a * b];
+        }
+        nu += mu;
+        nv += mv;
+        return Array.from({ length: nu * nv }, (_, i) => { const [a, b] = [i % nu, Math.floor(i / nu)]; return headOf(u0 + (a * lu) / nu, v0 + (b * lv) / nv, u0 + ((a + 1) * lu) / nu, v0 + ((b + 1) * lv) / nv); }).filter((q): q is P2 => q !== null);
+      });
+      if (!pts.length) continue;
+      const heads = asHeads(room, frame, pts);
+      const n = faults(heads);
+      if (n < best.n || (n === best.n && heads.length < best.heads.length)) best = { heads, n };
+    }
+  }
+  return best.heads;
+}
+
+function asHeads(room: Room, frame: RoomFrame, pts: P2[]): SprinklerHead[] {
+  return pts.map((p, n) => {
+    const { x, y } = fromFrame(frame, p[0], p[1]);
+    // Snap to 1e-3 drawing units to strip trig round-off noise.
+    return { id: `${room.id}-h${n + 1}`, x: Math.round(x * 1e3) / 1e3, y: Math.round(y * 1e3) / 1e3, manual: false };
+  });
+}
+
+function evenHeads(room: Room, metresPerUnit: number, rules: HeadRules): SprinklerHead[] {
   if (room.polygon.length < 6) return [];
   const frame = roomFrame(room.polygon, metresPerUnit);
   const poly = polyToFrame(frame, room.polygon);
@@ -235,11 +302,7 @@ export function layoutRoomHeads(room: Room, metresPerUnit: number, rules: HeadRu
     }
   }
 
-  return pts.map((p, n) => {
-    const { x, y } = fromFrame(frame, p[0], p[1]);
-    // Snap to 1e-3 drawing units to strip trig round-off noise.
-    return { id: `${room.id}-h${n + 1}`, x: Math.round(x * 1e3) / 1e3, y: Math.round(y * 1e3) / 1e3, manual: false };
-  });
+  return asHeads(room, frame, pts);
 }
 
 // ─────────────────────────────── Coverage (Voronoi) ───────────────────────────────

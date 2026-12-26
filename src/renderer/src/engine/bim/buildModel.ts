@@ -74,6 +74,12 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
   const fireLevel = (l: BimLevel): ReturnType<typeof resolveLevel> | null => (l.fire && s.fire.levels.some((q) => q.id === l.fire) ? resolveLevel(s.fire, l.fire) : null);
 
   const chw = designChilledWater(s.hvac.levels, s.hvac.project);
+  // levels of the projects that should be one floor stay apart when their elevations differ
+  levels.forEach((l, i) => {
+    const up = levels[i + 1];
+    const gap = up ? up.elev - l.elev : Infinity;
+    if (gap < 2.1) notes.push({ status: 'WARN', text: `${up.name} (${up.elev.toFixed(2)} m) is only ${gap.toFixed(2)} m above ${l.name} (${l.elev.toFixed(2)} m), too low for a storey: join them in the building tree if they are one floor, or correct the elevation in the project it comes from` });
+  });
   const zones: LevelZones[] = levels.map((l) => {
     const h = hv(l);
     const f = fireLevel(l);
@@ -173,6 +179,8 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
       say(`${fan.name} ${fan.garage ? 'were' : 'was'}`, q.moved);
     }
   }
+  const site = s.plumbing.project.site;
+  if (elements.some((e) => e.disc === 'PLUMBING' && e.cat === 'tank') && !site.groundTank && !site.plant?.ground?.outline && !site.plant?.ground?.tank) notes.push({ status: 'WARN', text: 'The water tank and its pumps stand in an automatic place that knows nothing of the rooms. Mark the tank room on the Plumbing plan before the clash test is final.' });
   if (!elements.some((e) => e.disc !== 'BUILDING')) notes.push({ status: 'WARN', text: 'Nothing is designed yet. Design at least one system in the HVAC, Fire or Plumbing tab.' });
   let list = set.supports ? elements : elements.filter((e) => e.cat !== 'support');
   // details drawn beside the plan are not part of the building: walls far from every room and service go
@@ -204,6 +212,14 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
     // the slab over the highest storey carries its hangers and the units on the roof
     if (i === levels.length - 1 && !open && own.some((e) => e.cat !== 'fixture' && e.cat !== 'tank' && boundsOf(e.parts)[5] > l.elev + l.height - l.slab - 0.05)) list.push({ id: `B-${l.id}-roof`, disc: 'BUILDING', system: 'SLAB', cat: 'slab', family: 'Roof slab', type: `${Math.round(l.slab * 1000)} mm`, levelId: l.id, parts: [{ k: 'prism', pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], z0: l.elev + l.height - l.slab, z1: l.elev + l.height }], nets: ['B'], ref: 'Level table; outline from the rooms and walls' });
   });
+  // outdoor units and plant beside the slab get their own base: a pad on the ground, a platform on the wall higher up
+  const lowest = levels.find((l) => l.elev >= -0.01);
+  for (const e of list.filter((q) => q.cat === 'outdoor-unit' || (q.id.startsWith('H-chp-') && ['tank', 'pump', 'unit', 'equipment'].includes(q.cat)))) {
+    const b = boundsOf(e.parts);
+    if (list.some((q) => { if (q.cat !== 'slab') return false; const s = boundsOf(q.parts); return Math.abs(s[5] - b[2]) < 0.12 && b[0] < s[3] && b[3] > s[0] && b[1] < s[4] && b[4] > s[1]; })) continue;
+    const ground = lowest && Math.abs(b[2] - lowest.elev) < 0.3;
+    list.push({ id: `${e.id}-base`, disc: e.disc, system: e.system, cat: 'slab', family: ground ? 'Concrete pad' : 'Steel platform on wall brackets', type: '100 mm', levelId: e.levelId, parts: [{ k: 'prism', pts: [[b[0] - 0.1, b[1] - 0.1], [b[3] + 0.1, b[1] - 0.1], [b[3] + 0.1, b[4] + 0.1], [b[0] - 0.1, b[4] + 0.1]], z0: b[2] - 0.1, z1: b[2] }], nets: ['B', ...e.nets], ref: 'IMC 304.10; structural engineer to confirm', props: {} });
+  }
   // the pump room and the tank stand on their own slab when they are outside the building
   const pump = list.filter((e) => e.system === 'FIRE-PUMP');
   const pl = levels.find((l) => l.id === pump[0]?.levelId);

@@ -312,11 +312,13 @@ function coverWithDiffusers(z: Zone, project: ProjectMetadata): Zone {
 /** Units that leave no way for their return ducts, such as two side by side in a corridor, stand one after the other along the room instead. */
 function withWayBack(z: Zone, project: ProjectMetadata): Zone {
   if (z.isEquipmentLocked || z.isDiffusersLocked || z.isDuctLocked || (z.returnAir ?? project.returnAir ?? 'ducted') !== 'ducted') return z;
-  const wrong = (q: Zone): number => (lacksReturn(q, project) ? 1 : 0) + unitsWithoutReturn(q, project) + badReturns(q, project);
+  // a room too narrow for the usual layout has diffusers and no duct at all
+  const dry = (q: Zone): number => (q.diffusers.some((d) => !isReturn(d)) && !q.ducts.some((d) => d.type !== 'return') ? 1 : 0);
+  const wrong = (q: Zone): number => dry(q) + (lacksReturn(q, project) ? 1 : 0) + unitsWithoutReturn(q, project) + badReturns(q, project);
   if (!wrong(z)) return z;
   const n = unitsOf(z).length;
-  const trunk = z.ducts.find((d) => d.type !== 'return');
-  if (!n || !trunk) return z;
+  const trunk: DuctSegment = z.ducts.find((d) => d.type !== 'return') ?? { id: 'stub', type: 'trunk', points: [], widthIn: 12, heightIn: 8, cfm: z.diffusers.reduce((a, d) => a + (isReturn(d) ? 0 : d.cfm), 0) } as unknown as DuctSegment;
+  if (!n) return z;
   const at = (k: 0 | 1): number[] => z.points.filter((_, i) => i % 2 === k);
   const [xs, ys] = [at(0), at(1)];
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];

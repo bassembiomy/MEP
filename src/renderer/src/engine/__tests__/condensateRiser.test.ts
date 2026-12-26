@@ -23,8 +23,11 @@ const sources = (riser?: { x: number; y: number }): BimSources => ({
   hvac: { project: { ...project, condensateRiser: riser }, levels: [{ id: 'g', name: 'Ground Floor', elevation: 0, zones: done, dxfEntities: [], dxfBoundingBox: null, dxfLayers: {}, underlay: null }] },
   fire: createFireProject({ name: 'x' }), plumbing: { project: plumbing, design: designPlumbing(plumbing) }
 } as unknown as BimSources);
-const run = (s: BimSources): ReturnType<typeof coordinate> => coordinate(s, { levels: levelsFromProjects(s), shift: { hvac: { x: 0, y: 0 }, fire: { x: 0, y: 0 }, plumbing: { x: 0, y: 0 } }, clearance: 0.025, supports: true, review: {}, offsets: {} } as BimSettings);
+const run = (s: BimSources, low = true): ReturnType<typeof coordinate> => coordinate(s, { levels: levelsFromProjects(s).map((l) => (low ? { ...l, height: 3.2, ceiling: 2.8 } : l)), shift: { hvac: { x: 0, y: 0 }, fire: { x: 0, y: 0 }, plumbing: { x: 0, y: 0 } }, clearance: 0.025, supports: true, review: {}, offsets: {} } as BimSettings);
 
+const roomy = run(sources(), false);
+assert(roomy.before === 0 && !roomy.riser, `with a normal ceiling void the drain finds its own way: ${roomy.before}`);
+// a shallow void leaves no way for the drain to the first riser
 const free = run(sources());
 assert(free.before > 0 && free.after === 0 && !!free.riser, `clashes ${free.before} to ${free.after}`);
 const again = run(sources(free.riser));

@@ -137,7 +137,13 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
       const [x, y] = f.at(a.x, a.y);
       const e = { od, nominalIn: st.sizeIn, label: size(st.sizeIn), props: { Tag: st.tag } };
       const z = f.level.elev;
-      if (last && Math.hypot(last[0] - x, last[1] - y) > 0.02) edges.push({ id: `o${i}`, a: last, b: [x, y, z], ...e });
+      if (last && Math.hypot(last[0] - x, last[1] - y) > 0.02) {
+        // the stair stands elsewhere on this floor: the pipe crosses under the slab, not inside it
+        const under = Math.min(z - 0.3, main(on[i - 1]));
+        const was = edges[edges.length - 1];
+        was.b = [last[0], last[1], under];
+        edges.push({ id: `o${i}`, a: was.b, b: [x, y, under], ...e }, { id: `w${i}`, a: [x, y, under], b: [x, y, z], ...e });
+      }
       const top: V3 = [x, y, i === on.length - 1 ? z + 1.5 : on[i + 1].level.elev];
       edges.push({ id: `v${i}`, a: [x, y, z], b: top, ...e });
       last = top;

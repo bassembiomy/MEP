@@ -47,7 +47,7 @@ export function chwLevelElements(l: HvacLevel, d: ChwDesign, others: readonly Bi
   const lines = (['Supply', 'Return'] as const).map((line, n) => ({ line, n, o: n ? -s : s }));
   const key = (v: number): string => String(Math.round(v));
   /** Pipes of one line, with the net of the unit that each may touch. `turn`: the connection of a unit runs along y first. */
-  const route = ({ z, dx, dy, turn }: ChwRoute, { line, n, o }: (typeof lines)[number]): { edges: PipeEdge[]; nets: Map<string, string[]> } => {
+  const route = ({ z, dx, dy, turn, under }: ChwRoute, { line, n, o }: (typeof lines)[number]): { edges: PipeEdge[]; nets: Map<string, string[]> } => {
     const h = z + n * gap;
     const V = (q: { x: number; y: number }, zz: number): V3 => { const [x, y] = at(q.x, q.y); const [sx, sy] = side(q); return [x + o + sx, y + o + sy, zz]; };
     const side = (q: { x: number; y: number }): V2 => [dx[key(q.x)] ?? 0, dy[key(q.y)] ?? 0];
@@ -63,12 +63,19 @@ export function chwLevelElements(l: HvacLevel, d: ChwDesign, others: readonly Bi
       const to = portZ(l.zones.find((q) => q.id === u.zoneId)!) + (n ? 0.06 : -0.06);
       const dn = pipeFor(u.flow / 1000).dn;
       const props = { Line: line, Room: u.name, 'Flow L/s': Number(u.flow.toFixed(2)) };
-      if (Math.abs(to - h) > 0.03) { edges.push(edge(`u${i}`, V(u.at, h), V(u.at, to), dn, props)); nets.set(`u${i}`, net); }
-      // from the pipe beside the unit to its coil
       const [ux, uy] = at(u.at.x, u.at.y);
       const [sx, sy] = side(u.at);
-      steps(`v${i}`, [[ux + o + sx, uy + o + sy, to], turn ? [ux + o + sx, uy + o, to] : [ux + o, uy + o + sy, to], [ux + o, uy + o, to]], dn, props, net);
       const coil = others.filter((e) => e.cat === 'unit' && e.nets.includes(`H-${u.zoneId}-cd`)).flatMap((e) => (e.parts[0].k === 'prism' ? [pointIn([ux + o, uy + o], e.parts[0].pts, 0.03)] : [])).sort((p, q) => p.d - q.d)[0];
+      if (under && coil && coil.d < 0.8) {
+        // the ducts take the side of the unit: the pipes run at their own height and turn into it from there
+        steps(`v${i}`, [[ux + o + sx, uy + o + sy, h], turn ? [ux + o + sx, uy + o, h] : [ux + o, uy + o + sy, h], [ux + o, uy + o, h]], dn, props, net);
+        if (coil.d > 0.005) { edges.push(edge(`c${i}`, [ux + o, uy + o, h], [...coil.at, h], dn, props)); nets.set(`c${i}`, net); }
+        if (Math.abs(to - h) > 0.03) { edges.push(edge(`u${i}`, [...coil.at, h], [...coil.at, to], dn, props)); nets.set(`u${i}`, net); }
+        return;
+      }
+      if (Math.abs(to - h) > 0.03) { edges.push(edge(`u${i}`, V(u.at, h), V(u.at, to), dn, props)); nets.set(`u${i}`, net); }
+      // from the pipe beside the unit to its coil
+      steps(`v${i}`, [[ux + o + sx, uy + o + sy, to], turn ? [ux + o + sx, uy + o, to] : [ux + o, uy + o + sy, to], [ux + o, uy + o, to]], dn, props, net);
       if (coil && coil.d > 0.005 && coil.d < 0.8) { edges.push(edge(`c${i}`, [ux + o, uy + o, to], [...coil.at, to], dn, props)); nets.set(`c${i}`, net); }
     });
     const [sx, sy] = side(d.riser);
@@ -107,6 +114,7 @@ export function chwLevelElements(l: HvacLevel, d: ChwDesign, others: readonly Bi
   else search: for (const shift of quick ? SHIFTS.slice(0, 1) : SHIFTS) for (const turn of shift[0] && shift[1] ? [false, true] : [false]) for (const z of heights) {
     if (test({ z, dx: all(xs, shift[0]), dy: all(ys, shift[1]), turn })) break search;
   }
+  for (const z of heights) if (best.n && !fixed && !quick) test({ ...best.way, z, under: true });
   // then each line of pipes on its own steps to the side that is best for it
   if (!quick) for (let pass = 0; pass < 2 && best.n; pass++) {
     const had: number = best.n;

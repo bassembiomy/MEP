@@ -3,8 +3,9 @@ import { levelsFromProjects, type BimSources } from '../bim/bimLevels';
 import { buildBimModel } from '../bim/buildModel';
 import { type Continuity, continuityNotes, continuityOf, jointsOf } from '../bim/continuity';
 import { writeBimIfc } from '../bim/ifc';
-import type { BimModel } from '../bim/bimTypes';
-import { createFireProject } from '../fireProtection/project/fireProjectModel';
+import { type BimModel, boundsOf } from '../bim/bimTypes';
+import { checkRoomHeads, headRulesFor, layoutRoomHeads } from '../fireProtection/floor/sprinklerLayout';
+import { addLevel, createFireProject } from '../fireProtection/project/fireProjectModel';
 import { mmPerPixel } from '../hvacDrawing/components';
 import { FIXTURE_TYPES } from '../plumbing/codes';
 import { levelLinks, placeHeaters } from '../plumbing/connect';
@@ -63,13 +64,41 @@ for (let n = 0; n < 24; n++) {
 // air side: the terminals, pipes and drains of every kind of unit
 const project = store.getState().project;
 const px = 1000 / mmPerPixel(project);
-const shapes: Record<string, number[]> = { square: [0, 0, 5, 0, 5, 4, 0, 4], long: [0, 0, 12, 0, 12, 2, 0, 2], hall: [0, 0, 20, 0, 20, 12, 0, 12], L: [0, 0, 10, 0, 10, 5, 5, 5, 5, 10, 0, 10] };
+const shapes: Record<string, number[]> = { narrow: [0, 0, 5.6, 0, 5.6, 1.6, 0, 1.6], small: [0, 0, 3, 0, 3, 1.5, 0, 1.5], corridor: [0, 0, 10, 0, 10, 1.6, 0, 1.6], square: [0, 0, 5, 0, 5, 4, 0, 4], long: [0, 0, 12, 0, 12, 2, 0, 2], hall: [0, 0, 20, 0, 20, 12, 0, 12], L: [0, 0, 10, 0, 10, 5, 5, 5, 5, 10, 0, 10] };
 for (const system of ['concealed', 'packaged', 'fcu', 'ahu', 'cassette', 'high-wall'] as const) for (const [name, pts] of Object.entries(shapes)) {
   const z = { id: 'z1', name, points: pts.map((v) => Math.round(v * px + 100)), spaceTypeId: 'office', ceilingHeight: project.units === 'metric' ? 3 : 10, occupants: 4, diffusers: [], ducts: [], systemType: system } as unknown as Zones[number];
   store.setState({ zones: [z], levels: [], selectedZoneId: 'z1' });
   store.getState().designRooms(['z1']);
-  const c = continuityOf(model(newProject('office'), store.getState().zones));
+  if (['packaged', 'ahu'].includes(system) && ['narrow', 'small', 'corridor'].includes(name)) continue; // no floor space for such a unit, the room status says so
+  const built = model(newProject('office'), store.getState().zones);
+  const c = continuityOf(built);
   check(`${system}, ${name}: air, water and drain are joined`, !c.open.length && !c.floating.length, text(c));
+  const outside = built.elements.filter((e) => e.cat === 'outdoor-unit');
+  check(`${system}, ${name}: outdoor units stand on something`, outside.every((u) => built.elements.some((e) => e.cat === 'slab' && e.id !== u.id && Math.abs(boundsOf(e.parts)[5] - boundsOf(u.parts)[2]) < 0.35 && boundsOf(e.parts)[0] < boundsOf(u.parts)[3] && boundsOf(e.parts)[3] > boundsOf(u.parts)[0])), outside.map((u) => u.id).join());
+}
+
+// levels of two projects that are nearly one floor are named
+const near = createFireProject({ name: 'T', number: '1', designer: 'T' });
+const twoLevels = [{ elevationM: 0, name: 'Ground Floor' }, { elevationM: 1.2, name: 'Level X' }].reduce((p, l) => addLevel(p, { ...l, floorToFloorM: 3 }).project, near);
+const lv: BimSources = { hvac: { project, levels: [{ id: 'g', name: 'Ground Floor', elevation: 0, zones: [], dxfEntities: [], dxfBoundingBox: null, dxfLayers: {}, underlay: null }] }, fire: twoLevels, plumbing: { project: newProject('office'), design: designPlumbing(newProject('office')) } };
+check('levels too close to be storeys are in the notes', buildBimModel(lv, { levels: levelsFromProjects(lv), shift: { hvac: { x: 0, y: 0 }, fire: { x: 0, y: 0 }, plumbing: { x: 0, y: 0 } }, clearance: 0.025, supports: true, offsets: {}, review: {} }).notes.some((n) => n.text.includes('too low for a storey')));
+
+// heads of rooms that are not rectangles meet every spacing rule
+const settings = near.settings;
+for (const hazard of ['light', 'ordinary-1', 'ordinary-2'] as const) {
+  const bad: string[] = [];
+  for (let k = 0; k < 40; k++) {
+    let sd = k * 7919 + 13;
+    const r = (): number => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    const [w, h] = [5 + r() * 20, 5 + r() * 20];
+    const [a, b] = [1.5 + r() * (w / 2 - 2), 1.5 + r() * (h / 2 - 2)];
+    const outline = [[0, 0, w, 0, w, b, a, b, a, h, 0, h], [0, 0, w, 0, w, h, w - a, h, w - a, b, a, b, a, h, 0, h], [0, 0, w, 0, w, b, w - a, b, w - a, h, a, h, a, b, 0, b], [0, 0, w, 0, w - a, h, b / 3, h * 0.9]][k % 4];
+    const room = { id: 'r', name: 'r', polygon: outline.map((v) => Math.round(v * 1000)), hazard, overrides: {} } as unknown as Parameters<typeof headRulesFor>[0];
+    const rules = headRulesFor(room, 'wet', settings);
+    const faults = checkRoomHeads(room, layoutRoomHeads(room, 0.001, rules), 0.001, rules);
+    if (faults.length) bad.push(`${k}: ${faults.map((q) => q.code).join('+')}`);
+  }
+  check(`sprinklers of 40 odd rooms, ${hazard}`, !bad.length, bad.join('; '));
 }
 
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }

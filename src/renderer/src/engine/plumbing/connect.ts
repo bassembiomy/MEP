@@ -1,6 +1,6 @@
 /** Which fixtures of a level have their pipes, and what is missing for the others. */
 import { FIXTURES, dfuOf, tableSet, wsfuOf } from './codes';
-import { heaterOf, onFixture, port } from './floors';
+import { INLET, dropPoint, heaterOf, onFixture, port } from './floors';
 import type { Fixture, FloorPipe, PlLevel, PlumbingProject, Point } from './plTypes';
 
 export interface LevelLinks {
@@ -59,7 +59,12 @@ export function placeHeaters(p: PlumbingProject, l: PlLevel, id: () => string): 
     const spots = [...low.map((f) => at(f, 0)), ...group.filter((f) => f.type !== 'shower').flatMap((f) => [1, -1].map((s) => at(f, (s * (FIXTURES[f.type].w + w)) / 2 + s * 0.05))), at(group[0], 0)];
     const clear = spots.filter((s) => tall.every((f) => far(f, s) > (Math.max(FIXTURES[f.type].w, FIXTURES[f.type].d) + w) / 2));
     const cost = (s: Fixture): number => group.reduce((a, g) => a + far(g, s), 0);
-    out.push((clear.length ? clear : spots).reduce((a, b) => (cost(b) < cost(a) ? b : a)));
+    const best = (clear.length ? clear : spots).reduce((a, b) => (cost(b) < cost(a) ? b : a));
+    // a hand's width to the side where a drop of the heater would run in the drop of a fixture
+    const drops = [...l.fixtures.filter((f) => INLET[f.type]), ...out].flatMap((f) => (['cold', 'hot'] as const).map((k) => ({ ...dropPoint(f, k), k })));
+    const meets = (q: Fixture): number => (['cold', 'hot'] as const).reduce((a, k) => { const m = dropPoint(q, k); return a + drops.filter((v) => Math.hypot(v.x - m.x, v.y - m.y) < (v.k === k ? 0.045 : 0.07)).length; }, 0);
+    const slide = (u: number): Fixture => { const q = onFixture(best, u, 0); return { ...best, x: Math.round(q.x * 1000) / 1000, y: Math.round(q.y * 1000) / 1000 }; };
+    out.push([0, 0.07, -0.07, 0.12, -0.12].map(slide).reduce((a, b) => (meets(b) < meets(a) ? b : a)));
   }
   return out;
 }
