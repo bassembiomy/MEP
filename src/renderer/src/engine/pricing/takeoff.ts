@@ -24,6 +24,8 @@ export interface Quantities {
   open: string[];
   /** Levels with ducted units that the building model did not count drain pumps for. */
   pumpsUnknown: string[];
+  /** Garages and stairs with fans, which have no price yet. */
+  smokeSystems: number;
 }
 
 /** Zinc coated sheet, kg/m². */
@@ -127,5 +129,5 @@ export function takeOff(zones: readonly Zone[], project: ProjectMetadata, levels
     add('drainPump', pumps[levelId] ?? drops.filter((q) => q.lift === 'drain pump').length);
     if (pumps[levelId] === undefined && drops.some((q) => q.lift === 'gravity')) pumpsUnknown.push(levelId);
   }
-  return { units: [...groups.values()], items, ductAreaM2, open, pumpsUnknown };
+  return { units: [...groups.values()], items, ductAreaM2, open, pumpsUnknown, smokeSystems: (project.smoke?.garages.length ?? 0) + (project.smoke?.stairs.length ?? 0) };
 }

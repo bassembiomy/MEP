@@ -52,6 +52,10 @@ export const HvacProjectBar: React.FC = () => {
             </select>
           </label>
           <label className="flex flex-col gap-1">
+            Altitude, m
+            <input type="number" min={0} max={4000} step={10} placeholder="0" data-testid="altitude" value={project.altitude ?? ''} onChange={(e) => setProject({ altitude: e.target.value === '' ? undefined : Math.min(4000, Math.max(0, parseFloat(e.target.value) || 0)) })} className={`${input} w-24`} />
+          </label>
+          <label className="flex flex-col gap-1">
             Latitude, degrees north
             <input type="number" min={0} max={65} placeholder="30" value={project.latitude ?? ''} onChange={(e) => setProject({ latitude: e.target.value === '' ? undefined : Math.min(65, Math.max(0, parseFloat(e.target.value) || 0)) })} className={`${input} w-28`} />
           </label>

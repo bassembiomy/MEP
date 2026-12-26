@@ -1,3 +1,4 @@
+import type { SmokeProject } from '../engine/smoke/smokeControl';
 import { create } from 'zustand';
 import type { PricingSettings } from '../engine/pricing/estimate';
 import { calculateZoneLoad } from '../engine/loadCalc';
@@ -188,6 +189,10 @@ export interface ProjectMetadata {
   indoorRh?: number;
   /** Degrees north; default 30 (Cairo). */
   latitude?: number;
+  /** Metres above sea level; 0 when absent. */
+  altitude?: number;
+  /** Garage ventilation and stair pressurization. */
+  smoke?: SmokeProject;
   /** Construction for the cooling load, project units (W/m²·K and K, or Btu/h·ft²·°F and °F). */
   building?: { uWall?: number; uRoof?: number; uGlass?: number; dailyRange?: number; mass?: 'light' | 'medium' | 'heavy'; finish?: 'dark' | 'light' };
   /** How return air comes back to ducted units; ducted when absent. */
@@ -222,7 +227,7 @@ interface ProjectState {
   } | null;
   selectedSystemTypes: string[];
   optimizationWeights: OptimizationWeights;
-  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost';
+  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost' | 'smoke' | 'review';
   activePreview: DeploymentPreview | null;
   undoStack: WorkspaceSnapshot[];
   redoStack: WorkspaceSnapshot[];
@@ -268,7 +273,7 @@ interface ProjectState {
   setLoadedCatalogs: (catalogs: { decorative: { highWall: any[]; cassette: any[] } | null; ducted: any[] | null; errors?: string[] } | null) => void;
   setSelectedSystemTypes: (types: string[]) => void;
   setOptimizationWeights: (weights: Partial<OptimizationWeights>) => void;
-  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost') => void;
+  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost' | 'smoke' | 'review') => void;
   setPreview: (preview: DeploymentPreview | null) => void;
   applyCandidateTransaction: (candidate: SystemDesignCandidate) => { success: boolean; error?: string };
   /** Undo step back to `zones`, the rooms before a change that is already made. */

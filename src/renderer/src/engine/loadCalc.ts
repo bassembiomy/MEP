@@ -1,3 +1,4 @@
+import { airFactor } from './psychro';
 import type { Zone, ProjectMetadata } from '../store/projectStore';
 import { ASHRAE_SPACE_TYPES, DEFAULT_U_VALUES } from './knowledgeBase';
 import { calculatePolygonArea, calculatePolygonPerimeter } from './geometry';
@@ -7,6 +8,7 @@ export type Side = 'north' | 'east' | 'south' | 'west';
 export const SIDES: readonly Side[] = ['north', 'east', 'south', 'west'];
 
 /** Loads, areas and flows are in the project's units: ft², Btu/h, CFM or m², W, L/s. */
+export interface LoadParts { walls: number; glass: number; solar: number; roof: number; people: number; lighting: number; equipment: number; infiltration: number; oa: number; peopleLatent: number; infiltrationLatent: number; oaLatent: number }
 export interface LoadResult {
   area: number;
   perimeter: number;
@@ -29,6 +31,8 @@ export interface LoadResult {
   oaCfm: number;
   exhaustCfm: number;
   returnCfm: number;
+  /** Parts of the load, in the load unit; `oa` is outdoor air. Absent parts are zero. */
+  parts: LoadParts;
   /** Values the user did not enter and the calculation assumed. */
   assumptions: string[];
 }
@@ -36,7 +40,7 @@ export interface LoadResult {
 /** SHGC of clear low-e double glazing, used until the user enters the real glass. */
 export const DEFAULT_SHGC = 0.4;
 const DEFAULT_LATITUDE = 30;
-const COIL_DELTA_T_F = 20;
+export const COIL_DELTA_T_F = 20;
 const DEFAULT_HUMIDITY_DIFFERENCE = 0.005; // lb/lb
 
 interface Sky {
@@ -143,20 +147,20 @@ export function peakEnvelope(
   return best;
 }
 
-/** Humidity ratio (lb/lb) from dry and wet bulb (°F) at sea level, ASHRAE Fundamentals psychrometrics. */
-export function humidityRatio(dbF: number, wbF: number): number {
+/** Humidity ratio (lb/lb) from dry and wet bulb (°F) at `atm` psia, ASHRAE Fundamentals psychrometrics. */
+export function humidityRatio(dbF: number, wbF: number, atm = 14.696): number {
   const wb = Math.min(wbF, dbF);
-  const ws = saturationRatio(wb);
+  const ws = saturationRatio(wb, atm);
   return Math.max(0, ((1093 - 0.556 * wb) * ws - 0.24 * (dbF - wb)) / (1093 + 0.444 * dbF - wb));
 }
 function vapourPressure(tF: number): number {
   const T = tF + 459.67;
   return Math.exp(-1.0440397e4 / T - 1.129465e1 - 2.7022355e-2 * T + 1.289036e-5 * T * T - 2.4780681e-9 * T * T * T + 6.5459673 * Math.log(T));
 }
-const saturationRatio = (tF: number): number => (0.621945 * vapourPressure(tF)) / (14.696 - vapourPressure(tF));
-function humidityRatioRh(dbF: number, rhPct: number): number {
+const saturationRatio = (tF: number, atm: number): number => (0.621945 * vapourPressure(tF)) / (atm - vapourPressure(tF));
+function humidityRatioRh(dbF: number, rhPct: number, atm: number): number {
   const p = vapourPressure(dbF) * (rhPct / 100);
-  return (0.621945 * p) / (14.696 - p);
+  return (0.621945 * p) / (atm - p);
 }
 
 /** Wall length facing each side (drawing units). North is up on the plan (canvas y points down). */
@@ -243,11 +247,17 @@ export function calculateZoneLoad(zone: Zone, project: ProjectMetadata): LoadRes
   const lighting = BTUH_PER_W * area * (zone.lightingOverride ?? spaceType.lightingDensity);
   const equipment = BTUH_PER_W * area * (zone.equipmentOverride ?? spaceType.equipmentDensity);
 
+  // Thin air at altitude carries less heat: 1.08 and 4840 are for sea level
+  const air = airFactor(project.altitude);
+  const sens = 1.08 * air;
+  const lat = 4840 * air;
+  const atm = 14.696 * air;
+
   // Outdoor air humidity
   let dW = DEFAULT_HUMIDITY_DIFFERENCE;
   if (project.outdoorWb !== undefined) {
     const wbF = metric ? cToF(project.outdoorWb) : project.outdoorWb;
-    dW = Math.max(0, humidityRatio(outdoorF, wbF) - humidityRatioRh(indoorF, project.indoorRh ?? 50));
+    dW = Math.max(0, humidityRatio(outdoorF, wbF, atm) - humidityRatioRh(indoorF, project.indoorRh ?? 50, atm));
   } else assumptions.push('Outdoor wet bulb not entered: a humidity difference of 0.005 is assumed.');
 
   const infiltration = (Math.max(0, zone.infiltrationAch ?? 0) * area * height) / 60;
@@ -255,22 +265,23 @@ export function calculateZoneLoad(zone: Zone, project: ProjectMetadata): LoadRes
   const vbz = spaceType.rp * occupants + spaceType.ra * area;
   const voz = vbz / 1.0;
 
-  let roomSensible = wallConduction + solar + roof + people + lighting + equipment + 1.08 * infiltration * deltaT;
-  let sensible = roomSensible + 1.08 * voz * deltaT;
-  let latent = peopleLatent + 4840 * (infiltration + voz) * dW;
+  let roomSensible = wallConduction + solar + roof + people + lighting + equipment + sens * infiltration * deltaT;
+  let sensible = roomSensible + sens * voz * deltaT;
+  let latent = peopleLatent + lat * (infiltration + voz) * dW;
 
   if (zone.manualCoolingOverride !== undefined) {
     const q = zone.manualCoolingOverride * (metric ? BTUH_PER_W : 1);
     sensible = q * 0.75;
     latent = q * 0.25;
-    roomSensible = Math.max(0, sensible - 1.08 * voz * deltaT);
+    roomSensible = Math.max(0, sensible - sens * voz * deltaT);
     assumptions.push('Load entered by hand: 75 % is taken as sensible.');
   }
   const total = sensible + latent;
+  const manual = zone.manualCoolingOverride !== undefined;
 
   // Exhaust: rate per fixture; toilet air is never recirculated
   const exhaustRate = spaceType.exhaustPerFixture ?? 0;
-  const thermal = roomSensible / (1.08 * COIL_DELTA_T_F);
+  const thermal = roomSensible / (sens * COIL_DELTA_T_F);
   let supply = Math.max(thermal, voz);
   if (total > 0) supply = Math.max(supply, 100);
   if (zone.manualCfmOverride !== undefined) supply = zone.manualCfmOverride * (metric ? CFM_PER_LPS : 1);
@@ -298,6 +309,10 @@ export function calculateZoneLoad(zone: Zone, project: ProjectMetadata): LoadRes
     oaCfm: Math.round(voz * v),
     exhaustCfm: Math.round(exhaust * v),
     returnCfm: Math.round(Math.max(0, supply - exhaust) * v),
+    parts: {
+      walls: manual ? 0 : envelope.walls * q, glass: manual ? 0 : glassConduction * q, solar: manual ? 0 : solar * q, roof: manual ? 0 : roof * q, people: manual ? 0 : people * q, lighting: manual ? 0 : lighting * q, equipment: manual ? 0 : equipment * q,
+      infiltration: manual ? 0 : sens * infiltration * deltaT * q, oa: sens * voz * deltaT * q, peopleLatent: manual ? 0 : peopleLatent * q, infiltrationLatent: manual ? 0 : lat * infiltration * dW * q, oaLatent: Math.min(latent, lat * voz * dW) * q
+    },
     assumptions
   };
 }
@@ -316,6 +331,7 @@ export function zoneLoadInIp(load: LoadResult, units: UnitSystem): LoadResult {
     totalLoad: heat(load.totalLoad),
     roomSensibleLoad: heat(load.roomSensibleLoad),
     solarLoad: heat(load.solarLoad),
+    parts: Object.fromEntries(Object.entries(load.parts).map(([k, n]) => [k, n * BTUH_PER_W])) as unknown as LoadParts,
     supplyCfm: flow(load.supplyCfm),
     thermalCfm: flow(load.thermalCfm),
     vbzCfm: flow(load.vbzCfm),

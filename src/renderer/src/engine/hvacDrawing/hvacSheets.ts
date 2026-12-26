@@ -1,13 +1,15 @@
 /** HVAC drawing set: M-001 legend and criteria, M-101..103 plans, M-501 details, M-601 schedules. */
 import { DrawingBuilder } from '../fireProtection/drawing/drawingBuilder';
 import type { Drawing, SheetInfo } from '../fireProtection/drawing/drawingTypes';
-import { type SheetCtx, type Tbl, autoCols, drawNotes, drawSymbolLegend, drawTable, fitsSheet, notesHeight, packTables, wrapText } from '../fireProtection/drawing/sheetKit';
+import { type SheetCtx, type Tbl, PX, PY, arrowLine, autoCols, drawNotes, drawSymbolLegend, drawTable, fitsSheet, notesHeight, packTables, wrapText } from '../fireProtection/drawing/sheetKit';
 import { titleBlock } from '../fireProtection/drawing/symbols';
 import { catalogOf, ductQuantities, flowForDisplay, flowUnit, heatText, pressureText, requiredEsp, supplyFlow } from './hvacData';
 import { drawFittingDetails, drawHvacDetails } from './hvacDetails';
 import { fittingSchedule } from '../ducts/ductGeometry';
 import { mmPerPixel, zoneDuctGeometry } from './components';
 import { HVAC_SYMBOLS, M_LAYERS, layerName, renameLayers } from './hvacKit';
+import { GARAGE_BASES, STAIR_BASES, type Stair, type StairResult, designGarage, designStair } from '../smoke/smokeControl';
+import { fToC } from '../units';
 import { designCondensate } from '../hvacCondensate';
 import { type HvacDrawingInput, type HvacPlanLevel, type PlanModel, drawDuctPlan, drawEquipmentPlan, drawSettingOutPlan, pickHvacScale, planModel } from './hvacPlan';
 import { outdoorUnitsOf, sizeText, terminalKey, terminalsOf, unitsOf } from './tags';
@@ -60,7 +62,90 @@ export function generateHvacDrawings(input: HvacSetInput | HvacDrawingInput, dat
   if (m.zones.some((z) => z.ducts.length > 0)) drawFittingDetails(open('M-502', 'DUCT FITTING DETAILS', 10, '1:10'));
   let page = 1;
   drawSchedules(open('M-601', 'HVAC SCHEDULES', 10, 'NTS'), m, () => open(`M-601${String.fromCharCode(64 + page++)}`, `HVAC SCHEDULES (${page})`, 10, 'NTS'));
+  drawSmokeSheets(open, input.project);
   return renameLayers(b.build(sheets));
+}
+
+/** M-701: garage ventilation and stair pressurization, only when the project has them. */
+function drawSmokeSheets(open: (number: string, title: string, scale: number, scaleText?: string) => SheetCtx, p: HvacDrawingInput['project']): void {
+  const tables = smokeTables(p);
+  if (!tables.length) return;
+  let n = 1;
+  const next = (): SheetCtx => open(n === 1 ? 'M-701' : `M-701${String.fromCharCode(63 + n)}`, `GARAGE VENTILATION & STAIR PRESSURIZATION${n++ === 1 ? '' : ' (CONT.)'}`, 10, 'NTS');
+  let { page, y } = packTables(next(), tables, next);
+  const notes = [
+    'Exhaust fans, supply fans and their cables need a secondary power supply. Start them from the fire alarm system, with a manual switch at the fire command centre (SCDF Fire Code 7.4.3).',
+    'Smoke exhaust fans shall run at 250 deg C for 2 hours, or longer where the local authority requires it (SCDF Fire Code 7.4.3h).',
+    'Fresh air intakes shall be at least 5 m from exhaust discharges (SCDF Fire Code 7.4.3d).',
+    'Stop the stair fan on smoke in its air intake. Fit a pressure sensor and a relief damper or a variable speed drive.',
+    'Measure the pressure, the door opening force and the air velocity through open doors on site, with all systems running.',
+    'Fan pressures are design allowances. Calculate them again for the installed ducts.',
+    'The limits come from the code named in the tables. Confirm them with the local civil defence before construction.'
+  ];
+  if (!fitsSheet(28, y, 600, notesHeight(28, 600, notes, 3))) { page = next(); y = 574; }
+  y -= drawNotes(page, 28, y, 600, 'NOTES', notes, 3) + 14;
+  const stairs = p.smoke?.stairs ?? [];
+  stairs.forEach((s, i) => {
+    // five diagrams side by side on a sheet
+    if (i > 0 && i % 5 === 0) y = 0;
+    if (y < 190) { page = next(); y = 566; }
+    drawStairDiagram(page, 60 + (i % 5) * 118, y, s, `SPF-${i + 1}`, designStair(s, p.units === 'metric' ? p.outdoorDb : fToC(p.outdoorDb)));
+  });
+}
+
+/** Principle of one pressurized stair, 160 mm high on paper, not to scale. Long stairs are drawn with a break. */
+function drawStairDiagram(c: SheetCtx, x: number, top: number, s: Stair, tag: string, r: StairResult): void {
+  const b = c.b;
+  const X = (v: number): number => PX(c, x + v);
+  const Y = (v: number): number => PY(c, top - v);
+  const line = (x1: number, y1: number, x2: number, y2: number, layer = 'M-DUCT-SUPL'): void => b.line(layer, X(x1), Y(y1), X(x2), Y(y2));
+  const text = (tx: number, ty: number, t: string, h = 2.5, align: 'left' | 'center' = 'left'): void => b.text('FP-ANNO', X(tx), Y(ty), h, t, { align });
+  text(20, 4, `${tag}  ${s.name.toUpperCase()}`, 3.5, 'center');
+  // fan on the roof and the supply shaft
+  b.circle('M-DUCT-SUPL', X(-8), Y(18), 5 * c.sheet.scale);
+  text(-8, 19, 'M', 3, 'center');
+  text(2, 13, `${r.fanM3s.toFixed(2)} m3/s, ${s.fanPa} Pa, ${r.fanKw} kW`);
+  line(-11, 23, -11, 146);
+  line(-5, 23, -5, 146);
+  line(-11, 146, -5, 146);
+  // stair
+  const shown = Math.min(s.storeys, 6);
+  const cut = s.storeys > shown;
+  const h = 126 / shown;
+  b.rect('M-DETL', X(0), Y(150), 40 * c.sheet.scale, 126 * c.sheet.scale);
+  for (let i = 0; i < shown; i++) {
+    const y0 = 24 + i * h;
+    const base = y0 + h;
+    const storey = i < shown - 1 || !cut ? s.storeys - i : 1;
+    if (i > 0) line(0, y0, 40, y0, 'M-DETL');
+    for (let k = 0; k < 6; k++) { line(6 + k * 3, base - (k * h) / 9, 6 + k * 3, base - ((k + 1) * h) / 9, 'M-DETL'); line(6 + k * 3, base - ((k + 1) * h) / 9, 9 + k * 3, base - ((k + 1) * h) / 9, 'M-DETL'); }
+    line(38, base, 38, base - h * 0.55, 'M-DETL');
+    text(43, base - 2, i === shown - 1 && cut ? `STOREY 1 (${s.storeys} IN ALL)` : `STOREY ${storey}`, 2.5);
+    if (i % Math.max(1, Math.round((s.storeys / s.injections) * (shown / s.storeys))) === 0) arrowLine(b, [X(-5), Y(y0 + h / 2)], [X(3), Y(y0 + h / 2)], c.sheet.scale, 'M-DUCT-SUPL');
+  }
+  text(43, 27, `RELIEF ${r.reliefM2.toFixed(2)} m2`);
+  text(43, 32, `${r.minPa.toFixed(0)} - ${r.maxPa.toFixed(0)} Pa, DOORS CLOSED`);
+  text(0, 156, `${s.injections} INJECTION POINTS, ${r.injectionM3s.toFixed(2)} m3/s EACH. NOT TO SCALE.`);
+}
+
+export function smokeTables(p: HvacDrawingInput['project']): Tbl[] {
+  const out: Tbl[] = [];
+  const f = (v: number, d = 2): string => v.toFixed(d);
+  const summer = p.units === 'metric' ? p.outdoorDb : fToC(p.outdoorDb);
+  const garages = (p.smoke?.garages ?? []).map((g) => ({ g, r: designGarage(g) }));
+  const stairs = (p.smoke?.stairs ?? []).map((s) => ({ s, r: designStair(s, summer) }));
+  if (garages.length) {
+    out.push(...chunk('GARAGE VENTILATION', ['GARAGE', 'AREA\nm2', 'HEIGHT\nm', 'DAILY\nm3/s', 'SMOKE\nm3/s', 'SMOKE\nACH', 'BASIS'], garages.map(({ g, r }) => [g.name.toUpperCase(), String(g.areaM2), f(g.heightM), f(r.dailyM3s), f(r.smokeM3s), String(g.smokeAch), GARAGE_BASES[g.basis].ref.toUpperCase()])));
+    out.push(...chunk('GARAGE FANS', ['TAG', 'SERVICE', 'QTY', 'AIRFLOW\nm3/s', 'PRESSURE\nPa', 'MOTOR\nkW'], garages.flatMap(({ g, r }, i) => {
+      const n = String(Math.max(1, Math.round(g.exhaustFans)));
+      return [[`EF-G${i + 1}`, `${g.name.toUpperCase()} SMOKE EXHAUST`, n, f(r.fanM3s), String(g.fanPa), String(r.fanKw)], ...(r.supplyM3s ? [[`SF-G${i + 1}`, `${g.name.toUpperCase()} SUPPLY`, n, f(r.supplyM3s / Number(n)), String(g.fanPa), String(r.supplyFanKw)]] : [])];
+    })));
+  }
+  if (stairs.length) {
+    out.push(...chunk('STAIR PRESSURIZATION', ['TAG', 'STAIR', 'STOREYS', 'PRESSURE\nPa', 'LIMIT\nPa', 'LEAKAGE\nm3/s', 'OPEN DOORS\nm3/s', 'DOOR FORCE\nN', 'BASIS'], stairs.map(({ s, r }, i) => [`SPF-${i + 1}`, s.name.toUpperCase(), String(s.storeys), `${f(r.minPa, 0)} - ${f(r.maxPa, 0)}`, f(r.limitPa, 0), f(r.leakM3s), f(r.openM3s), f(r.forceN, 0), STAIR_BASES[s.basis].ref.toUpperCase()])));
+    out.push(...chunk('STAIR FANS', ['TAG', 'AIRFLOW\nm3/s', 'PRESSURE\nPa', 'MOTOR\nkW', 'INJECTION\nPOINTS', 'EACH\nm3/s', 'RELIEF DAMPER\nm2'], stairs.map(({ s, r }, i) => [`SPF-${i + 1}`, f(r.fanM3s), String(s.fanPa), String(r.fanKw), String(s.injections), f(r.injectionM3s), f(r.reliefM2)])));
+  }
+  return out;
 }
 
 const mk = (title: string, rows: string[][], th = 3): Tbl => ({ title, rows, th, cols: autoCols(rows, th) });

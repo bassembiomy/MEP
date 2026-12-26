@@ -6,6 +6,7 @@ import { allLevels, useProjectStore } from '../store/projectStore'
 import { generateHvacDrawings } from '../engine/hvacDrawing/hvacSheets'
 import { unitsOf } from '../engine/hvacDrawing/tags'
 import { buildHvacPackage } from '../engine/hvacDrawing/hvacPackage'
+import { hvacCalcReport, hvacWorkbook, workbookBytes } from '../engine/report/hvacReport'
 import { makeZip } from '../engine/fireProtection/export/zipWriter'
 import { SheetViewer } from '../fire/SheetViewer'
 import { safeFileName } from '../fire/download'
@@ -65,10 +66,13 @@ export const HvacDrawingsPanel: React.FC = () => {
         setActiveSheet={setActiveSheet}
         projectName={project.name}
         prefix="M"
-        packageTitle="Sheet set DXF, plot style table and README in one zip"
-        buildPackage={() => ({
+        packageTitle="Sheet set DXF, calculation report, Excel workbook, plot style table and README in one zip"
+        buildPackage={async () => ({
           name: `M_${safeFileName(project.name)}_package.zip`,
-          data: makeZip(buildHvacPackage(drawing, project.name))
+          data: makeZip(buildHvacPackage(drawing, project.name, [
+            { name: 'calculations/hvac_calculations.html', data: hvacCalcReport(project, levels) },
+            { name: 'calculations/hvac_calculations.xlsx', data: await workbookBytes(hvacWorkbook(project, levels)) }
+          ]))
         })}
       />
     </div>

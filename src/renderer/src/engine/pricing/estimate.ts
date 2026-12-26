@@ -171,6 +171,7 @@ export function estimateSystem(zones: readonly Zone[], project: ProjectMetadata,
     lines.push({ key: r.key, section: SECTIONS[r.key] ?? (r.key.startsWith('copper') ? 'Refrigerant and drain piping' : 'Installation'), item: r.title, unit: r.unit, qty, ...v, amount: v.rate * qty, kind: own !== undefined ? 'quote' : r.kind, basis: own !== undefined ? 'Your rate' : r.basis });
   }
   if (q.pumpsUnknown.length) warnings.push('Drain pumps of ducted units are counted in the building model. A level is not in the model, so its pumps are not in this price.');
+  if (q.smokeSystems) warnings.push('Garage and stair fans, their ducts, dampers and controls are not in this price. Ask for a quotation.');
   if (q.open.length) warnings.push(`No system yet, not in the price: ${q.open.join(', ')}.`);
 
   return { lines, offers, ...sumUp(lines, s, warnings), warnings, complete: q.open.length === 0 && !lines.some((l) => l.kind === 'missing') };

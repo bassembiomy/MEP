@@ -4,7 +4,7 @@ import { writeDxf } from '../fireProtection/drawing/dxfWriter';
 import { CTB_NAME, monochromeCtb } from '../fireProtection/drawing/plotStyle';
 import { cleanFileName } from '../fireProtection/export/exportPackage';
 
-export function buildHvacPackage(drawing: Drawing, projectName: string): { name: string; data: string | Uint8Array }[] {
+export function buildHvacPackage(drawing: Drawing, projectName: string, extra: { name: string; data: string | Uint8Array }[] = []): { name: string; data: string | Uint8Array }[] {
   const dxf = `${cleanFileName(projectName || 'PROJECT')}_HVAC_SHEETS.dxf`;
   const readme = [
     `HVAC DRAWINGS - ${projectName}`,
@@ -13,6 +13,7 @@ export function buildHvacPackage(drawing: Drawing, projectName: string): { name:
     `  sheets/${dxf}`,
     '      Sheet set in millimetres, with one paper-space layout per sheet:',
     ...drawing.sheets.map((s) => `      ${s.number}  ${s.title}`),
+    ...(extra.length ? ['  calculations/', '      Calculation report (open it in a browser and print it to PDF) and the Excel workbook.'] : []),
     `  plot/${CTB_NAME}`,
     '      Plot style table: all colours black, layer lineweights, grey background at 50 %.',
     '',
@@ -32,6 +33,7 @@ export function buildHvacPackage(drawing: Drawing, projectName: string): { name:
   return [
     { name: `sheets/${dxf}`, data: writeDxf(drawing) },
     { name: `plot/${CTB_NAME}`, data: monochromeCtb() },
+    ...extra,
     { name: 'README.txt', data: readme }
   ];
 }

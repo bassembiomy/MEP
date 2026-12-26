@@ -22,7 +22,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { useBimStore } from './store/bimStore';
 import { PlumbingWorkspace } from './plumbing/PlumbingWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Award, Coins, FileSpreadsheet, Gauge, LayoutList, Ruler, Sparkles, Table } from 'lucide-react';
+import { Award, ClipboardCheck, Coins, Fan, FileSpreadsheet, Gauge, LayoutList, Ruler, Sparkles, Table } from 'lucide-react';
+import { SmokePanel } from './panels/SmokePanel';
+import { ReviewPanel } from './panels/ReviewPanel';
 import { AppHeader } from './components/AppHeader';
 import { DesignConditions } from './components/DesignConditions';
 import { type TabItem, Tabs } from './components/Tabs';
@@ -35,7 +37,9 @@ const HVAC_TABS: readonly TabItem<HvacTab>[] = [
   { id: 'comparison', label: 'Catalogue comparison', icon: <Award size={14} /> },
   { id: 'static-pressure', label: 'Static pressure', icon: <Gauge size={14} /> },
   { id: 'air-distribution', label: 'Air distribution', icon: <FileSpreadsheet size={14} /> },
+  { id: 'smoke', label: 'Garages and stairs', icon: <Fan size={14} /> },
   { id: 'drawings', label: 'Drawings', icon: <Ruler size={14} /> },
+  { id: 'review', label: 'Review and report', icon: <ClipboardCheck size={14} /> },
   { id: 'cost', label: 'Cost and prices', icon: <Coins size={14} /> }
 ];
 
@@ -143,6 +147,8 @@ function App(): React.JSX.Element {
                 {activeTab === 'rooms' && <RoomsPanel />}
                 {activeTab === 'drawings' && <HvacDrawingsPanel />}
                 {activeTab === 'cost' && <CostPanel />}
+                {activeTab === 'smoke' && <SmokePanel />}
+                {activeTab === 'review' && <ReviewPanel />}
                 {activeTab === 'air-distribution' && <AirDistributionSchedulePanel />}
               </ErrorBoundary>
             </div>
