@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useProjectStore } from '../store/projectStore';
+import { coverRoom } from '../engine/coverageLayout';
 import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 import { generateMasterSchedules } from '../engine/export/exportSchedules';
 import { exportFullEngineeringDesignReport } from '../engine/export/exportDesignReport';
@@ -27,7 +28,7 @@ export const AirDistributionSchedulePanel: React.FC = () => {
   const schedules = generateMasterSchedules(design);
 
   const handleApplyToCad = () => {
-    updateZone(currentZone.id, payload);
+    updateZone(currentZone.id, coverRoom({ ...currentZone, manualLayout: undefined, ...payload }, project));
     setAppliedToCad(true);
     setTimeout(() => setAppliedToCad(false), 3000);
   };

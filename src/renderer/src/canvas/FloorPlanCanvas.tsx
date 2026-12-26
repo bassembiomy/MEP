@@ -11,6 +11,7 @@ import { useProjectStore } from '../store/projectStore';
 import { snapToGrid } from '../engine/geometry';
 import { refitZone } from '../engine/hvacEdit/moveParts';
 import { useHvacMove } from './useHvacMove';
+import { CoverageLayer } from './CoverageLayer';
 import { CondensateLayer } from './CondensateLayer';
 import { MoveOverlay } from './MoveOverlay';
 import { CadLayerManagerModal } from '../components/CadLayerManagerModal';
@@ -86,7 +87,7 @@ export const FloorPlanCanvas: React.FC = () => {
     const zone = m && zones.find((z) => z.id === m.zoneId);
     if (!m || !zone) return null;
     const unit = m.equipment.indoorUnit;
-    return { ...zone, systemType: m.systemType as typeof zone.systemType, catalogModel: unit?.model, ducts: m.ducts, diffusers: m.terminals, unitPos: unit?.position, unitPositions: undefined };
+    return { ...zone, systemType: m.systemType as typeof zone.systemType, catalogModel: unit?.model, ducts: m.ducts, diffusers: m.terminals, unitPos: unit?.position, unitPositions: activePreview?.unitPositions };
   }, [activePreview, zones]);
 
   // Minimum screen-space stroke width helper
@@ -715,6 +716,8 @@ export const FloorPlanCanvas: React.FC = () => {
           <MoveOverlay move={move.moving} selected={move.selected} zones={zones} project={project} stageScale={stageScale} />
           {annotationVisibility.refrigerantPiping && <CondensateLayer stageScale={stageScale} canMove={lodTier >= 2 && drawMode === 'select' && !isSpacePressed} />}
 
+          {!activePreview && zones.filter((z) => z.id === selectedZoneId).map((z) => <CoverageLayer key={z.id} zone={z} project={project} />)}
+
           {/* Non-Destructive Deployment Ghost Preview Layer */}
           {activePreview && (
             <Group opacity={0.65}>
@@ -772,13 +775,14 @@ export const FloorPlanCanvas: React.FC = () => {
               {([['indoorUnit', '#34d399'], ['outdoorUnit', '#fb7185']] as const).map(([key, color]) => {
                 const unit = activePreview.manifest.equipment[key];
                 if (!unit || !previewZone) return null;
-                const part = key === 'indoorUnit' ? unitPart(previewZone, unit.position) : { block: CONDENSER.block, widthMm: CONDENSER.w, ratio: CONDENSER.ratio, turn: wallTurn(previewZone, unit.position) };
-                return (
-                  <Group key={key} x={unit.position.x} y={unit.position.y}>
+                const partAt = (at: { x: number; y: number }) => key === 'indoorUnit' ? unitPart(previewZone, at) : { block: CONDENSER.block, widthMm: CONDENSER.w, ratio: CONDENSER.ratio, turn: wallTurn(previewZone, at) };
+                const spots = key === 'indoorUnit' && previewZone.unitPositions?.length ? previewZone.unitPositions : [unit.position];
+                return spots.map((at, i) => { const part = partAt(at); return (
+                  <Group key={`${key}-${i}`} x={at.x} y={at.y}>
                     <PartSymbol {...part} project={project} stageScale={stageScale} color={color} dash />
                     <Text y={-26 / stageScale - (part.widthMm / mmPerPixel(project)) / 2} text={key === 'indoorUnit' ? `(Preview) ${unit.model}` : '(Preview) outdoor unit'} fontSize={11 / stageScale} fill={color} fontStyle="bold" />
                   </Group>
-                );
+                ); });
               })}
             </Group>
           )}

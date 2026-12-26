@@ -1,6 +1,7 @@
 /** State of a room's air system, for the room table and the guide. */
 import type { ProjectMetadata, Zone } from '../../store/projectStore';
 import { STANDARD_EQUIPMENT_CATALOG } from '../hvacCatalogs';
+import { COVERAGE_TARGET, coverageOf } from '../coverage';
 import { catalogOf, zoneLoads } from '../hvacDrawing/hvacData';
 import { unitsOf } from '../hvacDrawing/tags';
 
@@ -20,5 +21,7 @@ export function roomStatus(z: Zone, project: ProjectMetadata): RoomStatus {
     // nothing to gain from designing again: another system or a smaller model has to be chosen
     return { kind: 'check', text: n === 1 && !smaller ? `${pct}%: smallest unit of this type, try another system` : `Large: ${pct}% of the load`, ratio };
   }
+  const cover = coverageOf(z, project);
+  if (cover && cover.ratio < COVERAGE_TARGET) return { kind: 'check', text: `Air reaches ${Math.round(cover.ratio * 100)}% of the floor`, ratio };
   return { kind: 'ok', text: `${pct}% of the load`, ratio };
 }

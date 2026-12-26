@@ -1,11 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useProjectStore, Zone, DuctSegment } from '../store/projectStore';
 import { ASHRAE_SPACE_TYPES } from '../engine/knowledgeBase';
 import { calculateZoneLoad, DEFAULT_SHGC, SIDES, zoneLoadInIp } from '../engine/loadCalc';
-import { flowUnit } from '../engine/units';
+import { BTUH_PER_W, CFM_PER_LPS, flowUnit } from '../engine/units';
 import { placeDiffusers } from '../engine/diffuserPlacer';
 import { routeDucts } from '../engine/ductRouter';
 import { keepLayout, ownership, reroute } from '../engine/hvacEdit/moveParts';
+import { coverRoom } from '../engine/coverageLayout';
+import { flowText, FLOW_UNITS, fromBtuh, fromCfm, heatInText, HEAT_UNITS, toBtuh, toCfm, type FlowUnitId, type HeatUnitId } from '../engine/airUnits';
+import { UnitConverter } from './UnitConverter';
+import { CoverageCard } from './CoverageCard';
 import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 import { outdoorUnitsOutside } from '../engine/hvacDrawing/components';
 import { calculateOptimalOutdoorUnitPos, calculateOptimalIndoorUnitPos } from '../engine/geometry';
@@ -29,7 +33,18 @@ import {
 } from 'lucide-react';
 import { DuctLocationCategory } from '../engine/types';
 
+const tidy = (v: number): number => Number(v.toFixed(v < 100 ? 2 : 0));
+function UnitPick<T extends string>({ label, value, units, onPick }: { label: string; value: T; units: readonly { id: T; label: string }[]; onPick: (id: T) => void }): React.ReactElement {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => onPick(e.target.value as T)} className="bg-neutral-900 border border-neutral-800 text-neutral-300 text-[10px] rounded px-1 py-0.5">
+      {units.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+    </select>
+  );
+}
+
 export const ZonePropertiesPanel: React.FC = () => {
+  const [flowIn, setFlowIn] = useState<FlowUnitId | null>(null);
+  const [heatIn, setHeatIn] = useState<HeatUnitId | null>(null);
   const { selectedZoneId, zones, updateZone, recordUndo, project, dxfEntities, loadedCatalogs } = useProjectStore();
 
   const selectedZone = zones.find((z) => z.id === selectedZoneId);
@@ -42,6 +57,9 @@ export const ZonePropertiesPanel: React.FC = () => {
         <p className="text-xs text-neutral-600 mt-1 max-w-[200px]">
           Select or draw a zone to edit mechanical parameters, component locks, and view live calculations.
         </p>
+        <div className="w-full mt-4 text-left">
+          <UnitConverter metric={project.units === 'metric'} />
+        </div>
       </div>
     );
   }
@@ -50,6 +68,8 @@ export const ZonePropertiesPanel: React.FC = () => {
   const loadResult = calculateZoneLoad(selectedZone, project);
   const ipLoad = zoneLoadInIp(loadResult, project.units);
   const flowLabel = flowUnit(project.units);
+  const flowUnitIn = flowIn ?? (isImperial ? 'cfm' : 'lps');
+  const heatUnitIn = heatIn ?? (isImperial ? 'btuh' : 'w');
 
   const isDucted =
     selectedZone.systemType === 'concealed' ||
@@ -92,6 +112,12 @@ export const ZonePropertiesPanel: React.FC = () => {
 
   // the same route as after moving a part by hand
   const squared = (z: Zone): DuctSegment[] => (z.isDuctLocked ? z.ducts : reroute(z, project, ownership(z, project), [0]).ducts);
+
+  /** The designed room with its air reaching the whole floor and its outdoor units outside the building. */
+  const finished = (z: Zone): Zone => {
+    const done = coverRoom(z, project, true);
+    return outdoorUnitsOutside(zones.map((q) => (q.id === z.id ? done : q)), new Set([z.id]), project).find((q) => q.id === z.id)!;
+  };
 
   const handleOptimizePlacement = () => {
     const optOdu = calculateOptimalOutdoorUnitPos(selectedZone.points, zones, dxfEntities);
@@ -168,7 +194,8 @@ export const ZonePropertiesPanel: React.FC = () => {
     }
 
     recordUndo(zones, 'Auto-layout');
-    updateZone(selectedZone.id, {
+    updateZone(selectedZone.id, finished({
+      ...selectedZone,
       manualLayout: undefined,
       unitPos: optIu,
       unitPositions: undefined,
@@ -181,7 +208,7 @@ export const ZonePropertiesPanel: React.FC = () => {
       catalogEsp: sizing.esp,
       targetNc: currentTargetNc,
       ductLocationCategory: currentLocCategory
-    });
+    }));
   };
 
   const handleUpdate = (field: keyof Zone, value: any) => {
@@ -222,7 +249,7 @@ export const ZonePropertiesPanel: React.FC = () => {
       }
       if (updatedZone.unitPositions?.length && updatedZone.ducts.length > 0) {
         if (updatedZone.isEquipmentLocked || updatedZone.isDuctLocked || updatedZone.isDiffusersLocked) return updateZone(selectedZone.id, updatedZone);
-        const next = { ...updatedZone, ...designAirDistributionForZone(updatedZone, project).payload };
+        const next = coverRoom({ ...updatedZone, ...designAirDistributionForZone(updatedZone, project).payload }, project);
         return updateZone(selectedZone.id, outdoorUnitsOutside(zones.map((z) => (z.id === next.id ? next : z)), new Set([next.id]), project).find((z) => z.id === next.id)!);
       }
     }
@@ -312,7 +339,7 @@ export const ZonePropertiesPanel: React.FC = () => {
       finalUnitPos = undefined;
     }
 
-    updateZone(selectedZone.id, {
+    updateZone(selectedZone.id, finished({
       ...updatedZone,
       manualLayout: undefined,
       diffusers,
@@ -324,7 +351,7 @@ export const ZonePropertiesPanel: React.FC = () => {
       catalogQty: sizing.qty,
       catalogModel: sizing.model,
       catalogEsp: sizing.esp
-    });
+    }));
   };
 
   return (
@@ -343,6 +370,8 @@ export const ZonePropertiesPanel: React.FC = () => {
           Auto-Layout
         </button>
       </div>
+
+      <CoverageCard zone={selectedZone} onReach={(ft) => handleUpdate('unitReachFt', ft)} />
 
       {/* Field: Zone Name */}
       <div className="flex flex-col gap-1.5">
@@ -665,23 +694,34 @@ export const ZonePropertiesPanel: React.FC = () => {
         </div>
 
         <div className="flex flex-col gap-1">
-          <label className="text-[9px] text-neutral-500">Manual airflow ({flowLabel})</label>
+          <label className="text-[9px] text-neutral-500 flex items-center justify-between">
+            Manual airflow
+            <UnitPick label="Airflow unit" value={flowUnitIn} units={FLOW_UNITS} onPick={setFlowIn} />
+          </label>
           <input
             type="number"
-            value={selectedZone.manualCfmOverride || ''}
-            placeholder={`${loadResult.supplyCfm} (Calculated)`}
-            onChange={(e) => handleUpdate('manualCfmOverride', parseFloat(e.target.value) || undefined)}
+            aria-label="Manual airflow"
+            key={`flow-${flowUnitIn}`}
+            value={selectedZone.manualCfmOverride ? tidy(fromCfm(selectedZone.manualCfmOverride * (isImperial ? 1 : CFM_PER_LPS), flowUnitIn)) : ''}
+            placeholder={`${tidy(fromCfm(ipLoad.supplyCfm, flowUnitIn))} (Calculated)`}
+            onChange={(e) => handleUpdate('manualCfmOverride', parseFloat(e.target.value) ? toCfm(parseFloat(e.target.value), flowUnitIn) / (isImperial ? 1 : CFM_PER_LPS) : undefined)}
             className="bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs px-2.5 py-1.5 rounded-lg"
           />
         </div>
 
         <div className="flex flex-col gap-1">
-          <label className="text-[9px] text-neutral-500">Manual Load ({isImperial ? 'Btu/h' : 'Watts'})</label>
+          <label className="text-[9px] text-neutral-500 flex items-center justify-between">
+            Manual load
+            <UnitPick label="Load unit" value={heatUnitIn} units={HEAT_UNITS} onPick={setHeatIn} />
+          </label>
           <input
             type="number"
-            value={selectedZone.manualCoolingOverride || ''}
-            placeholder={`${loadResult.totalLoad} (Calculated)`}
-            onChange={(e) => handleUpdate('manualCoolingOverride', parseFloat(e.target.value) || undefined)}
+            aria-label="Manual load"
+            step="any"
+            key={`heat-${heatUnitIn}`}
+            value={selectedZone.manualCoolingOverride ? tidy(fromBtuh(selectedZone.manualCoolingOverride * (isImperial ? 1 : BTUH_PER_W), heatUnitIn)) : ''}
+            placeholder={`${tidy(fromBtuh(ipLoad.totalLoad, heatUnitIn))} (Calculated)`}
+            onChange={(e) => handleUpdate('manualCoolingOverride', parseFloat(e.target.value) ? toBtuh(parseFloat(e.target.value), heatUnitIn) / (isImperial ? 1 : BTUH_PER_W) : undefined)}
             className="bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs px-2.5 py-1.5 rounded-lg"
           />
         </div>
@@ -721,6 +761,13 @@ export const ZonePropertiesPanel: React.FC = () => {
             <span className="text-emerald-400 font-mono">{loadResult.supplyCfm} {flowLabel}</span>
           </div>
         </div>
+        <div className="bg-neutral-950 p-3 rounded-xl border border-neutral-850 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+          <span className="text-neutral-500">Design airflow</span>
+          <span className="text-right font-mono text-neutral-300">{FLOW_UNITS.map((u) => flowText(ipLoad.supplyCfm, u.id)).join(' = ')}</span>
+          <span className="text-neutral-500">Cooling load</span>
+          <span className="text-right font-mono text-neutral-300">{(['btuh', 'kw', 'tr'] as const).map((id) => heatInText(ipLoad.totalLoad, id)).join(' = ')}</span>
+        </div>
+        <UnitConverter metric={!isImperial} room={{ cfm: ipLoad.supplyCfm, btuh: ipLoad.totalLoad, shr: loadResult.sensibleHeatRatio }} />
         {loadResult.assumptions.length > 0 && (
           <div className="border border-amber-500/30 bg-amber-500/5 rounded-xl p-3 text-[11px] text-amber-200">
             <p className="font-semibold">Assumed until you enter it</p>

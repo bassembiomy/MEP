@@ -1,4 +1,5 @@
 /** Puts the three disciplines together in one model on the levels of the coordinator. */
+import { COVERAGE_TARGET, coverageOf } from '../coverage';
 import type { DxfEntity } from '../../store/projectStore';
 import type { FireDesignResult } from '../fireProtection/fpTypes';
 import { designFireProtectionSystem } from '../fireProtection/fireProtectionEngine';
@@ -115,6 +116,10 @@ function build(s: BimSources, set: BimSettings): BimModel {
       h.zones.forEach((z) => rooms.push({ levelId: l.id, name: z.name, pts: Array.from({ length: z.points.length / 2 }, (_, k) => at(z.points[2 * k], z.points[2 * k + 1])) }));
       const top = i === levels.length - 1 || (levels[i + 1].ceiling === null && levels[i + 1].beam === 0 && !hv(levels[i + 1])?.zones.length);
       elements.push(...hvacElements(h, s.hvac.levels, s.hvac.project, at, zones[i], { elev: l.elev, id: l.id, top, slabTop: l.elev + l.height }, notes, cds ? { design: cds, below: cdsFoot, done: (z, pumps) => { cdsFoot = z; drainPumps[h.id] = pumps; } } : undefined));
+      for (const z of h.zones) {
+        const cover = coverageOf(z, s.hvac.project);
+        if (cover && cover.ratio < COVERAGE_TARGET) notes.push({ status: 'WARN', text: `${z.name}: the air reaches ${Math.round(cover.ratio * 100)} % of the floor. Use Cover the whole room in the HVAC tab.` });
+      }
       for (const z of h.zones) for (const t of new Set(layoutClashes(z, s.hvac.project).map((c) => c.text))) notes.push({ status: 'WARN', text: `${z.name}: ${t[0].toLowerCase()}${t.slice(1)}. Move the part, choose another system or enlarge the space in the HVAC tab.` });
       if (Math.abs(h.elevation - l.elev) > 0.01) notes.push({ status: 'WARN', text: `${l.name} is at ${l.elev.toFixed(2)} m here and at ${h.elevation.toFixed(2)} m in the HVAC project.` });
     }

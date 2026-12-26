@@ -23,6 +23,7 @@ import { type HvacLevel, emptyLevel, parseHvacProject, serializeHvacProject } fr
 import { type CadUnit, guessCadUnit, placeUnderlay, rescaleUnderlay } from '../engine/hvacProject/underlay';
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO';
 import { withReturnAir } from '../engine/hvacEdit/moveParts';
+import { coverRoom } from '../engine/coverageLayout';
 import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 import { outdoorUnitsOutside } from '../engine/hvacDrawing/components';
 
@@ -105,6 +106,8 @@ export interface Zone {
   enhancedAcousticPerformance?: boolean;
   isEquipmentLocked?: boolean;
   isDuctLocked?: boolean;
+  /** Reach of a cassette or wall unit to 50 fpm from the maker's data sheet, ft. An assumed value is used without it. */
+  unitReachFt?: number;
   isDiffusersLocked?: boolean;
   /** Parts were moved by hand: later changes of the room keep their places. */
   manualLayout?: {
@@ -512,11 +515,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (!ids.includes(z.id) || z.isEquipmentLocked || z.isDuctLocked || z.isDiffusersLocked) return z;
       try {
         const type = z.systemType ?? 'concealed';
-        if (type !== 'cassette' && type !== 'high-wall') return { ...z, manualLayout: undefined, ...designAirDistributionForZone(z, state.project).payload };
+        if (type !== 'cassette' && type !== 'high-wall') return coverRoom({ ...z, manualLayout: undefined, ...designAirDistributionForZone(z, state.project).payload }, state.project);
         const load = calculateZoneLoad(z, state.project);
         const best = generateSystemCandidates(load.totalLoad, load.sensibleLoad, load.supplyCfm, z.spaceTypeId, load.area, state.project.units === 'imperial', state.optimizationWeights, [type], state.loadedCatalogs, [], [], pixelsPerFoot(state.project)).candidates[0];
         if (!best) throw new Error('no unit');
-        const manifest = buildDeploymentManifest(best, withoutDesign(z), state.zones, state.project, state.dxfEntities, state.dxfBoundingBox);
+        const manifest = buildDeploymentManifest(best, withoutDesign(z), state.zones, state.project, state.dxfEntities, state.dxfBoundingBox, true);
         const tx = executeDeploymentTransaction(manifest, [withoutDesign(z)]);
         if (!tx.success) throw new Error(tx.errorDiagnostic?.message);
         return tx.updatedZones[0];
@@ -677,7 +680,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     // the ducted systems come from the design engine, like a room the user designs
     const inUnits = state.project.units === 'metric' ? demoZones.map((z) => convertZoneToUnits(z, 'metric')) : demoZones;
     return {
-      zones: inUnits.map((z) => (z.id === z1Id || z.id === z3Id ? { ...z, ...designAirDistributionForZone(z, state.project).payload } : z)),
+      zones: inUnits.map((z) => (z.id === z1Id || z.id === z3Id ? coverRoom({ ...z, ...designAirDistributionForZone(z, state.project).payload }, state.project) : z)),
       selectedZoneId: z1Id,
       drawMode: 'select',
       activePreview: null
@@ -739,7 +742,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }
 
     set({
-      zones: updatedZones,
+      zones: outdoorUnitsOutside(updatedZones, new Set([targetZone.id]), state.project),
       undoStack: [...state.undoStack, snapshot],
       redoStack: [],
       activePreview: null

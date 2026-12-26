@@ -1,4 +1,5 @@
 import { routeOrthogonalSupply } from './ducts/orthogonalRoute';
+import { floorOf } from './coverage';
 import { isPointInPolygon, getPolygonCentroid } from './geometry';
 import { sizeDuct } from './ductSizer';
 import { selectBestDiffuserFromCatalog } from './diffuserPlacer';
@@ -412,8 +413,13 @@ export function planCassetteDistribution(
         gy = (gy + centroid.y) / 2;
       }
 
-      const snapX = Math.round(gx / 10) * 10;
-      const snapY = Math.round(gy / 10) * 10;
+      let snapX = Math.round(gx / 10) * 10;
+      let snapY = Math.round(gy / 10) * 10;
+      // the middle of an L- or U-shaped room can lie outside it: the nearest place inside
+      if (!isPointInPolygon(snapX, snapY, points)) {
+        const inside = floorOf(points, 10).spots.map((s) => ({ ...s, d: Math.hypot(s.x - snapX, s.y - snapY) })).sort((a, b) => a.d - b.d)[0];
+        if (inside) [snapX, snapY] = [Math.round(inside.x), Math.round(inside.y)];
+      }
       const componentId = `comp-cassette-${zoneId}-${count}`;
 
       if (!isPointInPolygon(snapX, snapY, points)) {

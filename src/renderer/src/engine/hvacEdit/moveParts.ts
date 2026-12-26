@@ -11,7 +11,7 @@ import { selectBestDiffuserFromCatalog } from '../terminals/diffuserSelector';
 import { isPointInPolygon } from '../geometry';
 import { CONDENSER, ductWidthMm, mmPerPixel, terminalWidthMm, unitShape, unitTurn, wallTurn } from '../hvacDrawing/components';
 import { ductless, isReturn, outdoorUnitsOf, unitTerminals, unitsOf } from '../hvacDrawing/tags';
-import { type Box, type Clash, type Dir, type PlacedTerminal, type Pos, type RouteInput, type Section, type UnitSpace, DIRS, bandOf, boxAt, boxInRoom, grow, lengthOf, overlaps, planUnitRoute, routeClashes, unitBox } from './plan';
+import { type Box, type Clash, type Dir, type PlacedTerminal, type Pos, type RouteInput, type Section, type UnitSpace, DIRS, bandOf, boxAt, boxInRoom, lengthOf, overlaps, planUnitRoute, routeClashes, unitBox } from './plan';
 
 export type HvacPart = { kind: 'terminal'; id: string } | { kind: 'unit' | 'outdoor'; index: number };
 export interface MoveResult {
@@ -201,6 +201,13 @@ export function withReturnAir(z: Zone, project: ProjectMetadata, returnAir: Retu
   return faults(ducted) > faults(collar) ? collar : ducted;
 }
 
+/** A wall unit may hang on a wall that is not square to the sheet, so its own corners are checked. */
+function wallUnitFits(z: Zone, u: Pos, space: UnitSpace, mm: number): boolean {
+  const a = (wallTurn(z, u) * Math.PI) / 180;
+  const [fx, fy, w, d] = [Math.sin(a), Math.cos(a), space.halfWidth - 40 / mm, space.halfDepth - 40 / mm];
+  return [[w, d], [-w, d], [w, -d], [-w, -d]].every(([s, q]) => isPointInPolygon(u.x + fy * s + fx * q, u.y - fx * s + fy * q, z.points));
+}
+
 /** Everything in a room that cannot be built or drawn properly. `rooms`: all rooms of the level. */
 export function layoutClashes(z: Zone, project: ProjectMetadata, rooms: readonly Zone[] = [], own: Owned = ownership(z, project)): Clash[] {
   const mm = mmPerPixel(project);
@@ -215,7 +222,7 @@ export function layoutClashes(z: Zone, project: ProjectMetadata, rooms: readonly
   });
   const terminals = placed(z, mm).filter((t) => t.ret || !asTerminals);
   boxes.forEach((b, i) => {
-    if (!boxInRoom(z.systemType === 'high-wall' ? grow(b, -30 / mm) : b, z.points)) add(`unit-room|${i}`, 'The unit would not fit inside the room');
+    if (z.systemType === 'high-wall' ? !wallUnitFits(z, units[i], space, mm) : !boxInRoom(b, z.points)) add(`unit-room|${i}`, 'The unit would not fit inside the room');
     boxes.forEach((o, j) => j > i && overlaps(b, o) && add(`unit-unit|${i}|${j}`, 'Two units would overlap'));
   });
   terminals.forEach((t, i) => {
