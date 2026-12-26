@@ -1,4 +1,5 @@
 /** Settings of the building model: levels, heights of the layers, shifts, reviews of clashes. The model itself is made from the three projects. */
+import { withPlaces } from '../engine/bim/places'
 import { create } from 'zustand'
 import { type BimSettings, type BimSources, type DiscKey, keepLinks, levelsFromProjects, setHeight, storeyKey, withMissing } from '../engine/bim/bimLevels'
 import type { BimLevel } from '../engine/bim/bimTypes'
@@ -113,10 +114,19 @@ export const useBimStore = create<BimState>((set, get) => {
           set({ message: { bad: true, text: 'The project changed while the heights were being coordinated, so the result was not used. Press Coordinate heights again.' } })
           return
         }
-        change({ levels: r.settings.levels, offsets: r.settings.offsets })
+        change({ levels: r.settings.levels, offsets: r.settings.offsets, routes: r.settings.routes })
         const riser = r.riser
         if (riser) useProjectStore.setState((s) => ({ project: { ...s.project, condensateRiser: riser }, dirty: true }))
-        const did = [riser ? 'condensate riser moved along the outside wall (drag it on the HVAC plan to change it)' : '', r.reordered.length ? `new layer order on ${r.reordered.length} level${r.reordered.length > 1 ? 's' : ''}` : '', r.offsets ? `${r.offsets} pipe offsets at crossings` : ''].filter(Boolean).join(', ')
+        const { rooms, outdoor, groundTank, sump } = r.places ?? {}
+        if (rooms?.length || outdoor?.length) {
+          const h = useProjectStore.getState()
+          const next = withPlaces(src, { rooms, outdoor }).hvac.levels
+          const zonesOf = (id: string) => next.find((q) => q.id === id)?.zones
+          useProjectStore.setState({ zones: zonesOf(h.activeLevelId) ?? h.zones, levels: h.levels.map((l) => ({ ...l, zones: zonesOf(l.id) ?? l.zones })), dirty: true })
+        }
+        if (groundTank || sump) usePlumbingStore.getState().setSite({ ...(groundTank ? { groundTank } : {}), ...(sump ? { sump } : {}) })
+        const equipment = [rooms?.length ? `a unit or grille in ${rooms.length} room${rooms.length > 1 ? 's' : ''}` : '', outdoor?.length ? `${outdoor.length} outdoor unit${outdoor.length > 1 ? 's' : ''}` : '', groundTank ? 'the water tank and its pumps' : '', sump ? 'the sump pit' : ''].filter(Boolean).join(', ')
+        const did = [equipment ? `moved to a free place: ${equipment} (drag them on the plans to change it)` : '', riser ? 'condensate riser moved along the outside wall (drag it on the HVAC plan to change it)' : '', r.reordered.length ? `new layer order on ${r.reordered.length} level${r.reordered.length > 1 ? 's' : ''}` : '', r.offsets ? `${r.offsets} pipe offsets at crossings` : ''].filter(Boolean).join(', ')
         set({ message: { bad: false, text: `Clashes before: ${r.before}, after: ${r.after}. Levels without enough height before: ${r.shortBefore}, after: ${r.shortAfter}. ${did ? `Made: ${did}.` : 'Nothing better was found.'}` } })
       } catch (e) {
         set({ message: e instanceof JobStopped ? { bad: false, text: 'The coordination was stopped. Nothing was changed.' } : { bad: true, text: `The model could not be coordinated: ${errText(e)}` } })

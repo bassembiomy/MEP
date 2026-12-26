@@ -10,6 +10,7 @@ import { PlacedParts } from './clash';
 import { convexPieces, overlap2, pointIn, polyDist } from './geom2';
 import { CONDENSATE_FALL, type CondensateDesign, condensateSize } from '../hvacCondensate';
 import { type PipeEdge, buildPipes } from './pipeFamilies';
+import { type EndPieces, RouteMap, endPieces, treePipes, unitTargets } from './routeTree';
 
 export type ToWorld = (x: number, y: number) => V2;
 const DUCT_INS = 0.025;
@@ -57,10 +58,14 @@ const FAMILY: Partial<Record<DuctPiece['kind'], string>> = {
 };
 const size = (p: DuctPiece): string => (p.round ? `Ø${Math.round(p.widthMm)}` : `${Math.round(p.widthMm)}x${Math.round(p.heightMm)}`);
 
-export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project: ProjectMetadata, at: ToWorld, zones: LevelZones, floor: { elev: number; id: string; top: boolean; slabTop: number }, notes: ModelNote[], condensate?: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; done: (z: number, pumps: number) => void }): BimElement[] {
+export type LaterPipes = (placed: PlacedParts, others: readonly BimElement[], quick: boolean) => BimElement[];
+export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project: ProjectMetadata, at: ToWorld, zones: LevelZones, floor: { elev: number; id: string; top: boolean; slabTop: number }, notes: ModelNote[], condensate?: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; /** Without the search for free ways. */ quick: boolean; done: (z: number, pumps: number) => void }, /** Takes the refrigerant lines, to be made when all other parts are there. */ later?: LaterPipes[]): BimElement[] {
   const out: BimElement[] = [];
   // refrigerant pipes that are in place
   const lines = new PlacedParts([], 0.025);
+  const reserved: BimElement[] = [];
+  /** Line sets that are made already. */
+  const made = new Set<string>();
   const all = levels.flatMap((q) => q.zones);
   const tags = unitTags(all);
   const cuTags = outdoorTags(all);
@@ -115,7 +120,7 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
       }
       const names: Record<string, string> = { cassette: 'Four way cassette unit', 'high-wall': 'High wall unit', packaged: roofUnit ? 'Packaged rooftop unit on curb' : 'Packaged unit', ahu: 'Air handling unit on plinth' };
       out.push({
-        ...base, id: `${net}-u${i}`, system: 'HVAC-EQUIPMENT', cat: 'unit', family: names[z.systemType ?? ''] ?? 'Concealed ducted unit', type: z.catalogModel || 'Model not selected', parts, nets: [net, `${net}-cd`],
+        ...base, id: `${net}-u${i}`, system: 'HVAC-EQUIPMENT', cat: 'unit', family: names[z.systemType ?? ''] ?? 'Concealed ducted unit', type: z.catalogModel || 'Model not selected', parts, nets: [net, `${net}-cd`, `${net}-r${i % Math.max(1, outdoorUnitsOf(z).length)}`],
         ref: sure ? 'Manufacturer catalogue dimensions' : 'Typical dimensions, confirm with the approved submittal', props: { Tag: tag, ...room, 'Height mm': Math.round(h * 1000), 'Hanging access': hung ? 'IMC 306.1: keep the space below free' : '' }
       });
       if (big) {
@@ -305,36 +310,79 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
       const same = (list: number[], v: number): number => { const q = list.find((k) => Math.abs(k - v) < 0.08); if (q !== undefined) return q; list.push(v); return v; };
       const on = (u: number, v: number): V2 => { const [px, py] = at(u, v); return [same(xs, px), same(ys, py)]; };
       /** The line set with its pipes `up` above their layer. */
-      const lineSet = (up: number): BimElement[] => {
+      const lineSet = (up: number, own?: { ways: V2[][]; ends: EndPieces[] }): BimElement[] => {
       const Rz = R.z + up;
       const made: BimElement[] = [];
       const edges: PipeEdge[] = [];
-      route.segments.forEach((s, j) => {
-        const pts = pairs(s).map(([u, v]) => on(u, v));
+      (own?.ways ?? route.segments.map((s) => pairs(s).map(([u, v]) => on(u, v)))).forEach((pts, j) => {
         for (let q = 1; q < pts.length; q++) if (Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]) > 0.005) edges.push({ id: `s${j}-${q}`, a: [pts[q - 1][0], pts[q - 1][1], Rz], b: [pts[q][0], pts[q][1], Rz], od: GAS_OD, nominalIn: 0.5, label: '' });
       });
       const ends: V3[] = [[...on(o.x, o.y), z0 + 0.7], ...served.map((u): V3 => {
         const e = route.segments.flatMap((s) => pairs(s)).reduce((a, q) => (Math.hypot(q[0] - u.x, q[1] - u.y) < Math.hypot(a[0] - u.x, a[1] - u.y) ? q : a));
         const c = on(e[0], e[1]);
         return [c[0], c[1], zu];
-      })];
+      })].slice(0, own ? 1 : undefined) as V3[];
+      // the end that belongs to a way of its own
+      own?.ends.forEach((end, j) => { for (const [n, q] of [end.up, end.into].entries()) if (q) edges.push({ id: `${n ? 'c' : 'v'}${j + 1}`, a: q[1], b: q[0], od: GAS_OD, nominalIn: 0.5, label: '' }); });
       ends.forEach((e, j) => Math.abs(e[2] - Rz) > 0.03 && edges.push({ id: `v${j}`, a: [e[0], e[1], Rz], b: e, od: GAS_OD, nominalIn: 0.5, label: '' }));
       for (const [name, od, dz, dx] of [['Gas', GAS_OD, 0, 0], ['Liquid', LIQ_OD, 0, 0.05]] as const) {
         const list = edges.map((e) => ({ ...e, a: [e.a[0] + dx, e.a[1] + dx, e.a[2] + dz] as V3, b: [e.b[0] + dx, e.b[1] + dx, e.b[2] + dz] as V3, od, label: `Ø${(od * 1000).toFixed(1)}`, props: { Line: name, ...room } }));
-        made.push(...buildPipes(list, { prefix: `${net}-ref${i}-${name[0]}-`, disc: 'HVAC', system: 'REFRIGERANT', levelId: floor.id, material: 'copper', nets: [`${net}-r${i}`, net], ins: PIPE_INS, ...(name === 'Gas' ? { soffit: zones.soffit } : {}) }).map((e) => ({ ...e, ref: e.cat === 'support' ? e.ref : 'Tube ASTM B280; typical size, confirm with the maker\'s data' })));
+        made.push(...buildPipes(list, { prefix: `${net}-ref${i}-${name[0]}-`, disc: 'HVAC', system: 'REFRIGERANT', levelId: floor.id, material: 'copper', nets: [`${net}-r${i}`], ins: PIPE_INS, ...(name === 'Gas' ? { soffit: zones.soffit } : {}) }).map((e) => ({ ...e, ref: e.cat === 'support' ? e.ref : 'Tube ASTM B280; typical size, confirm with the maker\'s data' })));
       }
       return made;
       };
       // line sets that meet pass each other at another height
-      const free = [0, 0.065, -0.065, 0.13].map((up) => lineSet(up)).find((set) => {
-        return !lines.count(set, false);
-      }) ?? lineSet(0);
-      out.push(...free);
-      lines.add(free);
+      const ups = [0, 0.065, -0.065, 0.13];
+      if (!later) {
+        const free = ups.map((up) => lineSet(up)).find((set) => !lines.count(set, false)) ?? lineSet(0);
+        out.push(...free);
+        lines.add(free);
+        return;
+      }
+      // the smallest pipes go in last, round everything that is there; the drops at the units are kept free for them
+      for (const e of lineSet(0)) { const q = e.parts[0]; if (e.cat === 'pipe' && q.k === 'rod' && Math.hypot(q.a[0] - q.b[0], q.a[1] - q.b[1]) < 0.01) reserved.push({ ...e, id: `${e.id}-kept` }); }
+      later.push((placed, there, quick) => {
+        made.add(`${net}-ref${i}-`);
+        // the risers of the outdoor units whose lines come after this one
+        const kept = reserved.filter((e) => /-v0(\D|$)/.test(e.id) && ![...made].some((q) => e.id.startsWith(q)));
+        const risers = new PlacedParts(kept, 0.025);
+        const others = [...there, ...kept];
+        const half = 0.025;
+        const wide = half * Math.SQRT2 + GAS_OD / 2 + PIPE_INS + 0.03;
+        const [low, high] = [(zones.ceiling ?? zones.beamBottom - 0.6) + 0.04 + GAS_OD / 2 + PIPE_INS, zones.beamBottom - 0.04 - GAS_OD / 2 - PIPE_INS];
+        const levels = [...ups, ...Array.from({ length: Math.max(0, Math.floor((high - low) / 0.05) + 1) }, (_, n) => low + n * 0.05 - R.z).sort((a, b) => Math.abs(a) - Math.abs(b))];
+        let best = { set: lineSet(0), n: Infinity };
+        const test = (set: BimElement[]): boolean => { const n = placed.count(set, false, best.n) + risers.count(set, false, best.n); if (n < best.n) best = { set, n }; return !n; };
+        if (levels.slice(0, quick ? 4 : undefined).some((up) => test(lineSet(up))) || quick) return best.set;
+        // no free height for the straight way
+        const from = on(o.x, o.y);
+        const mid = (p: V2): V2 => [p[0] + half, p[1] + half];
+        const ports = served.map((u) => { const e = route.segments.flatMap((s) => pairs(s)).reduce((a, q) => (Math.hypot(q[0] - u.x, q[1] - u.y) < Math.hypot(a[0] - u.x, a[1] - u.y) ? q : a)); return on(e[0], e[1]); });
+        const units = others.filter((e) => e.cat === 'unit' && e.nets.includes(`${net}-r${i}`)).flatMap((e) => (e.parts[0].k === 'prism' ? [e.parts[0]] : []));
+        if (!units.length) return best.set;
+        const bodies = ports.map((q) => units.reduce((a, b) => (pointIn(q, b.pts, 0).d < pointIn(q, a.pts, 0).d ? b : a)));
+        const range = (k: 0 | 1): [number, number] => { const v = [from, ...ports].map((q) => q[k]); return [Math.min(...v) - 2, Math.max(...v) + 2]; };
+        const [[x0, x1], [y0, y1]] = [range(0), range(1)];
+        const map = new RouteMap(others, mid(from), { x0, y0, x1, y1 }, wide);
+        const targets = ports.map((q, u) => unitTargets(bodies[u].pts, mid(q), wide));
+        const back = ([a, b]: [V3, V3]): [V3, V3] => [[a[0] - half, a[1] - half, a[2]], [b[0] - half, b[1] - half, b[2]]];
+        const bare = (q: [V3, V3], n: number): BimElement => ({ ...base, id: `t${n}`, system: 'REFRIGERANT', cat: 'pipe', family: '', type: '', nets: [`${net}-r${i}`], ref: '', parts: [rod(q[0], q[1], half + GAS_OD / 2 + PIPE_INS)] });
+        for (const up of levels) {
+          const ends: EndPieces[] = [];
+          const tree = map.tree(R.z + up, 0, targets, (u, p) => {
+            const body = bodies[u];
+            const end = endPieces(p, body, Math.min(body.z1 - 0.05, Math.max(body.z0 + 0.05, zu))).find((e) => !placed.count([e.up, e.into].flatMap((q, n) => (q ? [bare(q, n)] : [])), false, 1));
+            if (end) ends[u] = { up: end.up && back(end.up), into: end.into && back(end.into) };
+            return !!end;
+          });
+          if (tree && test(lineSet(up, { ways: treePipes(tree).map((q): V2[] => [[q.a[0] - half, q.a[1] - half], [q.b[0] - half, q.b[1] - half]]), ends }))) break;
+        }
+        return best.set;
+      });
     });
   }
 
-  if (condensate) out.push(...condensateElements(l, condensate, out, all, floor, zones, at, notes));
+  if (condensate) out.push(...condensateElements(l, condensate, [...out, ...reserved], all, floor, zones, at, notes));
   return out;
 }
 const TRAP = 0.05;
@@ -342,7 +390,7 @@ const TRAP = 0.05;
 interface DrainWay { dx: Record<string, number>; dy: Record<string, number>; /** The drops leave through the bottom of the units, not beside them. */ under?: boolean }
 const DRAIN_SIDE = [0.15, -0.15, 0.35, -0.35, 0.6, -0.6, 0.9, -0.9];
 /** Sloped drains above the ceiling with a drop and a trap at each unit, and the riser with its air gap. */
-function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; done: (z: number, pumps: number) => void }, others: readonly BimElement[], all: readonly Zone[], floor: { elev: number; id: string }, zones: LevelZones, at: ToWorld, notes: ModelNote[]): BimElement[] {
+function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; /** Without the search for free ways. */ quick: boolean; done: (z: number, pumps: number) => void }, others: readonly BimElement[], all: readonly Zone[], floor: { elev: number; id: string }, zones: LevelZones, at: ToWorld, notes: ModelNote[]): BimElement[] {
   const d = c.design;
   const mine = d.levels.find((q) => q.levelId === l.id);
   if (!mine?.drops.length) return [];
@@ -391,6 +439,36 @@ function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top
     const n = placed.count(parts, true, best.n);
     if (n < best.n) best = { root: now.root, n, parts };
   }
+  // still not free: every pipe finds its own way round what is there
+  if (best.n && !c.quick) {
+    const size = (tons: number): { od: number; nominalIn: number; label: string } => { const q = condensateSize(tons); return { od: q.mm / 1000, nominalIn: q.sizeIn, label: `Ø${q.mm}` }; };
+    const port = at(d.riser.x, d.riser.y);
+    const bodies = mine.drops.map((q) => { const p = at(q.at.x, q.at.y); return others.filter((u) => u.cat === 'unit' && u.nets.includes(`H-${q.zoneId}-cd`)).flatMap((u) => (u.parts[0].k === 'prism' ? [u.parts[0]] : [])).sort((m, n) => pointIn(p, m.pts, 0).d - pointIn(p, n.pts, 0).d)[0]; });
+    if (bodies.every(Boolean)) {
+      const spots = [port, ...bodies.flatMap((b) => b.pts)];
+      const around = (k: 0 | 1, f: (...v: number[]) => number): number => f(...spots.map((q) => q[k]));
+      const map = new RouteMap(others, port, { x0: around(0, Math.min) - 1.5, y0: around(1, Math.min) - 1.5, x1: around(0, Math.max) + 1.5, y1: around(1, Math.max) + 1.5 }, od / 2 + 0.032);
+      const targets = mine.drops.map((q, i) => unitTargets(bodies[i].pts, at(q.at.x, q.at.y), od / 2 + 0.035));
+      const small = mine.drops.map((q) => size(q.tons));
+      for (const root of heights) {
+        const ends = new Map<number, EndPieces>();
+        const tree = map.tree(root, CONDENSATE_FALL, targets, (i, p) => {
+          const own = [`H-${mine.drops[i].zoneId}-cd`, `H-${mine.drops[i].zoneId}`];
+          const way = endPieces(p, bodies[i], portZ(mine.drops[i].zoneId)).find((e) => !placed.count([e.up, e.into].flatMap((q, k): BimElement[] => (q ? [{ id: `t${k}`, disc: 'HVAC', system: 'CONDENSATE', cat: 'pipe', family: '', type: '', levelId: floor.id, parts: [rod(q[0], q[1], small[i].od / 2)], nets: own, ref: '' }] : [])), false, 1));
+          if (way) ends.set(i, way);
+          return !!way;
+        });
+        if (!tree) continue;
+        const list: PipeEdge[] = treePipes(tree).map((q, i) => { const tons = q.units.reduce((a, u) => a + mine.drops[u].tons, 0); return { id: `${i}`, a: q.b, b: q.a, ...size(tons), props: { Slope: '1 %', 'Load tons': Math.round(tons * 10) / 10 } }; });
+        const owner = new Map<string, number>();
+        for (const [i, e] of ends) for (const [name, q] of [['u', e.up], ['c', e.into]] as const) if (q) { list.push({ id: `${name}${i}`, a: q[0], b: q[1], ...small[i] }); owner.set(`${name}${i}`, i); }
+        const parts = finish(list, root, (id) => { const i = owner.get(id); return i === undefined ? [] : [`H-${mine.drops[i].zoneId}-cd`, `H-${mine.drops[i].zoneId}`]; });
+        const n = placed.count(parts, true, best.n);
+        if (n < best.n) { best = { root, n, parts }; }
+        if (!n) break;
+      }
+    }
+  }
   const lifted = gravity.filter((q) => best.root + q.run * CONDENSATE_FALL > portZ(q.zoneId) + 0.03);
   // units that sit just above the ceiling have no height for a trap, wherever the riser is
   const flat = lifted.some((q) => portZ(q.zoneId) - TRAP < low);
@@ -428,29 +506,27 @@ function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top
     if (hit && z !== undefined && hit.d > 0.005 && hit.d < 0.8) edges.push({ id: `c${i}`, a: [...hit.at, z], b: V(q.at, z), od: condensateSize(q.tons).mm / 1000, nominalIn: 0.75, label: `Ø${condensateSize(q.tons).mm}` });
   });
   const e = { od, nominalIn: d.sizeIn, label: `Ø${d.mm}`, props: { Tag: 'CDR-1' } };
-  const foot = c.below ?? floor.elev + 0.1;
   const [ru, rv] = off(d.riser);
   let top = root;
   const [rx, ry] = at(d.riser.x, d.riser.y);
   if (ru) { edges.push({ id: 'r_0', a: [rx + ru, ry + rv, top], b: [rx, ry + rv, top - Math.abs(ru) * CONDENSATE_FALL], ...e }); top -= Math.abs(ru) * CONDENSATE_FALL; }
   if (rv) { edges.push({ id: 'r_1', a: [rx, ry + rv, top], b: [rx, ry, top - Math.abs(rv) * CONDENSATE_FALL], ...e }); top -= Math.abs(rv) * CONDENSATE_FALL; }
-  edges.push({ id: 'riser', a: V(d.riser, top), b: V(d.riser, foot), ...e });
-  if (c.below === null) {
-    const [x, y] = at(d.riser.x, d.riser.y);
-    return [...build(edges), { id: 'H-cds-fd', disc: 'HVAC', system: 'CONDENSATE', cat: 'drain', family: 'Floor drain with funnel, air gap', type: 'Ø110', levelId: floor.id, parts: [rod([x, y, floor.elev - 0.01], [x, y, floor.elev + 0.02], 0.09, 0.11)], nets: ['H-cds'], ref: 'IMC 307.2.1, IPC 802', props: { Tag: 'CDR-1' } }];
-  }
-  return build(edges);
+  return finish(edges, top, touchOf, bare);
   /** Only the pipe that ends at a unit may touch that unit. */
-  function touch(id: string): string[] {
-    const i = id.slice(`H-cds-${l.id}-`.length).split(/[-~]/)[0];
+  function touchOf(i: string): string[] {
     const e = edges.find((q) => q.id === i);
     return e ? mine!.drops.filter((q, k) => { const [x, y] = at(q.at.x, q.at.y); return i === `u${k}` || [e.a, e.b].some((v) => Math.hypot(v[0] - x, v[1] - y) < 0.02); }).flatMap((q) => [`H-${q.zoneId}-cd`, ...(i.startsWith('c') ? [`H-${q.zoneId}`] : [])]) : [];
   }
-  function build(list: PipeEdge[]): BimElement[] {
-    // the search tests the pipes alone; fittings and hangers come with the chosen way
-    if (bare) return list.map((e): BimElement => { const id = `H-cds-${l.id}-${e.id}`; return { id, disc: 'HVAC', system: 'CONDENSATE', cat: 'pipe', family: '', type: '', levelId: floor.id, parts: [rod(e.a, e.b, e.od / 2)], nets: ['H-cds', ...touch(id)], ref: '' }; });
-    return buildPipes(list, { prefix: `H-cds-${l.id}-`, disc: 'HVAC', system: 'CONDENSATE', levelId: floor.id, material: 'upvc', nets: ['H-cds'], soffit: zones.soffit }).map((q) => ({ ...q, nets: [...q.nets, ...touch(q.id)], ref: q.cat === 'support' ? q.ref : 'IMC 307.2 and Table 307.2.2; insulate against sweating' }));
   }
+  /** Adds the riser and its drain to the pipes of the level. */
+  function finish(pipes: readonly PipeEdge[], top: number, touchOf: (id: string) => string[], bare = false): BimElement[] {
+  const [x, y] = at(d.riser.x, d.riser.y);
+  const list: PipeEdge[] = [...pipes, { id: 'riser', a: [x, y, top], b: [x, y, c.below ?? floor.elev + 0.1], od, nominalIn: d.sizeIn, label: `Ø${d.mm}`, props: { Tag: 'CDR-1' } }];
+  const touch = (id: string): string[] => touchOf(id.slice(`H-cds-${l.id}-`.length).split(/[-~]/)[0]);
+  const drain: BimElement[] = c.below === null ? [{ id: 'H-cds-fd', disc: 'HVAC', system: 'CONDENSATE', cat: 'drain', family: 'Floor drain with funnel, air gap', type: 'Ø110', levelId: floor.id, parts: [rod([x, y, floor.elev - 0.01], [x, y, floor.elev + 0.02], 0.09, 0.11)], nets: ['H-cds'], ref: 'IMC 307.2.1, IPC 802', props: { Tag: 'CDR-1' } }] : [];
+  // the search tests the pipes alone; fittings and hangers come with the chosen way
+  if (bare) return [...list.map((e): BimElement => { const id = `H-cds-${l.id}-${e.id}`; return { id, disc: 'HVAC', system: 'CONDENSATE', cat: 'pipe', family: '', type: '', levelId: floor.id, parts: [rod(e.a, e.b, e.od / 2)], nets: ['H-cds', ...touch(id)], ref: '' }; }), ...drain];
+  return [...buildPipes(list, { prefix: `H-cds-${l.id}-`, disc: 'HVAC', system: 'CONDENSATE', levelId: floor.id, material: 'upvc', nets: ['H-cds'], soffit: zones.soffit }).map((q) => ({ ...q, nets: [...q.nets, ...touch(q.id)], ref: q.cat === 'support' ? q.ref : 'IMC 307.2 and Table 307.2.2; insulate against sweating' })), ...drain];
   }
 }
 const pairs = (p: readonly number[]): V2[] => Array.from({ length: Math.floor(p.length / 2) }, (_, i) => [p[2 * i], p[2 * i + 1]]);

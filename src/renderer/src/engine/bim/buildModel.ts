@@ -13,7 +13,8 @@ import { designCondensate } from '../hvacCondensate';
 import { designChilledWater } from '../chilledWater/chwDesign';
 import { freePlace, chwDepth, chwLevelElements, chwPlantElements, smokeElements } from './fromPlant';
 import { fToC } from '../units';
-import { type ToWorld, ductsCross, hvacDepths, hvacElements, unitHeight } from './fromHvac';
+import { type ToWorld, ductsCross, hvacDepths, hvacElements, unitHeight, type LaterPipes } from './fromHvac';
+import { PlacedParts } from './clash';
 import { fireDepth, fireElements } from './fromFire';
 import { drainDepth, plumbingElements, waterDepth } from './fromPlumbing';
 import { layoutClashes } from '../hvacEdit/moveParts';
@@ -107,6 +108,7 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
   const unplacedExtinguishers = fireUsed(s) && wanted && !placed ? (fireResult(s)?.extinguishers?.totals ?? []).map(({ unitId, qty }) => ({ unitId, qty })) : [];
   if (unplacedExtinguishers.length) notes.push({ status: 'WARN', text: `${unplacedExtinguishers.reduce((a, q) => a + q.qty, 0)} extinguishers are calculated and not on the plans yet. Place them in the Fire tab, Extinguishers.` });
   const routes: BimModel['routes'] = {};
+  const refrigerant: LaterPipes[][] = [];
   const chwAt = new Map<string, number>();
   const hvacFloors: { level: BimSources['hvac']['levels'][number]; floor: { elev: number; id: string; slabTop: number }; zones: LevelZones; soffit: number; at: ToWorld }[] = [];
   let cdsFoot: number | null = null;
@@ -131,7 +133,7 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
       const at = place.hvac(h.id).at;
       h.zones.forEach((z) => rooms.push({ levelId: l.id, name: z.name, pts: Array.from({ length: z.points.length / 2 }, (_, k) => at(z.points[2 * k], z.points[2 * k + 1])) }));
       const top = i === levels.length - 1 || (levels[i + 1].ceiling === null && levels[i + 1].beam === 0 && !hv(levels[i + 1])?.zones.length);
-      elements.push(...hvacElements(h, s.hvac.levels, s.hvac.project, at, zones[i], { elev: l.elev, id: l.id, top, slabTop: l.elev + l.height }, notes, cds ? { design: cds, below: cdsFoot, done: (z, pumps) => { cdsFoot = z; drainPumps[h.id] = pumps; } } : undefined));
+      elements.push(...hvacElements(h, s.hvac.levels, s.hvac.project, at, zones[i], { elev: l.elev, id: l.id, top, slabTop: l.elev + l.height }, notes, cds ? { design: cds, below: cdsFoot, quick, done: (z, pumps) => { cdsFoot = z; drainPumps[h.id] = pumps; } } : undefined, refrigerant[i] = []));
       const floor = { elev: l.elev, id: l.id, slabTop: l.elev + l.height };
       if (h.zones.length) hvacFloors.push({ level: h, floor, zones: zones[i], soffit: zones[i].soffit, at });
       for (const z of h.zones) {
@@ -168,6 +170,12 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
       const pipes = chwLevelElements(f.level, chw, near, f.floor, f.zones, f.at, quick, Object.keys(set.offsets).length ? set.routes?.[f.level.id] : undefined);
       if (pipes) { elements.push(...pipes.parts); chwAt.set(f.level.id, pipes.route.z); routes[f.level.id] = pipes.route; }
     }
+    levels.forEach((l, i) => {
+      if (!refrigerant[i]?.length) return;
+      const near = elements.filter((e) => { const b = boundsOf(e.parts); return e.cat !== 'support' && b[5] > l.elev && b[2] < l.elev + l.height; });
+      const placed = new PlacedParts(near, 0.025);
+      for (const make of refrigerant[i]) { const parts = make(placed, near, quick); elements.push(...parts); near.push(...parts); placed.add(parts); }
+    });
     if (chw && chwAt.size) {
       const q = freePlace((x, y) => chwPlantElements(chw, s.hvac.project, s.hvac.levels, chwAt, top.at, top.floor, low.floor, [x, y]), elements, chw.settings.place === 'roof' ? plan : null, quick || !!s.hvac.project.chilledWater?.plant);
       elements.push(...q.parts);

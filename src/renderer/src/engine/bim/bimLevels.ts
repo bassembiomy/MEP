@@ -1,4 +1,5 @@
 /** Levels of the building model and the height that each service gets above the ceiling. */
+import type { PipeEdge } from './pipeFamilies';
 import type { ProjectMetadata } from '../../store/projectStore';
 import type { HvacLevel } from '../hvacProject/hvacProjectFile';
 import type { FireProject } from '../fireProtection/project/fireProjectTypes';
@@ -29,7 +30,7 @@ export interface BimSettings {
   review: Record<string, { status: ClashStatus; note?: string }>;
 }
 /** `z`: supply pipe, m. `dx`, `dy`: step to the side of all pipes on one vertical or horizontal line of the plan, m, by its place on the plan. `turn`: the connection of a unit runs along y first. */
-export interface ChwRoute { z: number; dx: Record<string, number>; dy: Record<string, number>; turn: boolean; /** The pipes go up into the units from below, not beside them. */ under?: boolean }
+export interface ChwRoute { z: number; dx: Record<string, number>; dy: Record<string, number>; turn: boolean; /** The pipes go up into the units from below, not beside them. */ under?: boolean; /** Pipes that found their own way, by line, with the nets each may touch. */ own?: Record<string, { edges: PipeEdge[]; nets: [string, string[]][] }> }
 /** `side`: step to the left of the pipe direction on the plan, m. `xy`: step of a vertical pipe on the plan, m. */
 export interface PipeOffset { from: number; to: number; dz: number; side?: number; xy?: [number, number] }
 export type ClashStatus = 'new' | 'active' | 'reviewed' | 'approved' | 'resolved';

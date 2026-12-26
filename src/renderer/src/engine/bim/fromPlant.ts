@@ -12,6 +12,7 @@ import { unitHeight } from './fromHvac';
 import type { ChwRoute } from './bimLevels';
 import type { LevelZones } from './bimTypes';
 import { type PipeEdge, buildPipes } from './pipeFamilies';
+import { type EndPieces, RouteMap, endPieces, treePipes, unitTargets } from './routeTree';
 
 type ToWorld = (x: number, y: number) => V2;
 interface Floor { elev: number; id: string; slabTop: number }
@@ -47,7 +48,8 @@ export function chwLevelElements(l: HvacLevel, d: ChwDesign, others: readonly Bi
   const lines = (['Supply', 'Return'] as const).map((line, n) => ({ line, n, o: n ? -s : s }));
   const key = (v: number): string => String(Math.round(v));
   /** Pipes of one line, with the net of the unit that each may touch. `turn`: the connection of a unit runs along y first. */
-  const route = ({ z, dx, dy, turn, under }: ChwRoute, { line, n, o }: (typeof lines)[number]): { edges: PipeEdge[]; nets: Map<string, string[]> } => {
+  const route = ({ z, dx, dy, turn, under, own }: ChwRoute, { line, n, o }: (typeof lines)[number]): { edges: PipeEdge[]; nets: Map<string, string[]> } => {
+    if (own) return { edges: own[line].edges, nets: new Map(own[line].nets) };
     const h = z + n * gap;
     const V = (q: { x: number; y: number }, zz: number): V3 => { const [x, y] = at(q.x, q.y); const [sx, sy] = side(q); return [x + o + sx, y + o + sy, zz]; };
     const side = (q: { x: number; y: number }): V2 => [dx[key(q.x)] ?? 0, dy[key(q.y)] ?? 0];
@@ -122,12 +124,69 @@ export function chwLevelElements(l: HvacLevel, d: ChwDesign, others: readonly Bi
     for (const z of heights) if (best.n) test({ ...best.way, z });
     if (best.n === had) break;
   }
-  const parts = lines.flatMap((q) => {
-    const { edges, nets } = route(best.way, q);
+  /** The pipes of a route with their fittings and hangers. */
+  const fitted = (way: ChwRoute): BimElement[] => lines.flatMap((q) => {
+    const { edges, nets } = route(way, q);
     const prefix = `H-chw-${l.id}-${q.line[0]}-`;
     return buildPipes(edges, { ...common, prefix, material: 'steel', nets: ['H-chw'], soffit: zones.soffit }).map((e) => ({ ...e, nets: [...e.nets, ...(nets.get(e.id.slice(prefix.length).split(/[-~]/)[0]) ?? [])], ref: REF }));
   });
-  return { parts, route: best.way };
+  // still not free: each pipe finds its own way round what is there, the return after the supply
+  let done = fitted(best.way);
+  let left = quick || fixed ? 0 : placed.count(done, false);
+  if (left) {
+    const bodies = mine.units.map((u) => { const p = at(u.at.x, u.at.y); return others.filter((e) => e.cat === 'unit' && e.nets.includes(`H-${u.zoneId}-cd`)).flatMap((e) => (e.parts[0].k === 'prism' ? [e.parts[0]] : [])).sort((a, b) => pointIn(p, a.pts, 0).d - pointIn(p, b.pts, 0).d)[0]; });
+    const spots: V2[] = [[rx, ry], ...bodies.flatMap((b) => b?.pts ?? [])];
+    const ends = (k: 0 | 1): [number, number] => [Math.min(...spots.map((q) => q[k])) - 1.5, Math.max(...spots.map((q) => q[k])) + 1.5];
+    const [[x0, x1], [y0, y1]] = [ends(0), ends(1)];
+    const total = mine.units.reduce((a, u) => a + u.flow, 0);
+    const wide = steel(main).od / 2000 + ins + 0.035;
+    const make = (list: readonly BimElement[], o: number): RouteMap => new RouteMap(list, [rx + o, ry + o], { x0, y0, x1, y1 }, wide);
+    const around = [...others, ...access];
+    const first = make(around, s);
+    const targets = mine.units.map((u, i) => (bodies[i] ? unitTargets(bodies[i].pts, at(u.at.x, u.at.y), wide) : []));
+    if (bodies.every(Boolean)) ways: for (const z of heights) for (const swap of [false, true]) {
+      const own: NonNullable<ChwRoute['own']> = {};
+      let list = around;
+      for (const { line, n, o } of swap ? [...lines].reverse() : lines) {
+        const second = Object.keys(own).length > 0;
+        const free = second ? new PlacedParts(list, 0.025) : placed;
+        const nets = new Map<string, string[]>();
+        const edges: PipeEdge[] = [];
+        const dn = mine.units.map((u) => pipeFor(u.flow / 1000).dn);
+        const way = new Map<number, EndPieces>();
+        const map = second || n ? make(list, o) : first;
+        const fits = (i: number, p: V3): boolean => {
+          const port = portZ(l.zones.find((q) => q.id === mine.units[i].zoneId)!) + (n ? 0.06 : -0.06);
+          const e = endPieces(p, bodies[i], port).find((c) => !free.count([c.up, c.into].flatMap((q, k): BimElement[] => (q ? [{ ...common, id: `t${k}`, cat: 'pipe', family: '', type: '', nets: [`H-${mine.units[i].zoneId}-cd`], ref: '', parts: [rod(q[0], q[1], steel(dn[i]).od / 2000)] }] : [])), false, 1));
+          if (e) way.set(i, e);
+          return !!e;
+        };
+        // at its height of the riser, or where that is blocked at another one with a step at the riser
+        const level = z + n * gap;
+        let h = level;
+        let tree: ReturnType<RouteMap['tree']> = null;
+        for (const v of second ? [level, ...heights.flatMap((q) => [q, q + gap])] : [level]) { way.clear(); tree = map.tree(v, 0, targets, fits); h = v; if (tree) break; }
+        if (!tree) break;
+        if (Math.abs(h - level) > 0.01) edges.push(edge('step', [rx + o, ry + o, level], [rx + o, ry + o, h], main, { Line: line }));
+        treePipes(tree).forEach((q, i) => {
+          const flow = q.units.reduce((a, u) => a + mine.units[u].flow, 0);
+          edges.push(edge(`${i}`, q.a, q.b, flow > total - 0.001 ? main : pipeFor(flow / 1000).dn, { Line: line, 'Flow L/s': Number(flow.toFixed(2)) }));
+        });
+        for (const [i, e] of way) for (const [name, q] of [['u', e.up], ['c', e.into]] as const) if (q) {
+          edges.push(edge(`${name}${i}`, q[1], q[0], dn[i], { Line: line, Room: mine.units[i].name }));
+          nets.set(`${name}${i}`, [`H-${mine.units[i].zoneId}-cd`]);
+        }
+        own[line] = { edges, nets: [...nets] };
+        list = [...list, ...edges.map((e): BimElement => ({ ...common, id: `own-${e.id}`, cat: 'pipe', family: '', type: '', nets: [], ref: '', parts: [rod(e.a, e.b, e.od / 2)] }))];
+      }
+      if (!own.Supply || !own.Return) continue;
+      const parts = fitted({ ...best.way, z, own });
+      const n = placed.count(parts, false, left);
+      if (n < left) { left = n; done = parts; best = { way: { ...best.way, z, own }, n }; }
+      if (!left) break ways;
+    }
+  }
+  return { parts: done, route: best.way };
 }
 
 /** Riser, mains and plant. `heights`: supply pipe height of each level. */
@@ -244,13 +303,16 @@ export function freePlace(make: (dx: number, dy: number) => BimElement[], others
   let best = { parts: first, n: placed.count(first, false), moved: [0, 0] as V2 };
   if (fixed || !best.n) return best;
   const tries: V2[] = [];
-  for (let x = -18; x <= 18; x += 1.5) for (let y = -18; y <= 18; y += 1.5) if (x || y) tries.push([x, y]);
+  for (let x = -18; x <= 18; x += 0.5) for (let y = -18; y <= 18; y += 0.5) if ((x || y) && (Math.hypot(x, y) < 2.6 || (x % 1.5 === 0 && y % 1.5 === 0))) tries.push([x, y]);
   tries.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
   const units = first.filter((e) => e.system === 'HVAC-EQUIPMENT');
-  let left = 25;
+  // a plant that hangs over the edge of a small roof may not hang over it any more than it does
+  const over = (x: number, y: number): number => (inside ? units.reduce((a, e) => { const b = boundsOf(e.parts); return Math.max(a, inside.x0 - b[0] - x, inside.y0 - b[1] - y, b[3] + x - inside.x1, b[4] + y - inside.y1); }, 0) : 0);
+  const hangs = over(0, 0);
+  let left = 30;
   for (const [x, y] of tries) {
     const equipment = units.map((e) => ({ ...e, parts: e.parts.map((q) => shifted(q, x, y)) }));
-    if (inside && equipment.some((e) => { const b = boundsOf(e.parts); return b[0] < inside.x0 || b[1] < inside.y0 || b[3] > inside.x1 || b[4] > inside.y1; })) continue;
+    if (over(x, y) > hangs + 1e-6) continue;
     if (placed.count(equipment, false, 1)) continue;
     const parts = make(x, y);
     const n = placed.count(parts, false, best.n);
