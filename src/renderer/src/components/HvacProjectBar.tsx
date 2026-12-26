@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { Check, Copy, Plus, Trash2 } from 'lucide-react'
-import { allLevels, useProjectStore } from '../store/projectStore'
+import { allLevels } from '../store/projectStore'
+import { useCalmProject } from '../store/calmStore'
 import { unitsOf } from '../engine/hvacDrawing/tags'
 import { DEFAULT_U_VALUES } from '../engine/knowledgeBase'
 import { U_SI_PER_IP } from '../engine/units'
@@ -13,7 +14,7 @@ const input = 'bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1.5 t
 
 /** Work steps with their state, and the levels of the building. */
 export const HvacProjectBar: React.FC = () => {
-  const s = useProjectStore()
+  const s = useCalmProject()
   const [showInfo, setShowInfo] = useState(false)
   const levels = allLevels(s)
   const rooms = levels.flatMap((l) => l.zones)

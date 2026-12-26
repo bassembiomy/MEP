@@ -5,8 +5,8 @@ import type { DuctPiece } from '../ducts/ductGeometry';
 import { CONDENSER, ductWidthMm, refrigerantRoute, terminalWidthMm, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from '../hvacDrawing/components';
 import { catalogOf } from '../hvacDrawing/hvacData';
 import { isReturn, outdoorTags, outdoorUnitsOf, terminalMarks, terminalsOf, unitTags, unitsOf } from '../hvacDrawing/tags';
-import { type Band, type BimElement, type BimModel, type LevelZones, type ModelNote, type Part, type V2, type V3, box, lerp, rod } from './bimTypes';
-import { findClashes } from './clash';
+import { type Band, type BimElement, type LevelZones, type ModelNote, type Part, type V2, type V3, box, lerp, rod } from './bimTypes';
+import { PlacedParts } from './clash';
 import { convexPieces, overlap2, polyDist } from './geom2';
 import { CONDENSATE_FALL, type CondensateDesign, condensateSize } from '../hvacCondensate';
 import { type PipeEdge, buildPipes } from './pipeFamilies';
@@ -59,6 +59,8 @@ const size = (p: DuctPiece): string => (p.round ? `Ø${Math.round(p.widthMm)}` :
 
 export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project: ProjectMetadata, at: ToWorld, zones: LevelZones, floor: { elev: number; id: string; top: boolean; slabTop: number }, notes: ModelNote[], condensate?: { design: CondensateDesign; /** Top of the riser of the level below. */ below: number | null; done: (z: number, pumps: number) => void }): BimElement[] {
   const out: BimElement[] = [];
+  // refrigerant pipes that are in place
+  const lines = new PlacedParts([], 0.025);
   const all = levels.flatMap((q) => q.zones);
   const tags = unitTags(all);
   const cuTags = outdoorTags(all);
@@ -258,12 +260,11 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
       return made;
       };
       // line sets that meet pass each other at another height
-      const others = out.filter((q) => q.system === 'REFRIGERANT');
       const free = [0, 0.065, -0.065, 0.13].map((up) => lineSet(up)).find((set) => {
-        const ids = new Set(set.map((q) => q.id));
-        return !findClashes({ elements: [...others, ...set], zones: [], levels: [] } as unknown as BimModel, { clearance: 0.025 }).some((q) => ids.has(q.a.id) !== ids.has(q.b.id));
-      });
-      out.push(...(free ?? lineSet(0)));
+        return !lines.count(set, false);
+      }) ?? lineSet(0);
+      out.push(...free);
+      lines.add(free);
     });
   }
 
@@ -294,11 +295,11 @@ function condensateElements(l: HvacLevel, c: { design: CondensateDesign; /** Top
   const high = Math.max(low, zones.beamBottom - 0.03 - od - longest);
   // the lowest height with a free way: with fall from the units first, else lifted by drain pumps
   const heights = [...new Set([Math.max(want, low), ...Array.from({ length: Math.floor((high - low) / 0.04) + 1 }, (_, i) => low + i * 0.04), high])];
+  const placed = new PlacedParts(others, 0.025);
   let best = { root: heights[0], n: Infinity, parts: [] as BimElement[] };
   for (const root of heights) {
     const parts = pipesAt(root);
-    const ids = new Set(parts.map((q) => q.id));
-    const n = findClashes({ elements: [...others, ...parts], zones: [], levels: [] } as unknown as BimModel, { clearance: 0.025 }).filter((q) => ids.has(q.a.id) || ids.has(q.b.id)).length;
+    const n = placed.count(parts, true);
     if (n < best.n) best = { root, n, parts };
     if (!n) break;
   }

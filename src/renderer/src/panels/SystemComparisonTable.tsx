@@ -1,6 +1,6 @@
 import React from 'react';
-import { useProjectStore } from '../store/projectStore';
-import { calculateZoneLoad } from '../engine/loadCalc';
+import { useCalmProject } from '../store/calmStore';
+import { loadOfZone } from '../store/zoneCache';
 import { recommendSystemsForZone } from '../engine/systemDesigner';
 import { Award, DollarSign, Zap, Database, Upload, CheckCircle2, Sliders } from 'lucide-react';
 
@@ -13,7 +13,7 @@ export const SystemComparisonTable: React.FC = () => {
     setLoadedCatalogs,
     selectedSystemTypes,
     setSelectedSystemTypes
-  } = useProjectStore();
+  } = useCalmProject();
 
   const selectedZone = zones.find((z) => z.id === selectedZoneId);
 
@@ -64,17 +64,17 @@ export const SystemComparisonTable: React.FC = () => {
 
   // If no zone is selected, summarize the main zones load
   const totalArea = zones.reduce((sum, z) => {
-    const load = calculateZoneLoad(z, project);
+    const load = loadOfZone(z, project);
     return sum + load.area;
   }, 0);
 
   const totalLoad = zones.reduce((sum, z) => {
-    const load = calculateZoneLoad(z, project);
+    const load = loadOfZone(z, project);
     return sum + load.totalLoad;
   }, 0);
 
   const totalCfm = zones.reduce((sum, z) => {
-    const load = calculateZoneLoad(z, project);
+    const load = loadOfZone(z, project);
     return sum + load.supplyCfm;
   }, 0);
 
@@ -88,9 +88,9 @@ export const SystemComparisonTable: React.FC = () => {
   }
 
   const isImperial = project.units === 'imperial';
-  const displayArea = selectedZone ? calculateZoneLoad(selectedZone, project).area : totalArea;
-  const displayLoad = selectedZone ? calculateZoneLoad(selectedZone, project).totalLoad : totalLoad;
-  const displayCfm = selectedZone ? calculateZoneLoad(selectedZone, project).supplyCfm : totalCfm;
+  const displayArea = selectedZone ? loadOfZone(selectedZone, project).area : totalArea;
+  const displayLoad = selectedZone ? loadOfZone(selectedZone, project).totalLoad : totalLoad;
+  const displayCfm = selectedZone ? loadOfZone(selectedZone, project).supplyCfm : totalCfm;
   const spaceTypeId = selectedZone ? selectedZone.spaceTypeId : 'office';
 
   // Run the recommendation sizer

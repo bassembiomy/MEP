@@ -2,13 +2,15 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { type BimElement, type BimModel, type SystemId, type V3, SYSTEMS, boundsOf } from '../engine/bim/bimTypes'
-import { partMesh } from '../engine/bim/mesh'
+import { type BimElement, type BimModel, type SystemId, type V3, SYSTEMS } from '../engine/bim/bimTypes'
+import { type ModelGeometry, type Solids, solidsOf } from '../engine/bim/modelGeometry'
 
 export type ViewName = '3d' | 'top' | 'south' | 'east'
 export interface ModelViewHandle { look: (v: ViewName) => void; zoomTo: (at: V3, size: number) => void; picture: () => string }
 interface Props {
+  /** Model and its solids, which are made in the background. */
   model: BimModel
+  geometry: ModelGeometry
   hidden: ReadonlySet<SystemId>
   /** null = all levels. */
   level: string | null
@@ -16,41 +18,30 @@ interface Props {
   clash: { a: BimElement; b: BimElement } | null
   onSelect: (e: BimElement | null) => void
 }
-interface Group { system: SystemId; levelId: string; support: boolean; mesh: THREE.Mesh; lines: THREE.LineSegments; owner: BimElement[]; from: number[] }
+interface Group { system: SystemId; levelId: string; support: boolean; mesh: THREE.Mesh; lines: THREE.LineSegments; owner: Uint32Array; from: Uint32Array }
 interface Scene { renderer: THREE.WebGLRenderer; camera: THREE.PerspectiveCamera; controls: OrbitControls; scene: THREE.Scene; root: THREE.Group; marks: THREE.Group; groups: Group[]; center: V3; /** Building the view was fitted to. */ of: string; draw: () => void }
 
-function geometry(list: readonly BimElement[], c: V3): { solid: THREE.BufferGeometry; edges: THREE.BufferGeometry; from: number[] } {
-  const pos: number[] = []
-  const edge: number[] = []
-  const from: number[] = []
-  for (const e of list) {
-    from.push(pos.length / 9)
-    for (const p of e.parts) {
-      const m = partMesh(p, 12)
-      const v = m.v.map((q) => [q[0] - c[0], q[1] - c[1], q[2] - c[2]])
-      for (const f of m.faces) for (let i = 1; i + 1 < f.length; i++) pos.push(...v[f[0]], ...v[f[i]], ...v[f[i + 1]])
-      if (p.k === 'prism') for (const f of m.faces.slice(-(m.v.length / 2))) edge.push(...v[f[0]], ...v[f[1]], ...v[f[1]], ...v[f[2]], ...v[f[2]], ...v[f[3]])
-      else for (const f of m.faces.slice(0, 2)) f.forEach((a, i) => edge.push(...v[a], ...v[f[(i + 1) % f.length]]))
-    }
-  }
+function buffers(q: Solids): { solid: THREE.BufferGeometry; edges: THREE.BufferGeometry } {
   const solid = new THREE.BufferGeometry()
-  solid.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  solid.computeVertexNormals()
+  solid.setAttribute('position', new THREE.BufferAttribute(q.pos, 3))
+  solid.setAttribute('normal', new THREE.BufferAttribute(q.normal, 3))
   const edges = new THREE.BufferGeometry()
-  edges.setAttribute('position', new THREE.Float32BufferAttribute(edge, 3))
-  return { solid, edges, from }
+  edges.setAttribute('position', new THREE.BufferAttribute(q.edge, 3))
+  return { solid, edges }
 }
 function clear(g: THREE.Object3D): void {
   g.traverse((o) => { const q = o as THREE.Mesh; q.geometry?.dispose(); if (q.material) (Array.isArray(q.material) ? q.material : [q.material]).forEach((m) => m.dispose()) })
   g.clear()
 }
 
-export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({ model, hidden, level, selected, clash, onSelect }, ref) {
+export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({ model, geometry, hidden, level, selected, clash, onSelect }, ref) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<Scene | null>(null)
   const [failed, setFailed] = React.useState(false)
   const pick = useRef(onSelect)
   pick.current = onSelect
+  const elements = useRef(model.elements)
+  elements.current = model.elements
 
   useEffect(() => {
     const el = host.current!
@@ -92,7 +83,7 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
       if (!g) return pick.current(null)
       let i = g.from.length - 1
       while (i > 0 && g.from[i] > hit.faceIndex!) i--
-      pick.current(g.owner[i])
+      pick.current(elements.current[g.owner[i]] ?? null)
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
@@ -130,15 +121,11 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
     const s = view.current
     if (!s) return
     clear(s.root)
-    const b = boundsOf(model.elements.filter((e) => e.disc !== 'BUILDING').flatMap((e) => e.parts))
     const old = s.center
-    s.center = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, 0]
-    const sets = new Map<string, BimElement[]>()
-    for (const e of model.elements) { const k = `${e.system}|${e.levelId}|${e.cat === 'support'}`; (sets.get(k) ?? sets.set(k, []).get(k)!).push(e) }
-    s.groups = [...sets].map(([k, owner]): Group => {
-      const [system, levelId, sup] = k.split('|') as [SystemId, string, string]
-      const { solid, edges, from } = geometry(owner, s.center)
-      const support = sup === 'true'
+    s.center = geometry.center
+    s.groups = geometry.groups.map((q): Group => {
+      const { system, levelId, support, owner, from } = q
+      const { solid, edges } = buffers(q)
       const glass = system === 'WALL' || system === 'SLAB'
       const mesh = new THREE.Mesh(solid, new THREE.MeshLambertMaterial({ color: support ? 0x8b93a1 : SYSTEMS[system].color, transparent: glass, opacity: glass ? 0.05 : 1, depthWrite: !glass, side: glass ? THREE.DoubleSide : THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }))
       const lines = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x1c2430, transparent: true, opacity: glass ? 0.15 : 0.45 }))
@@ -152,7 +139,7 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
       s.controls.update()
     }
     s.draw()
-  }, [model])
+  }, [geometry]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const s = view.current
@@ -169,12 +156,12 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
     }
     clear(s.marks)
     const add = (e: BimElement, color: number): void => {
-      const { solid, edges } = geometry([e], s.center)
+      const { solid, edges } = buffers(solidsOf([e], s.center))
       s.marks.add(new THREE.Mesh(solid, new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.25 })), new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x111111 })))
     }
     if (clash) { add(clash.a, 0xdc2626); add(clash.b, 0xf59e0b) } else if (selected) add(selected, 0x22c55e)
     s.draw()
-  }, [model, hidden, level, selected, clash])
+  }, [geometry, hidden, level, selected, clash])
 
   useImperativeHandle(ref, () => ({
     look: fit,

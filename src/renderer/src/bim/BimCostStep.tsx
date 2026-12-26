@@ -10,7 +10,7 @@ import { useFireProtectionStore } from '../store/fireProtectionStore'
 import { usePlumbingStore } from '../store/plumbingStore'
 
 /** Price of all services of the building. Rates are entered in the tab of each discipline. */
-export const BimCostStep: React.FC<{ src: BimSources; model: BimModel }> = ({ src, model }) => {
+export const BimCostStep: React.FC<{ src: BimSources; model: BimModel; busy?: boolean }> = ({ src, model, busy }) => {
   const today = new Date().toISOString().slice(0, 10)
   const c = useMemo(() => buildingCost(src, model, today), [src, model, today])
   const { setDiscipline, setActiveView } = useFireProtectionStore.getState()
@@ -27,7 +27,7 @@ export const BimCostStep: React.FC<{ src: BimSources; model: BimModel }> = ({ sr
           <div data-testid="building-total" className={`text-2xl font-bold ${c.complete ? 'text-neutral-100' : 'text-amber-300'}`}>{egp(c.total)} EGP</div>
           <div className="text-[11px] text-neutral-400 mt-1">Range without safety margin: {egp(c.low)} to {egp(c.high)}</div>
         </div>
-        <button className={`${button} ml-auto`} onClick={() => downloadText(`Building_cost_${safeFileName(model.name)}.csv`, buildingCostCsv(c, model.name, today), 'text/csv')}><Download size={13} /> Bill of quantities of all services (CSV)</button>
+        <button disabled={busy} className={`${button} ml-auto disabled:opacity-50`} onClick={() => downloadText(`Building_cost_${safeFileName(model.name)}.csv`, buildingCostCsv(c, model.name, today), 'text/csv')}><Download size={13} /> Bill of quantities of all services (CSV)</button>
       </div>
       <div className={`${card} overflow-x-auto`}>
         <table className="w-full text-xs text-neutral-300">

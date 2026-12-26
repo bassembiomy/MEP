@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useProjectStore } from '../store/projectStore';
+import { useCalmProject } from '../store/calmStore';
 import { calculateZoneLoad, zoneLoadInIp } from '../engine/loadCalc';
 import { pixelsPerFoot } from '../engine/units';
 import {
@@ -27,7 +27,7 @@ import {
 import { DuctAcousticVerification } from '../engine/types';
 
 export const StaticPressurePanel: React.FC = () => {
-  const { selectedZoneId, zones, project } = useProjectStore();
+  const { selectedZoneId, zones, project } = useCalmProject();
   const [activeSubTab, setActiveSubTab] = useState<'acoustic' | 'pressure'>('acoustic');
 
   const selectedZone = zones.find((z) => z.id === selectedZoneId) || zones[0];

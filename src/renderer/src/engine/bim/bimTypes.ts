@@ -136,24 +136,42 @@ export const rod = (a: V3, b: V3, r: number, r2?: number): Part => ({ k: 'rod', 
 export const lerp = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 export const dist3 = (a: V3, b: V3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+const boxes = new WeakMap<readonly Part[], readonly [number, number, number, number, number, number]>();
+/** Box of an element that is in the model: it does not change any more, so the box is worked out once. */
+export function boxOfElement(e: { parts: readonly Part[] }): readonly [number, number, number, number, number, number] {
+  let b = boxes.get(e.parts);
+  if (!b) boxes.set(e.parts, (b = boundsOf(e.parts)));
+  return b;
+}
 /** Axis aligned box x0,y0,z0,x1,y1,z1 of solids. */
 export function boundsOf(parts: readonly Part[], grow = 0): [number, number, number, number, number, number] {
-  const b: [number, number, number, number, number, number] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  const add = (x: number, y: number, z: number, r = 0): void => {
-    b[0] = Math.min(b[0], x - r); b[1] = Math.min(b[1], y - r); b[2] = Math.min(b[2], z - r);
-    b[3] = Math.max(b[3], x + r); b[4] = Math.max(b[4], y + r); b[5] = Math.max(b[5], z + r);
-  };
+  // called for every solid of the model, some hundred thousand times: plain numbers, no helpers
+  let [x0, y0, z0, x1, y1, z1] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   for (const p of parts) {
-    if (p.k === 'prism') for (const [x, y] of p.pts) { add(x, y, p.z0); add(x, y, p.z1); }
-    else {
-      // the round face reaches out only at right angles to the axis
-      const l = dist3(p.a, p.b) || 1;
-      for (const [q, r] of [[p.a, p.r], [p.b, p.r2 ?? p.r]] as const) {
-        const e = [0, 1, 2].map((i) => r * Math.sqrt(Math.max(0, 1 - ((p.b[i] - p.a[i]) / l) ** 2)));
-        add(q[0] - e[0], q[1] - e[1], q[2] - e[2]);
-        add(q[0] + e[0], q[1] + e[1], q[2] + e[2]);
+    if (p.k === 'prism') {
+      for (const q of p.pts) {
+        const [x, y] = q;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
       }
+      if (p.pts.length) {
+        z0 = Math.min(z0, p.z0, p.z1);
+        z1 = Math.max(z1, p.z0, p.z1);
+      }
+    } else {
+      // the round face reaches out only at right angles to the axis
+      const { a, b } = p;
+      const l = dist3(a, b) || 1;
+      const fx = Math.sqrt(Math.max(0, 1 - ((b[0] - a[0]) / l) ** 2));
+      const fy = Math.sqrt(Math.max(0, 1 - ((b[1] - a[1]) / l) ** 2));
+      const fz = Math.sqrt(Math.max(0, 1 - ((b[2] - a[2]) / l) ** 2));
+      const r2 = p.r2 ?? p.r;
+      x0 = Math.min(x0, a[0] - p.r * fx, b[0] - r2 * fx); x1 = Math.max(x1, a[0] + p.r * fx, b[0] + r2 * fx);
+      y0 = Math.min(y0, a[1] - p.r * fy, b[1] - r2 * fy); y1 = Math.max(y1, a[1] + p.r * fy, b[1] + r2 * fy);
+      z0 = Math.min(z0, a[2] - p.r * fz, b[2] - r2 * fz); z1 = Math.max(z1, a[2] + p.r * fz, b[2] + r2 * fz);
     }
   }
-  return [b[0] - grow, b[1] - grow, b[2] - grow, b[3] + grow, b[4] + grow, b[5] + grow];
+  return [x0 - grow, y0 - grow, z0 - grow, x1 + grow, y1 + grow, z1 + grow];
 }

@@ -18,13 +18,16 @@ import { useFireProjectStore } from './store/fireProjectStore';
 import { FireWorkspace } from './fire/FireWorkspace';
 import { usePlumbingStore } from './store/plumbingStore';
 import { BimWorkspace } from './bim/BimWorkspace';
+import { useShallow } from 'zustand/react/shallow';
 import { useBimStore } from './store/bimStore';
 import { PlumbingWorkspace } from './plumbing/PlumbingWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Boxes, Droplets, Flame, Wind, LayoutGrid, Info, Sparkles, Gauge, Award, Table, FileSpreadsheet, Save, FolderOpen, Ruler, FilePlus, LayoutList, Coins } from 'lucide-react';
 
 function App(): React.JSX.Element {
-  const { project, setProject, activeTab, setActiveTab, dirty: hvacDirty, fileError: hvacError, saveProject: saveHvac, openProject, newProject } = useProjectStore();
+  const { project, setProject, activeTab, setActiveTab, hvacDirty, hvacError, saveHvac, openProject, newProject } = useProjectStore(useShallow((s) => ({
+    project: s.project, setProject: s.setProject, activeTab: s.activeTab, setActiveTab: s.setActiveTab, hvacDirty: s.dirty, hvacError: s.fileError, saveHvac: s.saveProject, openProject: s.openProject, newProject: s.newProject
+  })));
   const discardOk = (): boolean => !useProjectStore.getState().dirty || window.confirm('The project has unsaved changes. Continue without saving?');
   const openHvac = useCallback(async (): Promise<void> => {
     if (discardOk()) await openProject();

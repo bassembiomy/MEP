@@ -3,47 +3,30 @@ import { Check } from 'lucide-react'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { type BimSettings, type BimSources, fireUsed, hvacUsed, plumbingUsed } from '../engine/bim/bimLevels'
 import type { BimModel } from '../engine/bim/bimTypes'
-import { buildBimModel } from '../engine/bim/buildModel'
-import { type ClashGroup, findClashes, groupClashes } from '../engine/bim/clash'
+import { type ClashGroup, groupClashes } from '../engine/bim/clash'
 import { card } from '../plumbing/plUi'
-import { type BimStep, bimSources, effectiveSettings, useBimStore } from '../store/bimStore'
-import { useFireProjectStore } from '../store/fireProjectStore'
-import { usePlumbingStore } from '../store/plumbingStore'
-import { useProjectStore } from '../store/projectStore'
+import { type BimStep, useBimStore } from '../store/bimStore'
 import { BimCostStep } from './BimCostStep'
 import { BimDrawingsStep } from './BimDrawingsStep'
 import { LevelsStep } from './LevelsStep'
+import { useBuilding } from './useBuilding'
+import { Working } from '../components/Working'
 
 const ModelStep = lazy(() => import('./ModelStep').then((m) => ({ default: m.ModelStep })))
-export interface BimData { src: BimSources; settings: BimSettings; model: BimModel; clashes: ClashGroup[] }
+export interface BimData { src: BimSources; settings: BimSettings; model: BimModel; clashes: ClashGroup[]; /** The projects changed and a newer model is on its way. */ busy: boolean }
 
-/** The model follows the three projects: it is made again when one of them changes. */
-function useBimData(): { data: BimData | null; error: string | null } {
-  const h = useProjectStore()
-  const fire = useFireProjectStore((s) => s.project)
-  const plumbing = usePlumbingStore((s) => s.design)
-  const own = useBimStore((s) => s.settings)
-  const built = useMemo(() => {
-    try {
-      const src = bimSources()
-      const settings = effectiveSettings(own, src)
-      const model = buildBimModel(src, settings)
-      return { src, settings, model, raw: findClashes(model, settings), error: null }
-    } catch (e) {
-      return { error: e instanceof Error ? e.message : String(e) }
-    }
-    // the sources are read from the stores; reviews do not change the solids
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [h.project, h.levels, h.zones, h.activeLevelId, h.dxfEntities, fire, plumbing, own.levels, own.shift, own.clearance, own.supports, own.offsets])
-  const clashes = useMemo(() => (built.model ? groupClashes(built.model, built.raw!, own.review, own.clearance) : []), [built, own.review, own.clearance])
-  return { data: built.model ? { src: built.src!, settings: built.settings!, model: built.model, clashes } : null, error: built.error }
-}
-
+const none: ClashGroup[] = []
 export const BimWorkspace: React.FC = () => {
   const { step, setStep, message } = useBimStore()
-  const { data, error } = useBimData()
-  if (!data) return <main className="relative z-10 flex-1 p-6"><div role="alert" className="text-xs rounded-xl px-4 py-3 border border-red-800 text-red-200 bg-red-950/40">The model could not be built: {error}</div></main>
-  const { model, clashes, src } = data
+  const { src, settings, built, error, busy } = useBuilding('full')
+  const clashes = useMemo(() => (built ? groupClashes(built.model, built.raw, settings.review, settings.clearance) : none), [built, settings.review, settings.clearance])
+  const data = useMemo<BimData | null>(() => (built ? { src, settings, model: built.model, clashes, busy } : null), [built, src, settings, clashes, busy])
+  if (!data) return (
+    <main className="relative z-10 flex-1 p-6">
+      {error && !busy ? <div role="alert" className="text-xs rounded-xl px-4 py-3 border border-red-800 text-red-200 bg-red-950/40">The model could not be built: {error}</div> : <Working text="Building the model of all services..." />}
+    </main>
+  )
+  const { model } = data
   const used = [hvacUsed(src) && 'HVAC', fireUsed(src) && 'Fire', plumbingUsed(src) && 'Plumbing'].filter(Boolean)
   const open = clashes.filter((c) => c.status !== 'approved' && c.status !== 'resolved').length
   const fails = model.notes.filter((n) => n.status === 'FAIL').length
@@ -65,13 +48,14 @@ export const BimWorkspace: React.FC = () => {
             <span><span className="block text-xs font-bold text-neutral-200">{st.title}</span><span className="block text-[11px] text-neutral-400">{st.info}</span></span>
           </button>
         ))}
+        {busy && <Working small text="Updating the model" />}
       </nav>
       <ErrorBoundary key={step} area={steps.find((q) => q.id === step)!.title}>
         {step === 'levels' ? <LevelsStep data={data} />
           : !parts ? <div className={`${card} text-sm text-neutral-400 text-center`}>The model is made from your HVAC, Fire Fighting and Plumbing projects. Design at least one of them first, or open a building file.</div>
-          : step === 'cost' ? <BimCostStep src={data.src} model={data.model} />
+          : step === 'cost' ? <BimCostStep src={data.src} model={data.model} busy={busy} />
           : step === 'drawings' ? <BimDrawingsStep data={data} />
-          : <Suspense fallback={<div className={`${card} text-sm text-neutral-400 text-center`}>Opening the 3D view...</div>}><ModelStep data={data} clashMode={step === 'clashes'} /></Suspense>}
+          : <Suspense fallback={<Working text="Opening the 3D view..." />}><ModelStep data={data} clashMode={step === 'clashes'} /></Suspense>}
       </ErrorBoundary>
     </main>
   )

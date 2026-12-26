@@ -1,5 +1,5 @@
 /** Triangles and visible edges of the solids; views without hidden lines for the sheets and the clash report. */
-import { type BimElement, type Part, type V2, type V3, boundsOf } from './bimTypes';
+import { type BimElement, type Part, type V2, type V3, boxOfElement } from './bimTypes';
 import { cleanLoop, isConvex, triangulate } from './geom2';
 
 export interface Mesh {
@@ -70,12 +70,16 @@ export function hiddenLineView(elements: readonly BimElement[], w: View, o: { pi
   const all: { e: BimElement; edges: { a: V3; b: V3 }[] }[] = [];
   const front: F[] = [];
   let box: HiddenLineView['box'] = [Infinity, Infinity, -Infinity, -Infinity];
+  // a part beside the window draws nothing and hides nothing; the margin covers the pixels around the edge
+  const rim = o.box ? (Math.max(o.box[2] - o.box[0], o.box[3] - o.box[1]) / (o.pixels ?? 1600)) * 8 : 0;
+  const beside = (q: readonly V3[]): boolean => !!o.box && (q.every((v) => v[0] < o.box![0] - rim) || q.every((v) => v[0] > o.box![2] + rim) || q.every((v) => v[1] < o.box![1] - rim) || q.every((v) => v[1] > o.box![3] + rim));
   for (const e of elements) {
-    if (o.clip) { const b = boundsOf(e.parts); if ([0, 1, 2].some((k) => b[k] > o.clip![k + 3] || b[k + 3] < o.clip![k])) continue; }
+    if (o.clip) { const b = boxOfElement(e); if ([0, 1, 2].some((k) => b[k] > o.clip![k + 3] || b[k + 3] < o.clip![k])) continue; }
     const edges: { a: V3; b: V3 }[] = [];
     for (const p of e.parts) {
       const m = partMesh(p, o.sides ?? SIDES);
       const q = m.v.map((v) => project(w, v));
+      if (beside(q)) continue;
       const seen = new Map<string, { a: number; b: number; n: V3 }>();
       for (const f of m.faces) {
         let n: V3 = [0, 0, 0];
@@ -96,7 +100,7 @@ export function hiddenLineView(elements: readonly BimElement[], w: View, o: { pi
         }
       }
     }
-    for (const x of edges) for (const v of [x.a, x.b]) box = [Math.min(box[0], v[0]), Math.min(box[1], v[1]), Math.max(box[2], v[0]), Math.max(box[3], v[1])];
+    if (!o.box) for (const x of edges) for (const v of [x.a, x.b]) { box[0] = Math.min(box[0], v[0]); box[1] = Math.min(box[1], v[1]); box[2] = Math.max(box[2], v[0]); box[3] = Math.max(box[3], v[1]); }
     all.push({ e, edges });
   }
   if (o.box) {
@@ -119,12 +123,31 @@ export function hiddenLineView(elements: readonly BimElement[], w: View, o: { pi
     const [x0, y0, x1, y1, x2, y2] = [X(a[0]), Y(a[1]), X(b[0]), Y(b[1]), X(c[0]), Y(c[1])];
     const den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
     if (Math.abs(den) < 1e-9) continue;
-    for (let y = Math.max(0, Math.ceil(Math.min(y0, y1, y2))); y <= Math.min(H - 1, Math.floor(Math.max(y0, y1, y2))); y++) for (let x = Math.max(0, Math.ceil(Math.min(x0, x1, x2))); x <= Math.min(W - 1, Math.floor(Math.max(x0, x1, x2))); x++) {
-      const s = ((y1 - y2) * (x - x2) + (x2 - x1) * (y - y2)) / den;
-      const t = ((y2 - y0) * (x - x2) + (x0 - x2) * (y - y2)) / den;
-      if (s < -1e-6 || t < -1e-6 || s + t > 1 + 1e-6) continue;
-      const d = s * a[2] + t * b[2] + (1 - s - t) * c[2];
-      if (d > z[y * W + x]) z[y * W + x] = d;
+    const [ya, yb] = [Math.max(0, Math.ceil(Math.min(y0, y1, y2))), Math.min(H - 1, Math.floor(Math.max(y0, y1, y2)))];
+    const [xa, xb] = [Math.max(0, Math.ceil(Math.min(x0, x1, x2))), Math.min(W - 1, Math.floor(Math.max(x0, x1, x2)))];
+    if (xa > xb) continue;
+    const [ds, dt] = [(y1 - y2) / den, (y2 - y0) / den];
+    for (let y = ya; y <= yb; y++) {
+      // the part of the row inside the triangle, one pixel wider: a long thin face fills little of its box
+      let [lo, hi] = [xa, xb];
+      const s0 = ((y1 - y2) * (xa - x2) + (x2 - x1) * (y - y2)) / den;
+      const t0 = ((y2 - y0) * (xa - x2) + (x0 - x2) * (y - y2)) / den;
+      for (let k = 0; k < 3; k++) {
+        const v = k === 0 ? s0 : k === 1 ? t0 : 1 - s0 - t0;
+        const m = k === 0 ? ds : k === 1 ? dt : -ds - dt;
+        if (Math.abs(m) < 1e-9) continue;
+        const at = xa + (-1e-6 - v) / m;
+        if (m > 0) { if (at - 1 > lo) lo = Math.floor(at) - 1; } else if (at + 1 < hi) hi = Math.ceil(at) + 1;
+      }
+      if (lo < xa) lo = xa;
+      if (hi > xb) hi = xb;
+      for (let x = lo; x <= hi; x++) {
+        const s = ((y1 - y2) * (x - x2) + (x2 - x1) * (y - y2)) / den;
+        const t = ((y2 - y0) * (x - x2) + (x0 - x2) * (y - y2)) / den;
+        if (s < -1e-6 || t < -1e-6 || s + t > 1 + 1e-6) continue;
+        const d = s * a[2] + t * b[2] + (1 - s - t) * c[2];
+        if (d > z[y * W + x]) z[y * W + x] = d;
+      }
     }
   }
   const lines: ViewLine[] = [];

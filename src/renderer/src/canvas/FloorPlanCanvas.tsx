@@ -1,13 +1,13 @@
 import { CanvasLabels } from './CanvasLabels';
 import { closedOutline, gridStep, snapCorners, snapPointer } from './drawSnap';
 import { PartSymbol, ZoneDucts } from './HvacParts';
-import { symbolScale } from './zoneLabels';
-import { CONDENSER, refrigerantRoute, mmPerPixel, terminalWidthMm, unitPart, unitShape, unitTurn, wallTurn } from '../engine/hvacDrawing/components';
-import { isReturn, outdoorUnitsOf, unitTerminals, unitsOf } from '../engine/hvacDrawing/tags';
+import { CONDENSER, mmPerPixel, terminalWidthMm, unitPart, wallTurn } from '../engine/hvacDrawing/components';
 import { pixelsPerFoot } from '../engine/units';
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { Stage, Layer, Line, Circle, Text, Group, Shape } from 'react-konva';
-import { useProjectStore } from '../store/projectStore';
+import { type DxfEntity, useProjectStore } from '../store/projectStore';
+import { beginDrag, useCalmProject } from '../store/calmStore';
+import { ZoneGraphic } from './ZoneGraphic';
 import { snapToGrid } from '../engine/geometry';
 import { refitZone } from '../engine/hvacEdit/moveParts';
 import { useHvacMove } from './useHvacMove';
@@ -17,6 +17,24 @@ import { MoveOverlay } from './MoveOverlay';
 import { CadLayerManagerModal } from '../components/CadLayerManagerModal';
 import Konva from 'konva';
 import { Undo2, Redo2, ZoomIn, ZoomOut, Maximize2, RotateCcw, Target, Layers } from 'lucide-react';
+
+function underlayPath(entities: readonly DxfEntity[]): Path2D {
+  const path = new Path2D();
+  for (const e of entities) {
+    const [x, y] = [e.x || 0, e.y || 0];
+    if (e.type === 'LINE') {
+      path.moveTo(x, y);
+      path.lineTo(e.points?.[0] || 0, e.points?.[1] || 0);
+    } else if ((e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') && e.points && e.points.length >= 4) {
+      path.moveTo(e.points[0], e.points[1]);
+      for (let i = 2; i < e.points.length; i += 2) path.lineTo(e.points[i], e.points[i + 1]);
+    } else if ((e.type === 'CIRCLE' || e.type === 'ARC') && typeof e.radius === 'number') {
+      path.moveTo(x + e.radius, y);
+      path.arc(x, y, e.radius, 0, Math.PI * 2);
+    }
+  }
+  return path;
+}
 
 export const FloorPlanCanvas: React.FC = () => {
   const {
@@ -60,7 +78,8 @@ export const FloorPlanCanvas: React.FC = () => {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const mousePos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const rubberRef = useRef<Konva.Line>(null);
   const [stageScale, setStageScale] = useState<number>(1);
   const [stagePos, setStagePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState<boolean>(false);
@@ -79,6 +98,11 @@ export const FloorPlanCanvas: React.FC = () => {
   const lodTier = getLodTier(stageScale);
 
   const move = useHvacMove(stageScale, lodTier >= 2 && drawMode === 'select' && !isSpacePressed);
+  // the labels of a small plan follow the hand; those of a large one wait until it rests
+  const calmZones = useCalmProject((q) => q.zones);
+  const labelZones = zones.length > 30 ? calmZones : zones;
+  const clearPart = move.clear;
+  const pickZone = useCallback((id: string) => { selectZone(id); clearPart(); }, [selectZone, clearPart]);
   const outlineBefore = useRef<typeof zones | null>(null);
 
   // The proposed design, drawn with the same parts as a real one
@@ -281,7 +305,10 @@ export const FloorPlanCanvas: React.FC = () => {
     if (pos) {
       const localPos = transform.point(pos);
       const { x: nx, y: ny } = snapPointer(localPos, [...tempPoints.slice(0, 2), ...corners], SNAP_PX / stage.scaleX(), gridStep(project));
-      setMousePos((prev) => (prev.x === nx && prev.y === ny ? prev : { x: nx, y: ny }));
+      if (mousePos.current.x === nx && mousePos.current.y === ny) return;
+      mousePos.current = { x: nx, y: ny };
+      // moved on the canvas directly: the rooms are not drawn again for the line that follows the mouse
+      rubberRef.current?.points([...tempPoints, nx, ny]);
     }
   };
 
@@ -397,7 +424,7 @@ export const FloorPlanCanvas: React.FC = () => {
   };
 
   // Draw background grid lines with scale adjustment
-  const drawGridLines = () => {
+  const gridLines = useMemo(() => {
     if (!annotationVisibility.grid || lodTier === 1) return null; // Declutter grid at far zoom or if hidden
     const lines: React.ReactNode[] = [];
     const size = 3000;
@@ -413,7 +440,18 @@ export const FloorPlanCanvas: React.FC = () => {
       );
     }
     return lines;
-  };
+  }, [annotationVisibility.grid, lodTier, getStrokeWidth]);
+
+  // one path for each CAD layer, made once: a floor plan can have a hundred thousand lines
+  const underlay = useMemo(() => {
+    const names = Object.entries(dxfLayers);
+    const list = names.length
+      ? names.filter(([, l]) => l.visible).map(([name, l]) => ({ name, color: l.color || '#94a3b8', opacity: 0.65 }))
+      : dxfEntities.length ? [{ name: '', color: '#525252', opacity: 0.45 }] : [];
+    const of = new Map<string, typeof dxfEntities>();
+    for (const e of dxfEntities) { const k = names.length ? e.layer || '0' : ''; const q = of.get(k); if (q) q.push(e); else of.set(k, [e]); }
+    return list.flatMap((l) => { const entities = of.get(l.name); return entities ? [{ ...l, path: underlayPath(entities) }] : []; });
+  }, [dxfEntities, dxfLayers]);
 
   const isPanActive = drawMode === 'pan' || isSpacePressed;
 
@@ -441,82 +479,25 @@ export const FloorPlanCanvas: React.FC = () => {
         onDblClick={handleDoubleClick}
         style={{ cursor: isPanActive ? (isPanning ? 'grabbing' : 'grab') : drawMode === 'polyline' ? 'crosshair' : 'default' }}
       >
-        <Layer>
-          {drawGridLines()}
+        {/* The floor plan has a canvas of its own: moving a part does not draw it again */}
+        <Layer listening={false}>
+          {gridLines}
 
           {/* DXF CAD Underlay Geometry (Layer-by-Layer with Visibility & Native CAD Colors) */}
-          {Object.entries(dxfLayers).length > 0 ? (
-            Object.entries(dxfLayers).map(([layerName, layerInfo]) => {
-              if (!layerInfo.visible) return null;
-              const layerEntities = dxfEntities.filter((e) => (e.layer || '0') === layerName);
-              if (layerEntities.length === 0) return null;
-
-              return (
-                <Shape
-                  key={`dxf-layer-${layerName}`}
-                  stroke={layerInfo.color || '#94a3b8'}
-                  strokeWidth={getStrokeWidth(0.8, 1.0)}
-                  sceneFunc={(context, shape) => {
-                    context.save();
-                    context.beginPath();
-
-                    for (const ent of layerEntities) {
-                      if (ent.type === 'LINE') {
-                        context.moveTo(ent.x || 0, ent.y || 0);
-                        context.lineTo(ent.points?.[0] || 0, ent.points?.[1] || 0);
-                      } else if ((ent.type === 'LWPOLYLINE' || ent.type === 'POLYLINE') && ent.points) {
-                        const pts = ent.points;
-                        if (pts.length >= 4) {
-                          context.moveTo(pts[0], pts[1]);
-                          for (let i = 2; i < pts.length; i += 2) {
-                            context.lineTo(pts[i], pts[i + 1]);
-                          }
-                        }
-                      } else if ((ent.type === 'CIRCLE' || ent.type === 'ARC') && typeof ent.radius === 'number') {
-                        context.moveTo((ent.x || 0) + ent.radius, ent.y || 0);
-                        context.arc(ent.x || 0, ent.y || 0, ent.radius, 0, Math.PI * 2);
-                      }
-                    }
-                    context.fillStrokeShape(shape);
-                    context.restore();
-                  }}
-                  hitFunc={() => {}}
-                  opacity={0.65}
-                />
-              );
-            })
-          ) : dxfEntities.length > 0 ? (
+          {underlay.map((q) => (
             <Shape
-              stroke="#525252"
-              strokeWidth={getStrokeWidth(0.8, 1.0)}
-              sceneFunc={(context, shape) => {
-                context.save();
-                context.beginPath();
-
-                for (const ent of dxfEntities) {
-                  if (ent.type === 'LINE') {
-                    context.moveTo(ent.x || 0, ent.y || 0);
-                    context.lineTo(ent.points?.[0] || 0, ent.points?.[1] || 0);
-                  } else if ((ent.type === 'LWPOLYLINE' || ent.type === 'POLYLINE') && ent.points) {
-                    const pts = ent.points;
-                    if (pts.length >= 4) {
-                      context.moveTo(pts[0], pts[1]);
-                      for (let i = 2; i < pts.length; i += 2) {
-                        context.lineTo(pts[i], pts[i + 1]);
-                      }
-                    }
-                  } else if ((ent.type === 'CIRCLE' || ent.type === 'ARC') && typeof ent.radius === 'number') {
-                    context.moveTo((ent.x || 0) + ent.radius, ent.y || 0);
-                    context.arc(ent.x || 0, ent.y || 0, ent.radius, 0, Math.PI * 2);
-                  }
-                }
-                context.fillStrokeShape(shape);
-                context.restore();
+              key={`dxf-layer-${q.name}`}
+              sceneFunc={(context) => {
+                const c = context._context;
+                c.save();
+                c.strokeStyle = q.color;
+                c.lineWidth = getStrokeWidth(0.8, 1.0);
+                c.stroke(q.path);
+                c.restore();
               }}
-              hitFunc={() => {}}
-              opacity={0.45}
+              opacity={q.opacity}
             />
-          ) : null}
+          ))}
 
           {/* DXF CAD Text elements (LOD Tier 2+ and visibility controlled) */}
           {annotationVisibility.dxfText && dxfEntities.length > 0 && lodTier >= 2 && (
@@ -540,147 +521,18 @@ export const FloorPlanCanvas: React.FC = () => {
             />
           )}
 
+        </Layer>
+        <Layer>
           {/* Zones Rendering */}
-          {zones.map((zone) => {
-            const isSelected = zone.id === selectedZoneId;
-            const symScale = symbolScale(project, stageScale);
+          {zones.map((zone) => (
+            <ZoneGraphic key={zone.id} zone={zone} isSelected={zone.id === selectedZoneId} project={project} stageScale={stageScale} lodTier={lodTier} annotationVisibility={annotationVisibility} handlers={move.handlers} onSelect={pickZone} />
+          ))}
 
-            return (
-              <Group key={zone.id}>
-                {/* Zone Area Polygon */}
-                <Line
-                  points={zone.points}
-                  closed
-                  fill={isSelected ? 'rgba(59, 130, 246, 0.18)' : 'rgba(255, 255, 255, 0.03)'}
-                  stroke={isSelected ? '#3b82f6' : '#525252'}
-                  strokeWidth={getStrokeWidth(isSelected ? 2.5 : 1.2, isSelected ? 2.5 : 1.5)}
-                  onClick={() => {
-                    selectZone(zone.id);
-                    move.clear();
-                  }}
-                  onTap={() => selectZone(zone.id)}
-                />
-
-                {/* Refrigerant line sets */}
-                {(() => {
-                  const unitList = unitsOf(zone);
-
-                  const outdoorList = zone.systemType === 'packaged' ? [] : outdoorUnitsOf(zone);
-
-                  if (unitList.length === 0 && outdoorList.length === 0) return null;
-
-                  return (
-                    <Group>
-                      {/* Copper Line Set for each pair of indoor unit and outdoor ACU */}
-                      {annotationVisibility.refrigerantPiping && outdoorList.length > 0 && unitList.map((uPos, uIdx) => {
-                        const oPos = outdoorList[uIdx] || outdoorList[0];
-                        const piping = refrigerantRoute(zone, oPos, [uPos], project);
-
-                        return (
-                          <Group key={`piping-set-${zone.id}-${uIdx}`}>
-                            {piping.segments.map((seg, sIdx) => (
-                              <Line
-                                key={`ref-seg-${zone.id}-${uIdx}-${sIdx}`}
-                                points={seg}
-                                stroke="#f97316"
-                                strokeWidth={1.8 / stageScale}
-                                lineCap="round"
-                                lineJoin="round"
-                              />
-                            ))}
-
-                            {/* Yellow Circular Isolator Tag (R) along pipe */}
-                            {piping.isolatorPos && (
-                              <Group x={piping.isolatorPos.x} y={piping.isolatorPos.y}>
-                                <Circle
-                                  x={0}
-                                  y={0}
-                                  radius={5.5 * Math.min(1.8, symScale)}
-                                  fill="#facc15"
-                                  stroke="#000000"
-                                  strokeWidth={getStrokeWidth(0.8, 0.8)}
-                                />
-                                <Text
-                                  x={-3 * Math.min(1.8, symScale)}
-                                  y={-4 * Math.min(1.8, symScale)}
-                                  text="R"
-                                  fontSize={6 * Math.min(1.8, symScale)}
-                                  fill="#000000"
-                                  fontStyle="bold"
-                                />
-                              </Group>
-                            )}
-                          </Group>
-                        );
-                      })}
-
-                    </Group>
-                  );
-                })()}
-
-                <ZoneDucts zone={zone} project={project} stageScale={stageScale} showDucts={annotationVisibility.ducts} showCentres={annotationVisibility.ductCenterlines} detailed={lodTier >= 2} />
-
-                {/* Diffusers / Terminals Placement */}
-                {zone.diffusers.map((dif) => (
-                  <Group
-                    key={dif.id}
-                    x={dif.x}
-                    y={dif.y}
-                    {...move.handlers(zone.id, { kind: 'terminal', id: dif.id })}
-                  >
-                    {annotationVisibility.diffusers && (
-                      <PartSymbol
-                        block={zone.systemType === 'high-wall' ? 'M-EQ-WALL' : zone.systemType === 'cassette' && dif.type !== 'return' ? 'M-EQ-CASS' : isReturn(dif) ? 'M-GRIL-RETN' : 'M-DIFF-SUPL'}
-                        widthMm={zone.systemType === 'high-wall' || (zone.systemType === 'cassette' && dif.type !== 'return') ? unitShape(zone).w : terminalWidthMm(dif.size)}
-                        ratio={zone.systemType === 'high-wall' ? unitShape(zone).ratio : 1}
-                        turn={zone.systemType === 'high-wall' ? unitTurn(zone, dif) : 0}
-                        project={project}
-                        stageScale={stageScale}
-                        color={isReturn(dif) ? '#e879f9' : zone.systemType === 'high-wall' || zone.systemType === 'cassette' ? '#f87171' : '#4ade80'}
-                      />
-                    )}
-                    {annotationVisibility.throwRings && lodTier >= 3 && !isReturn(dif) && zone.systemType !== 'high-wall' && (
-                      <Circle radius={(dif.throwT50Ft || 12) * pixelsPerFoot(project)} stroke="rgba(16, 185, 129, 0.25)" strokeWidth={getStrokeWidth(0.6, 0.8)} dash={[4, 3]} listening={false} />
-                    )}
-                  </Group>
-                ))}
-
-                {/* Multiple Indoor Units (FCU / Concealed Split / AHU / RTU) */}
-                {annotationVisibility.indoorUnits && (() => {
-                  // cassettes and wall units kept as terminals are drawn above
-                  const unitList = unitTerminals(zone).length ? [] : unitsOf(zone);
-
-                  return unitList.map((pos, uIdx) => (
-                    <Group
-                      key={`unit-${zone.id}-${uIdx}`}
-                      x={pos.x}
-                      y={pos.y}
-                      {...move.handlers(zone.id, { kind: 'unit', index: uIdx })}
-                    >
-                      <PartSymbol {...unitPart(zone, pos)} project={project} stageScale={stageScale} color="#f87171" />
-                    </Group>
-                  ));
-                })()}
-
-                {/* Multiple Outdoor Units (ACU) along bottom wall */}
-                {annotationVisibility.outdoorUnits && (() => {
-                  const outdoorList = zone.systemType === 'packaged' ? [] : outdoorUnitsOf(zone);
-
-                  return outdoorList.map((oPos, oIdx) => (
-                    <Group
-                      key={`odu-${zone.id}-${oIdx}`}
-                      x={oPos.x}
-                      y={oPos.y}
-                      {...move.handlers(zone.id, { kind: 'outdoor', index: oIdx })}
-                    >
-                      <PartSymbol block={CONDENSER.block} widthMm={CONDENSER.w} ratio={CONDENSER.ratio} turn={wallTurn(zone, oPos)} project={project} stageScale={stageScale} color="#fbbf24" />
-                    </Group>
-                  ));
-                })()}
-
+          {/* Corners of the selected room */}
+          {zones.filter((zone) => zone.id === selectedZoneId).map((zone) => (
+            <Group key={`corners-${zone.id}`}>
                 {/* Interactive Editable Vertices (Selected Zone only) */}
-                {isSelected &&
-                  Array.from({ length: zone.points.length / 2 }).map((_, idx) => (
+                {Array.from({ length: zone.points.length / 2 }).map((_, idx) => (
                     <Circle
                       key={`v-${zone.id}-${idx}`}
                       x={zone.points[idx * 2]}
@@ -693,6 +545,7 @@ export const FloorPlanCanvas: React.FC = () => {
                       onDragStart={(e) => {
                         e.cancelBubble = true;
                         outlineBefore.current = zones;
+                        beginDrag();
                       }}
                       onDragEnd={(e) => {
                         e.cancelBubble = true;
@@ -708,11 +561,10 @@ export const FloorPlanCanvas: React.FC = () => {
                       }}
                     />
                   ))}
-              </Group>
-            );
-          })}
+            </Group>
+          ))}
 
-          <CanvasLabels zones={zones} project={project} stageScale={stageScale} visibility={annotationVisibility} selectedZoneId={selectedZoneId} />
+          <CanvasLabels zones={labelZones} project={project} stageScale={stageScale} visibility={annotationVisibility} selectedZoneId={selectedZoneId} />
           <MoveOverlay move={move.moving} selected={move.selected} zones={zones} project={project} stageScale={stageScale} />
           {annotationVisibility.refrigerantPiping && <CondensateLayer stageScale={stageScale} canMove={lodTier >= 2 && drawMode === 'select' && !isSpacePressed} />}
 
@@ -791,7 +643,8 @@ export const FloorPlanCanvas: React.FC = () => {
           {tempPoints.length > 0 && (
             <Group>
               <Line
-                points={[...tempPoints, mousePos.x, mousePos.y]}
+                ref={rubberRef}
+                points={[...tempPoints, mousePos.current.x, mousePos.current.y]}
                 stroke="#60a5fa"
                 strokeWidth={getStrokeWidth(1.5, 1.5)}
                 dash={[4 / stageScale, 4 / stageScale]}

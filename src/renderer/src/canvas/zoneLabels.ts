@@ -1,6 +1,6 @@
 /** Labels of the HVAC canvas: what is written, and where it may go. */
 import type { AnnotationVisibility, Diffuser, ProjectMetadata, Zone } from '../store/projectStore';
-import { calculateZoneLoad } from '../engine/loadCalc';
+import { loadOfZone } from '../store/zoneCache';
 import { getPolygonCentroid } from '../engine/geometry';
 import { flowForDisplay, flowUnit, pixelsPerFoot } from '../engine/units';
 import { sizeText, unitTags, unitsOf } from '../engine/hvacDrawing/tags';
@@ -39,7 +39,7 @@ export function zoneLabels(zones: readonly Zone[], project: ProjectMetadata, sta
   };
   const tags = unitTags(building);
   for (const z of zones) {
-    const load = calculateZoneLoad(z, project);
+    const load = loadOfZone(z, project);
     const selected = z.id === selectedZoneId;
     const xs = z.points.filter((_, i) => i % 2 === 0);
     const ys = z.points.filter((_, i) => i % 2 === 1);

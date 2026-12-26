@@ -3,6 +3,7 @@ import { Download, FileImage, Maximize, Package } from 'lucide-react'
 import { renderSvg } from '../engine/fireProtection/drawing/svgRenderer'
 import type { Drawing } from '../engine/fireProtection/drawing/drawingTypes'
 import { writeDxf } from '../engine/fireProtection/drawing/dxfWriter'
+import { Working } from '../components/Working'
 import { downloadBytes, downloadText, safeFileName } from './download'
 import { exportDwgFromApp, type DwgExportStatus } from './dwgExport'
 
@@ -16,9 +17,12 @@ interface SheetViewerProps {
   /** Discipline prefix of the exported files: FP, M. */
   prefix: string
   packageTitle: string
-  buildPackage: () => { name: string; data: Uint8Array }
+  buildPackage: () => Package_ | null | Promise<Package_ | null>
+  /** Writes the sheets in the background, for very large drawings. */
+  buildDxf?: () => Promise<string | null>
 }
 
+interface Package_ { name: string; data: Uint8Array }
 /** Sheet preview with pan, zoom and the DXF / DWG / package exports, shared by the disciplines. */
 export const SheetViewer: React.FC<SheetViewerProps> = ({
   drawing,
@@ -27,7 +31,8 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
   projectName,
   prefix,
   packageTitle,
-  buildPackage
+  buildPackage,
+  buildDxf
 }) => {
   const sheetIndex = drawing ? Math.min(activeSheet, Math.max(0, drawing.sheets.length - 1)) : 0
 
@@ -52,6 +57,15 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
   const drag = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
   const [dwg, setDwg] = useState<DwgExportStatus | null>(null)
   const [dwgBusy, setDwgBusy] = useState(false)
+  const [writing, setWriting] = useState(false)
+  /** Shows the state first, then does the work: writing a large set takes some seconds. */
+  const write = async (job: () => void | Promise<void>): Promise<void> => {
+    setWriting(true)
+    setDwg(null)
+    await new Promise((r) => setTimeout(r, 30))
+    try { await job() } catch (e) { setDwg({ ok: false, message: `The file could not be written: ${e instanceof Error ? e.message : String(e)}` }) } finally { setWriting(false) }
+  }
+  const dxf = async (): Promise<string | null> => (buildDxf ? buildDxf() : writeDxf(drawing!))
   const frame = useRef(0)
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -155,6 +169,7 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
           </button>
         ))}
         <div className="flex-1" />
+        {writing && <Working small text="Writing the file" />}
         <button
           onClick={fit}
           className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-neutral-900 text-neutral-300 hover:bg-neutral-850 cursor-pointer"
@@ -174,7 +189,8 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
           <FileImage size={13} /> Export SVG
         </button>
         <button
-          onClick={() => downloadText(`${prefix}_${base}.dxf`, writeDxf(drawing), 'application/dxf')}
+          disabled={writing}
+          onClick={() => void write(async () => { const text = await dxf(); if (text) downloadText(`${prefix}_${base}.dxf`, text, 'application/dxf') })}
           className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-gradient-to-r from-red-600 to-orange-500 text-white shadow-lg shadow-red-500/20 cursor-pointer"
         >
           <Download size={13} /> Export DXF
@@ -182,10 +198,11 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
         <button
           data-testid="export-package"
           title={packageTitle}
-          onClick={() => {
-            const zip = buildPackage()
-            downloadBytes(zip.name, zip.data, 'application/zip')
-          }}
+          disabled={writing}
+          onClick={() => void write(async () => {
+            const zip = await buildPackage()
+            if (zip) downloadBytes(zip.name, zip.data, 'application/zip')
+          })}
           className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-neutral-900 text-neutral-300 hover:bg-neutral-850 cursor-pointer"
         >
           <Package size={13} /> Export package (.zip)
@@ -195,8 +212,15 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
           onClick={async () => {
             setDwgBusy(true)
             setDwg({ ok: true, message: 'Converting to DWG...' })
-            setDwg(await exportDwgFromApp(writeDxf(drawing), `${prefix}_${base}.dwg`))
-            setDwgBusy(false)
+            await new Promise((r) => setTimeout(r, 30))
+            try {
+              const text = await dxf()
+              setDwg(text ? await exportDwgFromApp(text, `${prefix}_${base}.dwg`) : null)
+            } catch (e) {
+              setDwg({ ok: false, message: `The drawing could not be exported: ${e instanceof Error ? e.message : String(e)}` })
+            } finally {
+              setDwgBusy(false)
+            }
           }}
           className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-neutral-100 text-neutral-900 hover:bg-white cursor-pointer disabled:opacity-50"
         >

@@ -6,12 +6,13 @@ import { type ServiceDisc, estimateService } from '../engine/pricing/serviceEsti
 import type { ServicePricing } from '../engine/pricing/servicePricing'
 import { downloadText, safeFileName } from '../fire/download'
 import { CostTable, CostTotals, button, card, input } from './costUi'
-import { useBuildingModel } from './useBuildingModel'
+import { useBuilding } from '../bim/useBuilding'
+import { Working } from '../components/Working'
 
 /** Cost of the fire or plumbing work, from the parts of the building model. */
 export const ServiceCostPanel: React.FC<{ disc: ServiceDisc; name: string; pricing?: ServicePricing; save: (p: ServicePricing) => void }> = ({ disc, name, pricing = {}, save }) => {
-  const data = useBuildingModel()
-  const e = useMemo(() => (data ? estimateService(data.model, disc, pricing) : null), [data, disc, pricing])
+  const { built, busy } = useBuilding('parts')
+  const e = useMemo(() => (built ? estimateService(built.model, disc, pricing) : null), [built, disc, pricing])
   const file = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState<string[]>([])
   const title = disc === 'FIRE' ? 'Fire fighting' : 'Plumbing'
@@ -31,10 +32,12 @@ export const ServiceCostPanel: React.FC<{ disc: ServiceDisc; name: string; prici
     setMessage([`${Object.keys(rates).length} rates read from ${f.name}.`, ...errors.slice(0, 8)])
   }
 
+  if (!e && busy) return <Working text="Counting the parts of the building..." />
   if (!e) return <div role="alert" className={`${card} text-xs text-red-200`}>The building model could not be made, so there are no quantities. Look at the Building Model tab for the reason.</div>
   if (e.lines.length === 0) return <div className={`${card} text-center text-neutral-400 text-xs`}>{disc === 'FIRE' ? 'Design the floor piping, the pump room or the standpipes first.' : 'Place the fixtures and shafts first.'} The price is taken from the parts of the building model.</div>
   return (
     <div className="flex flex-col gap-3" data-testid="service-cost">
+      {busy && <Working small text="Updating the quantities" />}
       <div className={`${card} flex flex-wrap gap-6 items-start`}>
         <CostTotals e={e} pricing={pricing} set={set} />
         <label className="flex items-center gap-2 text-xs text-neutral-300">Waste on pipe

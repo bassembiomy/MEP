@@ -12,7 +12,7 @@ interface Props {
   selectedZoneId: string | null;
 }
 
-export const CanvasLabels: React.FC<Props> = ({ zones, project, stageScale, visibility, selectedZoneId }) => {
+export const CanvasLabels = React.memo(function CanvasLabels({ zones, project, stageScale, visibility, selectedZoneId }: Props): React.JSX.Element {
   const levels = useProjectStore((s) => s.levels);
   const activeLevelId = useProjectStore((s) => s.activeLevelId);
   const placed = useMemo(() => {
@@ -33,4 +33,4 @@ export const CanvasLabels: React.FC<Props> = ({ zones, project, stageScale, visi
       ))}
     </Group>
   );
-};
+});

@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { useDrawing } from '../components/useDrawing'
+import { Working } from '../components/Working'
 import { allLevels, useProjectStore } from '../store/projectStore'
 import { generateHvacDrawings } from '../engine/hvacDrawing/hvacSheets'
 import { unitsOf } from '../engine/hvacDrawing/tags'
@@ -25,7 +27,7 @@ export const HvacDrawingsPanel: React.FC = () => {
   const [activeSheet, setActiveSheet] = useState(0)
   const levels = useMemo(() => allLevels(state), [state])
   const undesigned = levels.flatMap((l) => l.zones).filter((z) => unitsOf(z).length === 0)
-  const drawing = useMemo(
+  const { drawing, busy } = useDrawing(
     () =>
       levels.some((l) => l.zones.some((z) => z.points.length >= 6))
         ? generateHvacDrawings({
@@ -40,6 +42,7 @@ export const HvacDrawingsPanel: React.FC = () => {
     [project, levels]
   )
 
+  if (!drawing && busy) return <Working text="Making the drawings..." />
   if (!drawing) {
     return (
       <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-2xl text-center text-neutral-400 text-xs">
@@ -49,6 +52,7 @@ export const HvacDrawingsPanel: React.FC = () => {
   }
   return (
     <div className="flex flex-col gap-3">
+      {busy && <Working small text="Updating the drawings" />}
       {undesigned.length > 0 && (
         <div className="text-[11px] rounded-lg px-3 py-2 border border-amber-800 text-amber-200 bg-amber-950/30">
           No air system yet: {undesigned.map((z) => z.name).join(', ')}. Design them in

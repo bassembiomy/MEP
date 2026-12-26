@@ -62,7 +62,7 @@ export interface ResolveResult { settings: BimSettings; before: number; after: n
 const score = (list: readonly Clash[]): number => list.reduce((a, c) => a + (c.kind === 'hard' ? 10 : c.kind === 'access' ? 5 : 1), 0);
 
 /** Tries offsets in rounds; an offset that does not lower the number of clashes is taken back. */
-export function resolvePipes(src: BimSources, start: BimSettings, rounds = 6): ResolveResult {
+export function resolvePipes(src: BimSources, start: BimSettings, rounds = 6, progress: (done: number) => void = () => {}): ResolveResult {
   let set = start;
   let model = buildBimModel(src, set);
   let list = findClashes(model, set);
@@ -71,6 +71,7 @@ export function resolvePipes(src: BimSources, start: BimSettings, rounds = 6): R
   const had = count(start);
   const tried = new Set<string>();
   for (let round = 0; round < rounds && list.length; round++) {
+    progress(round / rounds);
     const add: { id: string; offset: PipeOffset }[] = [];
     const busy = new Set<string>();
     for (const c of [...list].sort((p, q) => q.depth - p.depth)) {
@@ -98,7 +99,7 @@ export function resolvePipes(src: BimSources, start: BimSettings, rounds = 6): R
 const permutations = (list: Band[]): Band[][] => (list.length < 2 ? [list] : list.flatMap((b, i) => permutations([...list.slice(0, i), ...list.slice(i + 1)]).map((q) => [b, ...q])));
 
 /** Tests every order of the layers and keeps the best one of each level, then clears what is left with pipe offsets. */
-export function coordinate(src: BimSources, start: BimSettings): ResolveResult {
+export function coordinate(src: BimSources, start: BimSettings, progress: (done: number) => void = () => {}): ResolveResult {
   const model = buildBimModel(src, start);
   const first = findClashes(model, start);
   const used = (['supply', 'return', 'sprinkler', 'water'] as Band[]).filter((b) => model.zones.some((z) => z.bands.some((q) => q.band === b)));
@@ -119,14 +120,19 @@ export function coordinate(src: BimSources, start: BimSettings): ResolveResult {
   };
   const now = measure(clean);
   const fitted = fits;
+  // a shared layer is taken only on levels that do not fit without it
+  const sharing = start.levels.every((l) => fitted.has(l.id)) ? [false] : [false, true];
+  const tests = sharing.length * Math.max(1, orders.length);
+  let done = 0;
   for (const l of start.levels) best.set(l.id, { s: now.get(l.id) ?? 0, order: l.order, shared: !!l.shared });
-  if ([...now.values()].some((v) => v > 0)) for (const shared of [false, true]) for (const order of orders.length ? orders : start.levels.slice(0, 1).map((l) => l.order)) {
+  if ([...now.values()].some((v) => v > 0)) for (const shared of sharing) for (const order of orders.length ? orders : start.levels.slice(0, 1).map((l) => l.order)) {
     const got = measure({ ...clean, levels: clean.levels.map((l) => ({ ...l, order, shared })) });
+    progress((0.8 * ++done) / tests);
     // sharing a layer costs offsets on site: only where the services do not fit without it and fit with it
     for (const [id, s] of got) if ((!shared || (!fitted.has(id) && fits.has(id))) && s < best.get(id)!.s - (shared ? 5 : 0.5)) best.set(id, { s, order, shared });
   }
   const levels = start.levels.map((l) => ({ ...l, order: best.get(l.id)!.order, shared: best.get(l.id)!.shared }));
-  const r = resolvePipes(src, { ...clean, levels });
+  const r = resolvePipes(src, { ...clean, levels }, 6, (d) => progress(0.8 + 0.2 * d));
   // counted as the clash list shows them
   const items = (m: BimModel, l: readonly Clash[]): number => groupClashes(m, l, {}, start.clearance).length;
   const last = buildBimModel(src, r.settings);

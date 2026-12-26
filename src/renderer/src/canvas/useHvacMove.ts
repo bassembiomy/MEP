@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type Konva from 'konva';
 import { useProjectStore, type Zone } from '../store/projectStore';
+import { beginDrag } from '../store/calmStore';
 import { type HvacPart, type MoveResult, beginMove, lockedReason, partPosition } from '../engine/hvacEdit/moveParts';
 import { mmPerPixel } from '../engine/hvacDrawing/components';
 
@@ -76,6 +77,7 @@ export function useHvacMove(stageScale: number, enabled: boolean): {
         if (p) e.target.position(p);
         return;
       }
+      beginDrag();
       setNotice(null);
       setSelected({ zoneId, part });
       run.current = { step, before: useProjectStore.getState().zones, node: e.target, changed: false };

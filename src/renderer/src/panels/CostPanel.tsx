@@ -6,7 +6,8 @@ import { PRICING_DEFAULTS, type PricingSettings, estimateSystem } from '../engin
 import { MARKET_UNITS, type MarketUnit } from '../engine/pricing/marketUnits'
 import { estimateCsv, parsePriceList, priceListCsv } from '../engine/pricing/priceCsv'
 import { CostTable, CostTotals, button, card, egp, input } from './costUi'
-import { useBuildingModel } from './useBuildingModel'
+import { useBuilding } from '../bim/useBuilding'
+import { Working } from '../components/Working'
 import { downloadText, safeFileName } from '../fire/download'
 
 const offerText = (m: MarketUnit): string =>
@@ -23,7 +24,8 @@ export const CostPanel: React.FC = () => {
   const zones = useMemo(() => all.flatMap((l) => l.zones), [all])
   const today = new Date().toISOString().slice(0, 10)
   // the model says where a unit needs a drain pump
-  const drainPumps = useBuildingModel()?.model.drainPumps
+  const { built, busy } = useBuilding('parts')
+  const drainPumps = built?.model.drainPumps
   const e = useMemo(() => estimateSystem(zones, project, today, all, drainPumps), [zones, project, today, all, drainPumps])
   const file = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState<string[]>([])
@@ -48,8 +50,10 @@ export const CostPanel: React.FC = () => {
   if (e.lines.length === 0) {
     return <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-2xl text-center text-neutral-400 text-xs">Design the rooms first. The price is taken from the designed units, ducts, air terminals and pipes.</div>
   }
+  if (!built && busy) return <Working text="Counting the parts of the building..." />
   return (
     <div className="flex flex-col gap-3" data-testid="cost-panel">
+      {busy && <Working small text="Updating the quantities" />}
       <div className={`${card} flex flex-wrap gap-6 items-start`}>
         <CostTotals e={e} pricing={pricing} set={set} />
         <div className="flex flex-col gap-2 text-xs text-neutral-300">

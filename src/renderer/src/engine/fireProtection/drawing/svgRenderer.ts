@@ -148,6 +148,19 @@ function entitySvg(e: DrawEntity, color: string): string {
   }
 }
 
+/** True when the entity has a part in the window. */
+function reaches(e: DrawEntity, x0: number, y0: number, x1: number, y1: number): boolean {
+  let b: readonly [number, number, number, number];
+  switch (e.kind) {
+    case 'line': b = [Math.min(e.x1, e.x2), Math.min(e.y1, e.y2), Math.max(e.x1, e.x2), Math.max(e.y1, e.y2)]; break;
+    case 'circle':
+    case 'arc': b = [e.cx - e.r, e.cy - e.r, e.cx + e.r, e.cy + e.r]; break;
+    case 'text': { const r = e.height * (decodeText(e.text).length + 1) * 1.2; b = [e.x - r, e.y - r, e.x + r, e.y + r]; break; }
+    default: { const q = entitiesBBox([e]); b = [q.minX, q.minY, q.maxX, q.maxY]; }
+  }
+  return b[0] <= x1 && b[2] >= x0 && b[1] <= y1 && b[3] >= y0;
+}
+
 export function renderSvg(drawing: Drawing, opts: SvgOptions = {}): string {
   const dark = opts.background === 'dark';
   const sheet = opts.sheetIndex !== undefined ? drawing.sheets[opts.sheetIndex] : undefined;
@@ -185,7 +198,12 @@ export function renderSvg(drawing: Drawing, opts: SvgOptions = {}): string {
   const layers: LayerDef[] = drawing.layers.slice();
   const names = new Set(layers.map((l) => l.name));
   // inserts are drawn as their expanded geometry (blocks are expanded on the fly: what the preview shows is what AutoCAD shows)
-  const drawn = drawing.entities.flatMap((e): DrawEntity[] => explodeEntity(e));
+  let drawn = drawing.entities.flatMap((e): DrawEntity[] => explodeEntity(e));
+  if (sheet && drawing.sheets.length > 1) {
+    // all sheets lie side by side in one drawing: only what reaches this one is written
+    const [mx, my] = [0.1 * vw, 0.1 * vh];
+    drawn = drawn.filter((e) => reaches(e, vx - mx, sheet.originY - my, vx + vw + mx, sheet.originY + vh + my));
+  }
   for (const e of drawn) {
     if (!names.has(e.layer)) {
       names.add(e.layer);

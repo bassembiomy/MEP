@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useProjectStore } from '../store/projectStore';
+import { useCalmProject } from '../store/calmStore';
 import { coverRoom } from '../engine/coverageLayout';
 import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 import { generateMasterSchedules } from '../engine/export/exportSchedules';
@@ -7,7 +7,7 @@ import { exportFullEngineeringDesignReport } from '../engine/export/exportDesign
 import { FileSpreadsheet, Download, Layers, Check } from 'lucide-react';
 
 export const AirDistributionSchedulePanel: React.FC = () => {
-  const { project, zones, selectedZoneId, updateZone } = useProjectStore();
+  const { project, zones, selectedZoneId, updateZone } = useCalmProject();
   const [activeSubTab, setActiveSubTab] = useState<'air-distribution' | 'ducts' | 'diffusers' | 'equipment' | 'outdoor-air' | 'validation' | 'decision-log'>('air-distribution');
   const [appliedToCad, setAppliedToCad] = useState<boolean>(false);
 

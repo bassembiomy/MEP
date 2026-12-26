@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useProjectStore } from '../store/projectStore';
+import { useCalmProject } from '../store/calmStore';
 import { calculateZoneLoad } from '../engine/loadCalc';
 import { generateSystemCandidates } from '../engine/systemDesigner';
 import { pixelsPerFoot } from '../engine/units';
@@ -42,7 +42,7 @@ export const OptimizerStudioPanel: React.FC = () => {
     redo,
     undoStack,
     redoStack
-  } = useProjectStore();
+  } = useCalmProject();
 
   const [deploymentFeedback, setDeploymentFeedback] = useState<{
     status: 'idle' | 'success' | 'error';

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { useProjectStore, Zone, DuctSegment } from '../store/projectStore';
+import { Zone, DuctSegment } from '../store/projectStore';
+import { useCalmProject } from '../store/calmStore';
 import { ASHRAE_SPACE_TYPES } from '../engine/knowledgeBase';
 import { calculateZoneLoad, DEFAULT_SHGC, SIDES, zoneLoadInIp } from '../engine/loadCalc';
 import { BTUH_PER_W, CFM_PER_LPS, flowUnit } from '../engine/units';
@@ -45,7 +46,7 @@ function UnitPick<T extends string>({ label, value, units, onPick }: { label: st
 export const ZonePropertiesPanel: React.FC = () => {
   const [flowIn, setFlowIn] = useState<FlowUnitId | null>(null);
   const [heatIn, setHeatIn] = useState<HeatUnitId | null>(null);
-  const { selectedZoneId, zones, updateZone, recordUndo, project, dxfEntities, loadedCatalogs } = useProjectStore();
+  const { selectedZoneId, zones, updateZone, recordUndo, project, dxfEntities, loadedCatalogs } = useCalmProject();
 
   const selectedZone = zones.find((z) => z.id === selectedZoneId);
 

@@ -2,7 +2,7 @@
 import { create } from 'zustand'
 import { type BimSettings, type BimSources, keepLinks, levelsFromProjects, setHeight } from '../engine/bim/bimLevels'
 import type { BimLevel } from '../engine/bim/bimTypes'
-import { coordinate } from '../engine/bim/resolve'
+import { JobStopped, bimJob, stopBimJob } from '../bim/bimClient'
 import { parseBimFile, serializeBimFile } from '../engine/bim/bimFile'
 import { serializeFireProject } from '../engine/fireProtection/project/projectFile'
 import { serializeHvacProject } from '../engine/hvacProject/hvacProjectFile'
@@ -24,6 +24,8 @@ interface BimState {
   dirty: boolean
   filePath: string | null
   message: { text: string; bad: boolean } | null
+  /** Part of the coordination that is done, 0 to 1; null when it does not run. */
+  coordinating: number | null
   setStep: (step: BimStep) => void
   setClash: (key: string | null) => void
   change: (v: Partial<BimSettings>) => void
@@ -33,7 +35,8 @@ interface BimState {
   copyUp: (id: string) => void
   relink: () => void
   review: (key: string, v: Partial<BimSettings['review'][string]>) => void
-  autoCoordinate: () => void
+  autoCoordinate: () => Promise<void>
+  stopCoordination: () => void
   /** Write the heights of the levels to the HVAC, fire and plumbing projects. */
   sendHeights: () => void
   save: (saveAs?: boolean) => Promise<void>
@@ -61,6 +64,7 @@ export const useBimStore = create<BimState>((set, get) => {
     dirty: false,
     filePath: null,
     message: null,
+    coordinating: null,
     setStep: (step) => set({ step }),
     setClash: (clash) => set({ clash }),
     change,
@@ -78,16 +82,30 @@ export const useBimStore = create<BimState>((set, get) => {
     },
     relink: () => change({ levels: [], offsets: {} }),
     review: (key, v) => set((s) => ({ settings: { ...s.settings, review: { ...s.settings.review, [key]: { ...(s.settings.review[key] ?? { status: 'new' }), ...v } } }, dirty: true })),
-    autoCoordinate: () => {
+    autoCoordinate: async () => {
+      if (get().coordinating !== null) return
+      const src = bimSources()
+      const settings = now()
+      const asked = get().settings
+      set({ coordinating: 0, message: null })
       try {
-        const r = coordinate(bimSources(), now())
-        change(r.settings)
+        const r = await bimJob('coordinate', { settings }, src, { key: 'coordinate', progress: (coordinating) => set({ coordinating }) })
+        const [a, b] = [bimSources(), get().settings]
+        const moved = a.fire !== src.fire || a.plumbing.design !== src.plumbing.design || a.hvac.project !== src.hvac.project || a.hvac.levels.length !== src.hvac.levels.length || a.hvac.levels.some((l, i) => l.zones !== src.hvac.levels[i].zones || l.elevation !== src.hvac.levels[i].elevation)
+        if (moved || (['levels', 'shift', 'clearance', 'offsets', 'supports'] as const).some((k) => b[k] !== asked[k])) {
+          set({ message: { bad: true, text: 'The project changed while the heights were being coordinated, so the result was not used. Press Coordinate heights again.' } })
+          return
+        }
+        change({ levels: r.settings.levels, offsets: r.settings.offsets })
         const did = [r.reordered.length ? `new layer order on ${r.reordered.length} level${r.reordered.length > 1 ? 's' : ''}` : '', r.offsets ? `${r.offsets} pipe offsets at crossings` : ''].filter(Boolean).join(', ')
         set({ message: { bad: false, text: `Clashes before: ${r.before}, after: ${r.after}. Levels without enough height before: ${r.shortBefore}, after: ${r.shortAfter}. ${did ? `Made: ${did}.` : 'Nothing better was found.'}` } })
       } catch (e) {
-        set({ message: { bad: true, text: `The model could not be coordinated: ${errText(e)}` } })
+        set({ message: e instanceof JobStopped ? { bad: false, text: 'The coordination was stopped. Nothing was changed.' } : { bad: true, text: `The model could not be coordinated: ${errText(e)}` } })
+      } finally {
+        set({ coordinating: null })
       }
     },
+    stopCoordination: () => stopBimJob('coordinate'),
     sendHeights: () => {
       const levels = now().levels
       const fire = useFireProjectStore.getState()

@@ -12,7 +12,7 @@ export const LevelsStep: React.FC<{ data: BimData }> = ({ data }) => {
   const { model: m, settings, src } = data
   const s = useBimStore()
   const [open, setOpen] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const busy = s.coordinating !== null
   const lost = unlinked(settings.levels, src)
   const used = { hvac: hvacUsed(src), fire: fireUsed(src), plumbing: plumbingUsed(src) }
   const links: { key: DiscKey; name: string; options: [string, string][] }[] = [
@@ -21,11 +21,6 @@ export const LevelsStep: React.FC<{ data: BimData }> = ({ data }) => {
     { key: 'plumbing', name: 'Plumbing floor', options: src.plumbing.design.storeys.map((q) => [String(q.index), q.label]) }
   ]
   const setLink = (l: BimLevel, key: DiscKey, v: string): void => s.setLevel(l.id, key === 'plumbing' ? { plumbing: v === '' ? -1 : Number(v) } : { [key]: v })
-  const auto = (): void => {
-    setBusy(true)
-    // let the button show its state before the long work
-    setTimeout(() => { useBimStore.getState().autoCoordinate(); setBusy(false) }, 30)
-  }
   const worst = { FAIL: 0, WARN: 1, INFO: 2 }
   const notes = [...m.notes].sort((a, b) => worst[a.status] - worst[b.status])
   return (
@@ -33,7 +28,8 @@ export const LevelsStep: React.FC<{ data: BimData }> = ({ data }) => {
       <section className={`${card} 2xl:col-span-3 min-w-0 flex flex-col gap-3`}>
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-bold text-neutral-200 mr-auto">Heights of the building</h2>
-          <button className={btn} data-testid="bim-auto" disabled={busy} onClick={auto} title="Tries the order of the layers on every level and steps small pipes around each other"><Wand2 size={14} /> {busy ? 'Coordinating...' : 'Coordinate heights'}</button>
+          <button className={btn} data-testid="bim-auto" disabled={busy} onClick={() => void s.autoCoordinate()} title="Tries the order of the layers on every level and steps small pipes around each other"><Wand2 size={14} /> {busy ? `Coordinating ${Math.round(s.coordinating! * 100)} %` : 'Coordinate heights'}</button>
+          {busy && <button className={btn} data-testid="bim-auto-stop" onClick={s.stopCoordination}>Stop</button>}
           <button className={btn} onClick={s.relink} title="Read the levels from the projects again"><RefreshCw size={14} /> Levels from projects</button>
           <button className={btn} data-testid="bim-send" onClick={() => window.confirm('Write these heights to the HVAC, fire and plumbing projects? They are designed again with them.') && s.sendHeights()}><Send size={14} /> Send heights to projects</button>
         </div>

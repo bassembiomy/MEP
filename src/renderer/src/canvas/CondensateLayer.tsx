@@ -1,12 +1,13 @@
 /** Condensate drains on the HVAC canvas, with the riser as a handle to drag. */
 import React, { useMemo, useState } from 'react';
 import { Circle, Group, Line, Text } from 'react-konva';
+import { useCalmProject } from '../store/calmStore';
 import { useProjectStore, allLevels } from '../store/projectStore';
 import { designCondensate } from '../engine/hvacCondensate';
 
 const COLOR = '#22c55e';
 export function CondensateLayer({ stageScale, canMove }: { stageScale: number; canMove: boolean }): React.JSX.Element | null {
-  const { zones, levels, activeLevelId, project } = useProjectStore();
+  const { zones, levels, activeLevelId, project } = useCalmProject();
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const design = useMemo(
     () => designCondensate(allLevels({ ...useProjectStore.getState(), zones, levels, activeLevelId }), drag ? { ...project, condensateRiser: drag } : project),

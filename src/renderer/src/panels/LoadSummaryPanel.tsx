@@ -1,21 +1,23 @@
 import React from 'react';
-import { allLevels, useProjectStore } from '../store/projectStore';
-import { calculateZoneLoad } from '../engine/loadCalc';
+import { allLevels } from '../store/projectStore';
+import { useCalmProject } from '../store/calmStore';
+import { loadOfZone } from '../store/zoneCache';
 import { Table } from 'lucide-react';
 
 export const LoadSummaryPanel: React.FC = () => {
-  const state = useProjectStore();
+  const state = useCalmProject();
   const { project } = state;
   const levels = allLevels(state);
   // the whole building; with several levels a room is named with its level
-  const zones = levels.flatMap((l) => l.zones.map((z) => (levels.length > 1 ? { ...z, name: `${l.name} - ${z.name}` } : z)));
+  const zones = levels.flatMap((l) => l.zones);
+  const levelOf = new Map(levels.length > 1 ? levels.flatMap((l) => l.zones.map((z) => [z, l.name] as const)) : []);
 
   const isImperial = project.units === 'imperial';
 
   // Calculate totals
   const totals = zones.reduce(
     (acc, z) => {
-      const load = calculateZoneLoad(z, project);
+      const load = loadOfZone(z, project);
       return {
         area: acc.area + load.area,
         sensible: acc.sensible + load.sensibleLoad,
@@ -64,10 +66,10 @@ export const LoadSummaryPanel: React.FC = () => {
           </thead>
           <tbody className="divide-y divide-neutral-850 text-neutral-300 font-mono">
             {zones.map((z) => {
-              const load = calculateZoneLoad(z, project);
+              const load = loadOfZone(z, project);
               return (
                 <tr key={z.id} className="hover:bg-neutral-950/40 transition-colors">
-                  <td className="py-3 font-sans font-medium text-neutral-200">{z.name}</td>
+                  <td className="py-3 font-sans font-medium text-neutral-200">{levelOf.has(z) ? `${levelOf.get(z)} - ${z.name}` : z.name}</td>
                   <td className="py-3 font-sans text-neutral-400 capitalize">{z.spaceTypeId.replace('-', ' ')}</td>
                   <td className="py-3 text-right">{load.area.toLocaleString()}</td>
                   <td className="py-3 text-right">{load.occupants}</td>
@@ -86,7 +88,7 @@ export const LoadSummaryPanel: React.FC = () => {
               <td className="py-3 font-sans">Total Schedule</td>
               <td className="py-3 font-sans"></td>
               <td className="py-3 text-right">{totals.area.toLocaleString()}</td>
-              <td className="py-3 text-right">{zones.reduce((sum, z) => sum + calculateZoneLoad(z, project).occupants, 0)}</td>
+              <td className="py-3 text-right">{zones.reduce((sum, z) => sum + loadOfZone(z, project).occupants, 0)}</td>
               <td className="py-3 text-right text-neutral-300">
                 {totals.totalLoad.toLocaleString()} {isImperial ? 'Btu/h' : 'W'}
               </td>

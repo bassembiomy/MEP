@@ -5,11 +5,12 @@ import { coverRoom } from '../engine/coverageLayout';
 import { outdoorUnitsOutside } from '../engine/hvacDrawing/components';
 import { catalogOf } from '../engine/hvacDrawing/hvacData';
 import { FT2_PER_M2, FT_PER_M } from '../engine/units';
-import { useProjectStore, type Zone } from '../store/projectStore';
+import { type Zone } from '../store/projectStore';
+import { useCalmProject } from '../store/calmStore';
 
 /** How much of the floor of the room the air reaches, and a button that sets the devices out again to reach all of it. */
 export const CoverageCard: React.FC<{ zone: Zone; onReach: (ft: number | undefined) => void }> = ({ zone, onReach }) => {
-  const { project, zones, recordUndo, restoreZones } = useProjectStore();
+  const { project, zones, recordUndo, restoreZones } = useCalmProject();
   const cover = useMemo(() => coverageOf(zone, project), [zone, project]);
   if (!cover) return null;
   const metric = project.units === 'metric';

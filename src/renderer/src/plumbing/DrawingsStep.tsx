@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react'
+import React, { useState } from 'react'
+import { useDrawing } from '../components/useDrawing'
+import { Working } from '../components/Working'
 import { makeZip } from '../engine/fireProtection/export/zipWriter'
 import { buildPlumbingPackage } from '../engine/plumbing/drawing/plPackage'
 import { generatePlumbingDrawings } from '../engine/plumbing/drawing/plSheets'
@@ -11,7 +13,8 @@ export const DrawingsStep: React.FC = () => {
   const project = usePlumbingStore((s) => s.project)
   const design = usePlumbingStore((s) => s.design)
   const [activeSheet, setActiveSheet] = useState(0)
-  const drawing = useMemo(() => (design.water.totalUnits > 0 ? generatePlumbingDrawings(project, design) : null), [project, design])
+  const { drawing, busy } = useDrawing(() => (design.water.totalUnits > 0 ? generatePlumbingDrawings(project, design) : null), [project, design])
+  if (!drawing && busy) return <Working text="Making the drawings..." />
   if (!drawing) return <div className={`${card} text-sm text-neutral-400 text-center`}>Enter fixtures as numbers in Project data, or place them on the plans.</div>
   const fails = design.checks.filter((c) => c.status === 'FAIL')
   return (

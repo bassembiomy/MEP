@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Camera, ExternalLink } from 'lucide-react'
 import type { ClashStatus } from '../engine/bim/bimLevels'
-import { type BimElement, type SystemId, SYSTEMS, boundsOf } from '../engine/bim/bimTypes'
+import { type BimElement, type BimModel, type SystemId, SYSTEMS, boundsOf } from '../engine/bim/bimTypes'
 import type { ClashGroup } from '../engine/bim/clash'
+import type { ModelGeometry } from '../engine/bim/modelGeometry'
+import { Working } from '../components/Working'
+import { JobStopped, bimJob } from './bimClient'
 import { safeFileName } from '../fire/download'
 import { btn, card, input } from '../plumbing/plUi'
 import { useBimStore } from '../store/bimStore'
@@ -14,9 +17,29 @@ const VIEWS: [ViewName, string][] = [['3d', '3D'], ['top', 'Top'], ['south', 'So
 const STATUS: [ClashStatus, string][] = [['new', 'New'], ['active', 'Active'], ['reviewed', 'Reviewed'], ['approved', 'Accepted'], ['resolved', 'Resolved']]
 const KIND = { hard: 'Overlap', clearance: 'Too close', access: 'Service access' }
 
+interface Shown { model: BimModel; solids: ModelGeometry }
+/** Solids of the last model, so that a change of step shows the 3D view at once. */
+let last: Shown | null = null
+function useGeometry({ model, settings, src, busy }: BimData): { geometry: Shown | null; failed: string | null } {
+  const [shown, setShown] = useState(last)
+  const [failed, setFailed] = useState<string | null>(null)
+  useEffect(() => {
+    if (busy || last?.model === model) return
+    let live = true
+    bimJob('geometry', { settings }, src, { key: 'geometry' })
+      .then((solids) => { last = { model, solids }; if (live) { setShown(last); setFailed(null) } })
+      .catch((e: Error) => live && !(e instanceof JobStopped) && setFailed(e.message))
+    return () => { live = false }
+    // the settings and projects belong to this model as long as it is not busy
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, busy])
+  return { geometry: shown, failed }
+}
+
 export const ModelStep: React.FC<{ data: BimData; clashMode: boolean }> = ({ data, clashMode }) => {
   const { model, clashes } = data
   const view = useRef<ModelViewHandle>(null)
+  const { geometry, failed } = useGeometry(data)
   const [hidden, setHidden] = useState<ReadonlySet<SystemId>>(new Set())
   const [level, setLevel] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
@@ -25,7 +48,7 @@ export const ModelStep: React.FC<{ data: BimData; clashMode: boolean }> = ({ dat
   const systems = useMemo(() => [...new Set(model.elements.map((e) => e.system))], [model])
   const selected = useMemo(() => model.elements.find((e) => e.id === picked) ?? null, [model, picked])
   const pair = useMemo(() => (clash ? { a: clash.a, b: clash.b } : null), [clash])
-  useEffect(() => { if (clash) view.current?.zoomTo(clash.at, 1.6) }, [clash?.key]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (clash) view.current?.zoomTo(clash.at, 1.6) }, [clash?.key, !geometry]) // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = (s: SystemId): void => setHidden((h) => { const n = new Set(h); if (!n.delete(s)) n.add(s); return n })
   const only = (s: SystemId): void => setHidden((h) => (h.size === systems.length - 1 && !h.has(s) ? new Set() : new Set(systems.filter((q) => q !== s))))
   const save = (): void => {
@@ -37,7 +60,9 @@ export const ModelStep: React.FC<{ data: BimData; clashMode: boolean }> = ({ dat
   return (
     <div className="flex-1 grid grid-cols-1 xl:grid-cols-4 gap-4 min-h-0">
       <div className="xl:col-span-3 relative rounded-2xl overflow-hidden border border-neutral-800 min-h-[60vh] xl:min-h-[calc(100vh-220px)]">
-        <ModelView ref={view} model={model} hidden={hidden} level={level} selected={clashMode ? null : selected} clash={pair} onSelect={(e) => setPicked(e?.id ?? null)} />
+        {failed ? <div role="alert" className="p-6 text-sm text-red-200">The 3D view could not be made: {failed}</div>
+          : !geometry ? <Working text="Making the 3D view..." />
+          : <ModelView ref={view} model={geometry.model} geometry={geometry.solids} hidden={hidden} level={level} selected={clashMode ? null : selected} clash={pair} onSelect={(e) => setPicked(e?.id ?? null)} />}
         <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
           {VIEWS.map(([v, t]) => <button key={v} className={btn} data-testid={`bim-look-${v}`} onClick={() => view.current?.look(v)}>{t}</button>)}
           <select aria-label="Level" className={input} value={level ?? ''} onChange={(e) => setLevel(e.target.value || null)}><option value="">All levels</option>{[...model.levels].reverse().map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
@@ -89,6 +114,9 @@ const ClashList: React.FC<{ list: ClashGroup[]; model: BimData['model']; active:
   const review = useBimStore((s) => s.review)
   const [filter, setFilter] = useState<'open' | 'all'>('open')
   const shown = list.filter((c) => filter === 'all' || (c.status !== 'approved' && c.status !== 'resolved') || c === active)
+  // thousands of rows would make every click slow: more are added on demand
+  const [rows, setRows] = useState(100)
+  const part = shown.slice(0, Math.max(rows, active ? shown.indexOf(active) + 1 : 0))
   const name = new Map(model.levels.map((l) => [l.id, l.name]))
   return (
     <section className={`${card} flex flex-col gap-2 min-h-0 xl:max-h-[calc(100vh-220px)]`}>
@@ -97,7 +125,7 @@ const ClashList: React.FC<{ list: ClashGroup[]; model: BimData['model']; active:
       </div>
       {!list.length && <p className="text-xs text-neutral-400">Every service keeps the free gap to the others, the columns and the slabs.</p>}
       <ul className="flex flex-col gap-1.5 overflow-y-auto min-h-0">
-        {shown.map((c) => (
+        {part.map((c) => (
           <li key={c.key} className={`rounded-lg border text-xs ${c === active ? 'border-violet-600 bg-violet-950/40' : 'border-neutral-800 bg-neutral-950/40'}`}>
             <button data-testid="bim-clash" aria-expanded={c === active} className="w-full text-left px-3 py-2 cursor-pointer" onClick={() => onPick(c === active ? null : c.key)}>
               <span className="flex items-center gap-2"><b className="text-neutral-200">{c.tag}</b><span className={c.kind === 'hard' ? 'text-red-300' : 'text-amber-300'}>{KIND[c.kind]} {Math.round(c.depth * 1000)} mm</span><span className="ml-auto text-neutral-400">{STATUS.find((q) => q[0] === c.status)![1]}</span></span>
@@ -113,6 +141,7 @@ const ClashList: React.FC<{ list: ClashGroup[]; model: BimData['model']; active:
             )}
           </li>
         ))}
+        {part.length < shown.length && <li><button className={`${btn} w-full justify-center`} onClick={() => setRows(part.length + 200)}>Show more ({shown.length - part.length} left)</button></li>}
       </ul>
     </section>
   )
