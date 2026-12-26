@@ -6,6 +6,7 @@ import { bimSources, effectiveSettings, useBimStore } from '../../store/bimStore
 import { useFireProjectStore } from '../../store/fireProjectStore';
 import { usePlumbingStore } from '../../store/plumbingStore';
 import { useProjectStore } from '../../store/projectStore';
+import { boundsOf } from '../bim/bimTypes';
 import { buildBimModel, placer } from '../bim/buildModel';
 import { parseBimFile, serializeBimFile } from '../bim/bimFile';
 import { planFromFile, planOf } from '../building/floorPlan';
@@ -59,6 +60,32 @@ const world = [at.hvac(g.hvac!).at(8 * px, 6 * px), at.fire(g.fire!).at(8 * k, -
 for (const w of world) assert(close(w[0], world[0][0]) && close(w[1], world[0][1]), `same place in the model: ${world.map((q) => q.map((v) => v.toFixed(2)).join()).join(' | ')}`);
 const model = buildBimModel(src, set);
 assert([...new Set(model.elements.filter((e) => e.disc !== 'BUILDING' && e.system !== 'STORM').map((e) => e.levelId))].join() === g.id, 'HVAC and plumbing parts stand on one level');
+
+// sprinklers and their pipes stand on the same floor, inside the same room as the ducts
+{
+  const id = g.fire!;
+  fire.getState().addSystem(id, { kind: 'sprinkler' } as never);
+  // the room of 8 x 6 m in the corner of the plan, in the units of the fire drawing
+  const room = fire.getState().addRoom(id, { polygon: [0, 0, 8 * k, 0, 8 * k, -6 * k, 0, -6 * k], name: 'Office', roomTypeId: 'office' });
+  fire.getState().addStairArea(id, { polygon: [10 * k, 0, 13 * k, 0, 13 * k, -5 * k, 10 * k, -5 * k], tag: 'ST-1' });
+  assert(!!room, `fire room: ${fire.getState().lastError}`);
+  fire.getState().setFloorFinished(id, true);
+  assert(fire.getState().project.levels[0].status === 'finished', `floor finished: ${fire.getState().lastError} ${JSON.stringify(fire.getState().project.levels[0].rooms.map((r) => [r.protection, r.sprinklers.length, r.systemId]))}`);
+  const now = bimSources();
+  const m = buildBimModel(now, effectiveSettings(useBimStore.getState().settings, now));
+  const parts = m.elements.filter((e) => e.system === 'SPRINKLER');
+  const heads = parts.filter((e) => /sprinkler|head/i.test(e.family) && e.cat !== 'pipe');
+  const pipes = parts.filter((e) => e.cat === 'pipe');
+  assert(heads.length > 0, `sprinklers in the model: ${parts.length}, ${[...new Set(parts.map((e) => e.cat + ' ' + e.family))].join('; ')}`);
+  assert(parts.every((e) => e.levelId === g.id), 'on the floor of the ducts');
+  const box = (list: typeof parts): number[] => list.map((e) => boundsOf(e.parts)).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2]), Math.max(a[3], b[3]), Math.max(a[4], b[4]), Math.max(a[5], b[5])]);
+  const [h, d] = [box(heads), box(m.elements.filter((e) => e.system === 'SUPPLY'))];
+  // plan corner at 0,0, y up in the model
+  for (const [what, b] of [['sprinklers', h], ['ducts', d]] as const) assert(b[0] > -0.1 && b[3] < 8.1 && b[4] < 0.1 && b[1] > -6.1, `${what} inside the room: ${b.map((v) => v.toFixed(2)).join()}`);
+  assert(h[2] > 2 && h[5] < 3.5, `under the slab of the floor: ${h[2]} to ${h[5]}`);
+  fire.getState().setFloorFinished(id, false);
+  console.log(`fire on the shared floor: ${heads.length} sprinklers, ${pipes.length} pipes`);
+}
 
 // --- names, new floors and heights go everywhere
 renameFloor(g.id, 'Lobby');
