@@ -155,10 +155,10 @@ export class PlacedParts {
     for (const e of parts) this.grid.add(e, true, false);
   }
   add(parts: readonly BimElement[]): void { for (const e of parts) this.grid.add(e, true, false); }
-  /** Number of pairs that clash with a part of `set`; `own`: pairs within the set count too. */
-  count(set: readonly BimElement[], own: boolean): number {
+  /** Number of pairs that clash with a part of `set`; `own`: pairs within the set count too. `limit`: stop there, the set is no better. */
+  count(set: readonly BimElement[], own: boolean, limit = Infinity): number {
     this.grid.best.clear();
-    for (const e of set) this.grid.add(e, false);
+    for (const e of set) { this.grid.add(e, false); if (this.grid.best.size >= limit) return limit; }
     if (own) {
       const inner = new ClashGrid(this.clearance, 0.01);
       for (const e of set) inner.add(e);

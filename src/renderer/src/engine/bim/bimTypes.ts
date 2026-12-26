@@ -2,6 +2,7 @@
  * Building model of the three disciplines. Metres: x to the right and y up on the plan, z up from the project zero.
  * Every element comes from a parametric family with real sizes and names the document its sizes come from.
  */
+import type { ChwRoute } from './bimLevels';
 export type V2 = [number, number];
 export type V3 = [number, number, number];
 
@@ -100,6 +101,8 @@ export interface BimModel {
   notes: ModelNote[];
   /** Condensate drain pumps on each HVAC level. */
   drainPumps: Record<string, number>;
+  /** Chosen routes of the chilled water pipes, by HVAC level. */
+  routes: Record<string, ChwRoute>;
   /** Extinguishers of the calculation while no level shows them on its plan: they are not elements yet. */
   unplacedExtinguishers: { unitId: string; qty: number }[];
 }

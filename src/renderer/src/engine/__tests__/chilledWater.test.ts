@@ -7,6 +7,9 @@ import { generateHvacDrawings } from '../hvacDrawing/hvacSheets';
 import { evaluate, hvacCalcReport, hvacWorkbook } from '../report/hvacReport';
 import { estimateSystem } from '../pricing/estimate';
 import { newGarage, newStair } from '../smoke/smokeControl';
+import { box, boundsOf, type BimElement } from '../bim/bimTypes';
+import { freePlace } from '../bim/fromPlant';
+import { buildPipes, withOffsets } from '../bim/pipeFamilies';
 import { textCollisions } from './textCollisions';
 import type { ProjectMetadata, Zone } from '../../store/projectStore';
 
@@ -79,9 +82,23 @@ const quotes = Object.fromEntries(e.plant.map((q) => [q.key, 1000]));
 const priced = estimateSystem(zones, { ...withFans, pricing: { quotes } } as ProjectMetadata, '2026-01-01', floors);
 near(priced.direct.mid - e.direct.mid, e.plant.reduce((a, q) => a + q.qty * 1000, 0), 1e-9, 'quotations are in the total');
 near(e.lines.filter((l) => /^chw\d/.test(l.key)).reduce((a, l) => a + l.qty, 0), d.lengths.reduce((a, q) => a + q.m, 0) * 1.1, 0.1, 'pipe metres with waste');
-console.log('chilled water: all checks passed');
+
 
 // a chilled water unit has no condensing unit, even when the room kept the place of one
 const kept = [{ ...floors[0], zones: floors[0].zones.map((z) => ({ ...z, outdoorUnitPos: { x: 100, y: -60 } })) }];
-const refrigerant = (levels: typeof kept): number => generateHvacDrawings({ project, levels }, '2026-01-01').entities.filter((q) => q.layer === 'M-REFG-PIPE').length;
+const refrigerant = (levels: typeof floors): number => generateHvacDrawings({ project, levels }, '2026-01-01').entities.filter((q) => q.layer === 'M-REFG-PIPE').length;
 assert(refrigerant(kept) === refrigerant([floors[0]]), 'no refrigerant pipe to a fan coil');
+
+// a pipe steps to its left on the plan, and comes back
+const straight = { id: 'x', a: [0, 0, 3] as [number, number, number], b: [6, 0, 3] as [number, number, number], od: 0.06, nominalIn: 2, label: 'DN 50' };
+const bent = withOffsets({ 'T-x': [{ from: 2, to: 4, dz: 0, side: 0.3 }] }, () => buildPipes([straight], { prefix: 'T-', disc: 'HVAC', system: 'CHILLED-WATER', levelId: 'l', material: 'steel', nets: [] }));
+const all = boundsOf(bent.flatMap((q) => q.parts));
+assert(Math.abs(all[4] - 0.33) < 0.02 && all[1] > -0.06 && all[5] < 3.06 && Math.abs(all[3] - 6) < 0.05, `side step ${all.map((v) => v.toFixed(2)).join()}`);
+
+// equipment without a place of its own goes beside what stands there; a place set by the user stays
+const part = (id: string, x: number): BimElement => ({ id, disc: 'HVAC', system: 'HVAC-EQUIPMENT', cat: 'outdoor-unit', family: '', type: '', levelId: 'l', nets: [id], ref: '', parts: [box(x, 0, 2, 2, 0, 2)] });
+const make = (x: number, y: number): BimElement[] => { const q = part('chiller', x); return [{ ...q, parts: [box(x, y, 2, 2, 0, 2)] }]; };
+const free = freePlace(make, [part('tank', 0.5)], null, false);
+assert(Math.hypot(...free.moved) > 1 && Math.hypot(...free.moved) < 4, `moved ${free.moved.join()}`);
+assert(freePlace(make, [part('tank', 0.5)], null, true).moved.join() === '0,0', 'the place of the user stays');
+console.log('chilled water: all checks passed');

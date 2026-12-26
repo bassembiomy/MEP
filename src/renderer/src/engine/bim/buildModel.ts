@@ -11,7 +11,7 @@ import { type Band, type BimElement, type BimLevel, type BimModel, type LevelZon
 import { boxOf, planElements, type Line } from './fromPlans';
 import { designCondensate } from '../hvacCondensate';
 import { designChilledWater } from '../chilledWater/chwDesign';
-import { chwDepth, chwLevelElements, chwPlantElements, smokeElements } from './fromPlant';
+import { freePlace, chwDepth, chwLevelElements, chwPlantElements, smokeElements } from './fromPlant';
 import { fToC } from '../units';
 import { type ToWorld, ductsCross, hvacDepths, hvacElements, unitHeight } from './fromHvac';
 import { fireDepth, fireElements } from './fromFire';
@@ -58,9 +58,9 @@ function fireResult(s: BimSources): FireDesignResult | null {
   return r;
 }
 
-export const buildBimModel = (s: BimSources, set: BimSettings): BimModel => withOffsets(set.offsets, () => build(s, set));
+export const buildBimModel = (s: BimSources, set: BimSettings, /** Without the search for free routes and places of the plant, to compare many arrangements. */ quick = false): BimModel => withOffsets(set.offsets, () => build(s, set, quick));
 
-function build(s: BimSources, set: BimSettings): BimModel {
+function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
   const place = placer(s, set.shift);
   const levels = [...set.levels].sort((a, b) => a.elev - b.elev);
   const notes: ModelNote[] = [];
@@ -99,8 +99,9 @@ function build(s: BimSources, set: BimSettings): BimModel {
   const wanted = s.fire.levels.some((l) => l.systems.some((q) => q.kind === 'extinguishers'));
   const unplacedExtinguishers = fireUsed(s) && wanted && !placed ? (fireResult(s)?.extinguishers?.totals ?? []).map(({ unitId, qty }) => ({ unitId, qty })) : [];
   if (unplacedExtinguishers.length) notes.push({ status: 'WARN', text: `${unplacedExtinguishers.reduce((a, q) => a + q.qty, 0)} extinguishers are calculated and not on the plans yet. Place them in the Fire tab, Extinguishers.` });
+  const routes: BimModel['routes'] = {};
   const chwAt = new Map<string, number>();
-  const hvacFloors: { level: BimSources['hvac']['levels'][number]; floor: { elev: number; id: string; slabTop: number }; soffit: number; at: ToWorld }[] = [];
+  const hvacFloors: { level: BimSources['hvac']['levels'][number]; floor: { elev: number; id: string; slabTop: number }; zones: LevelZones; soffit: number; at: ToWorld }[] = [];
   let cdsFoot: number | null = null;
   const drainPumps: Record<string, number> = {};
   levels.forEach((l, i) => {
@@ -125,9 +126,7 @@ function build(s: BimSources, set: BimSettings): BimModel {
       const top = i === levels.length - 1 || (levels[i + 1].ceiling === null && levels[i + 1].beam === 0 && !hv(levels[i + 1])?.zones.length);
       elements.push(...hvacElements(h, s.hvac.levels, s.hvac.project, at, zones[i], { elev: l.elev, id: l.id, top, slabTop: l.elev + l.height }, notes, cds ? { design: cds, below: cdsFoot, done: (z, pumps) => { cdsFoot = z; drainPumps[h.id] = pumps; } } : undefined));
       const floor = { elev: l.elev, id: l.id, slabTop: l.elev + l.height };
-      if (h.zones.length) hvacFloors.push({ level: h, floor, soffit: zones[i].soffit, at });
-      const pipes = chw ? chwLevelElements(h, chw, elements.filter((e) => e.levelId === l.id), floor, zones[i], at) : null;
-      if (pipes) { elements.push(...pipes.parts); chwAt.set(h.id, pipes.z); }
+      if (h.zones.length) hvacFloors.push({ level: h, floor, zones: zones[i], soffit: zones[i].soffit, at });
       for (const z of h.zones) {
         const cover = coverageOf(z, s.hvac.project);
         if (cover && cover.ratio < COVERAGE_TARGET) notes.push({ status: 'WARN', text: `${z.name}: the air reaches ${Math.round(cover.ratio * 100)} % of the floor. Use Cover the whole room in the HVAC tab.` });
@@ -144,17 +143,34 @@ function build(s: BimSources, set: BimSettings): BimModel {
     }
     if (pl && plUsed && Math.abs(st[l.plumbing!].z - l.elev) > 0.01) notes.push({ status: 'WARN', text: `${l.name} is at ${l.elev.toFixed(2)} m here and at ${st[l.plumbing!].z.toFixed(2)} m in the plumbing project.` });
   });
-  if (hvacFloors.length) {
-    const [low, top] = [hvacFloors[0], hvacFloors[hvacFloors.length - 1]];
-    const garage = levels.findIndex((l) => /garage|parking|basement|جراج/i.test(l.name));
-    if (chw && chwAt.size) elements.push(...chwPlantElements(chw, s.hvac.project, s.hvac.levels, chwAt, top.at, top.floor, low.floor));
-    elements.push(...smokeElements(s.hvac.project, hvacFloors, top.at, s.hvac.project.units === 'metric' ? s.hvac.project.outdoorDb : fToC(s.hvac.project.outdoorDb), garage >= 0 ? { floor: { elev: levels[garage].elev, id: levels[garage].id, slabTop: levels[garage].elev + levels[garage].height }, soffit: zones[garage].soffit } : undefined));
-  }
   if (fireUsed(s)) elements.push(...fireElements(s.fire, fireResult(s), levels.flatMap((level, i) => (level.fire && fireLevel(level) ? [{ level, zones: zones[i], ...((): { at: ToWorld; mpu: number } => { const q = place.fire(level.fire); return { at: q.at, mpu: 1 }; })() }] : []))));
   if (plUsed) {
     const list = levels.flatMap((level, i) => (level.plumbing !== null && st[level.plumbing] ? [{ level, zones: zones[i], at: place.plumbing(st[level.plumbing].levelId).at, below: i ? { level: levels[i - 1], zones: zones[i - 1] } : null, index: level.plumbing }] : []));
     elements.push(...plumbingElements(s.plumbing.project, s.plumbing.design, list, notes));
     if (list.length < st.length) notes.push({ status: 'WARN', text: `${st.length - list.length} plumbing storeys have no level in the building model. Take the levels from the projects again.` });
+  }
+  // the plant, its pipes and the fans go in last: they take the free places
+  if (hvacFloors.length) {
+    const [low, top] = [hvacFloors[0], hvacFloors[hvacFloors.length - 1]];
+    const garage = levels.findIndex((l) => /garage|parking|basement|جراج/i.test(l.name));
+    const pts = rooms.filter((r) => r.levelId === top.floor.id).flatMap((r) => r.pts);
+    const plan = { x0: Math.min(...pts.map((q) => q[0])), y0: Math.min(...pts.map((q) => q[1])), x1: Math.max(...pts.map((q) => q[0])), y1: Math.max(...pts.map((q) => q[1])) };
+    const say = (what: string, [x, y]: V2): void => { if (x || y) notes.push({ status: 'INFO', text: `${what} moved ${Math.hypot(x, y).toFixed(1)} m from the automatic place to stay clear of other services. Drag the mark on the HVAC plan to choose the place.` }); };
+    if (chw) for (const f of hvacFloors) {
+      const near = elements.filter((e) => { const b = boundsOf(e.parts); return b[5] > f.floor.elev && b[2] < f.floor.slabTop; });
+      const pipes = chwLevelElements(f.level, chw, near, f.floor, f.zones, f.at, quick, Object.keys(set.offsets).length ? set.routes?.[f.level.id] : undefined);
+      if (pipes) { elements.push(...pipes.parts); chwAt.set(f.level.id, pipes.route.z); routes[f.level.id] = pipes.route; }
+    }
+    if (chw && chwAt.size) {
+      const q = freePlace((x, y) => chwPlantElements(chw, s.hvac.project, s.hvac.levels, chwAt, top.at, top.floor, low.floor, [x, y]), elements, chw.settings.place === 'roof' ? plan : null, quick || !!s.hvac.project.chilledWater?.plant);
+      elements.push(...q.parts);
+      say('The chiller plant was', q.moved);
+    }
+    for (const fan of smokeElements(s.hvac.project, hvacFloors, top.at, s.hvac.project.units === 'metric' ? s.hvac.project.outdoorDb : fToC(s.hvac.project.outdoorDb), garage >= 0 ? { floor: { elev: levels[garage].elev, id: levels[garage].id, slabTop: levels[garage].elev + levels[garage].height }, soffit: zones[garage].soffit } : undefined)) {
+      const q = freePlace(fan.make, elements, fan.garage ? plan : null, quick || fan.fixed);
+      elements.push(...q.parts);
+      say(`${fan.name} ${fan.garage ? 'were' : 'was'}`, q.moved);
+    }
   }
   if (!elements.some((e) => e.disc !== 'BUILDING')) notes.push({ status: 'WARN', text: 'Nothing is designed yet. Design at least one system in the HVAC, Fire or Plumbing tab.' });
   let list = set.supports ? elements : elements.filter((e) => e.cat !== 'support');
@@ -183,7 +199,7 @@ function build(s: BimSources, set: BimSettings): BimModel {
   // ids are the keys of reviews, offsets and IFC objects
   const ids = new Set<string>();
   for (const e of list) { let id = e.id; for (let k = 2; ids.has(id); k++) id = `${e.id}#${k}`; e.id = id; ids.add(id); }
-  return { name: s.hvac.project.name || s.fire.info.name || s.plumbing.project.name || 'Project', levels, zones, elements: list, openings: openingsOf(list, walls, levels), rooms, notes, drainPumps, unplacedExtinguishers };
+  return { name: s.hvac.project.name || s.fire.info.name || s.plumbing.project.name || 'Project', levels, zones, elements: list, openings: openingsOf(list, walls, levels), rooms, notes, drainPumps, routes, unplacedExtinguishers };
 }
 
 /** Builder's work: holes where pipes and ducts pass walls and slabs, 50 mm larger all round. */

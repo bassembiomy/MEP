@@ -21,10 +21,15 @@ export interface BimSettings {
   supports: boolean;
   /** Offsets of pipes at crossings, by pipe id: from and to along the pipe, m, and the change of height, m. */
   offsets: Record<string, PipeOffset[]>;
+  /** Route of the chilled water pipes that the offsets belong to, by HVAC level. */
+  routes?: Record<string, ChwRoute>;
   /** Decisions of the coordinator by clash key. */
   review: Record<string, { status: ClashStatus; note?: string }>;
 }
-export interface PipeOffset { from: number; to: number; dz: number }
+/** `z`: supply pipe, m. `dx`, `dy`: step to the side of all pipes on one vertical or horizontal line of the plan, m, by its place on the plan. `turn`: the connection of a unit runs along y first. */
+export interface ChwRoute { z: number; dx: Record<string, number>; dy: Record<string, number>; turn: boolean }
+/** `side`: step to the left of the pipe direction on the plan, m. */
+export interface PipeOffset { from: number; to: number; dz: number; side?: number }
 export type ClashStatus = 'new' | 'active' | 'reviewed' | 'approved' | 'resolved';
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;

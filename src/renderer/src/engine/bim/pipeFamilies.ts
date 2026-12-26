@@ -43,7 +43,7 @@ export interface PipeOptions {
   soffit?: number;
 }
 
-let offsets: Record<string, readonly { from: number; to: number; dz: number }[]> = {};
+let offsets: Record<string, readonly { from: number; to: number; dz: number; side?: number }[]> = {};
 /** Pipes built inside `fn` step up or down where the coordinator asked for it. */
 export function withOffsets<T>(map: typeof offsets, fn: () => T): T {
   const old = offsets;
@@ -63,7 +63,8 @@ function stepped(e: PipeEdge, prefix: string): PipeEdge[] {
     const [s, t] = [Math.max(end, o.from), Math.min(l - 0.05, o.to)];
     if (t - s < 0.05) continue;
     const [p, q] = [lerp(e.a, e.b, s / l), lerp(e.a, e.b, t / l)];
-    pts.push(p, [p[0], p[1], p[2] + o.dz], [q[0], q[1], q[2] + o.dz], q);
+    const [x, y] = [(-(e.b[1] - e.a[1]) / l) * (o.side ?? 0), ((e.b[0] - e.a[0]) / l) * (o.side ?? 0)];
+    pts.push(p, [p[0] + x, p[1] + y, p[2] + o.dz], [q[0] + x, q[1] + y, q[2] + o.dz], q);
     end = t + 0.05;
   }
   pts.push(e.b);

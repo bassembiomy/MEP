@@ -9,7 +9,7 @@ const MOVABLE: SystemId[] = ['REFRIGERANT', 'COLD-WATER', 'HOT-WATER', 'SPRINKLE
 const PRIORITY: Partial<Record<SystemId, number>> = { REFRIGERANT: 0, 'HOT-WATER': 1, 'COLD-WATER': 1, AGENT: 2, SPRINKLER: 3, STANDPIPE: 4, 'CHILLED-WATER': 4 };
 const flat = (e: BimElement): boolean => e.cat === 'pipe' && e.parts[0].k === 'rod' && Math.abs(e.parts[0].a[2] - e.parts[0].b[2]) < 0.01;
 
-/** The two ways to pass the other part: under it and over it. */
+/** The ways to pass the other part: under it, over it, and beside it. */
 function ways(c: Clash, m: BimModel, clearance: number): { id: string; offset: PipeOffset }[] {
   const pair = [c.a, c.b].filter((e) => MOVABLE.includes(e.system) && flat(e)).sort((p, q) => PRIORITY[p.system]! - PRIORITY[q.system]! || (p.parts[0] as { r: number }).r - (q.parts[0] as { r: number }).r);
   const me = pair[0];
@@ -37,13 +37,19 @@ function ways(c: Clash, m: BimModel, clearance: number): { id: string; offset: P
   const span = { from: Math.round((cut + s - bend) * 1000) / 1000, to: Math.round((cut + t + bend) * 1000) / 1000 };
   if (span.from < 0.02 || span.to > cut + L + Number(me.props?.['Cut end m'] ?? 0) - 0.02) return [];
   const z = line.a[2];
-  return [b[2] - z - 0.005, b[5] - z + 0.005].map((dz) => ({ id, offset: { ...span, dz: Math.round(dz * 1000) / 1000 } })).filter((w) => {
-    const zone = [...m.zones].reverse().find((q) => q.soffit > z && z > q.soffit - 6);
+  // beside it: how far the other part reaches on each side of the pipe
+  const reach = [[b[0], b[1]], [b[0], b[4]], [b[3], b[1]], [b[3], b[4]]].map(([x, y]) => -(x - line.a[0]) * d[1] + (y - line.a[1]) * d[0]);
+  const beside = [Math.min(...reach) - 0.005, Math.max(...reach) + 0.005].filter((v) => Math.abs(v) < 0.6).map((v) => ({ id, offset: { ...span, dz: 0, side: Math.round(v * 1000) / 1000 } }));
+  const upDown = [b[2] - z - 0.005, b[5] - z + 0.005].map((dz) => ({ id, offset: { ...span, dz: Math.round(dz * 1000) / 1000 } })).filter((w) => {
+    const zone = m.zones.find((q) => q.soffit > z && z > q.soffit - 6);
     const top = z + w.offset.dz + r + ins;
     const low = z + w.offset.dz - r - ins;
     return !zone || (top < zone.soffit - 0.01 && (zone.ceiling === null || low > Math.min(zone.ceiling, z - r - ins - 0.3) + 0.02));
-  }).sort((p, q) => Math.abs(p.offset.dz) - Math.abs(q.offset.dz));
+  });
+  return [...upDown, ...beside].sort((p, q) => size(p.offset) - size(q.offset));
 }
+
+const size = (o: PipeOffset): number => Math.abs(o.dz) + Math.abs(o.side ?? 0);
 
 /** Gas and liquid pipe of one line set step together. */
 const twins = (id: string): string[] => (/-ref\d+-[GL]-/.test(id) ? ['G', 'L'].map((k) => id.replace(/(-ref\d+-)[GL]-/, `$1${k}-`)) : [id]);
@@ -52,7 +58,7 @@ function merge(list: PipeOffset[]): PipeOffset[] {
   const out: PipeOffset[] = [];
   for (const o of [...list].sort((p, q) => p.from - q.from)) {
     const l = out[out.length - 1];
-    if (l && o.from - l.to < 0.2 && Math.sign(l.dz) === Math.sign(o.dz)) out[out.length - 1] = { from: l.from, to: Math.max(l.to, o.to), dz: Math.abs(o.dz) > Math.abs(l.dz) ? o.dz : l.dz };
+    if (l && o.from - l.to < 0.2 && !l.side && !o.side && Math.sign(l.dz) === Math.sign(o.dz)) out[out.length - 1] = { from: l.from, to: Math.max(l.to, o.to), dz: Math.abs(o.dz) > Math.abs(l.dz) ? o.dz : l.dz };
     else out.push(o);
   }
   return out;
@@ -62,7 +68,7 @@ export interface ResolveResult { settings: BimSettings; before: number; after: n
 const score = (list: readonly Clash[]): number => list.reduce((a, c) => a + (c.kind === 'hard' ? 10 : c.kind === 'access' ? 5 : 1), 0);
 
 /** Tries offsets in rounds; an offset that does not lower the number of clashes is taken back. */
-export function resolvePipes(src: BimSources, start: BimSettings, rounds = 6, progress: (done: number) => void = () => {}): ResolveResult {
+export function resolvePipes(src: BimSources, start: BimSettings, rounds = 12, progress: (done: number) => void = () => {}): ResolveResult {
   let set = start;
   let model = buildBimModel(src, set);
   let list = findClashes(model, set);
@@ -75,23 +81,26 @@ export function resolvePipes(src: BimSources, start: BimSettings, rounds = 6, pr
     const add: { id: string; offset: PipeOffset }[] = [];
     const busy = new Set<string>();
     for (const c of [...list].sort((p, q) => q.depth - p.depth)) {
-      const pick = ways(c, model, set.clearance).find((w) => !tried.has(`${w.id}|${w.offset.from}|${w.offset.dz}`) && !busy.has(w.id));
+      const pick = ways(c, model, set.clearance).find((w) => !tried.has(`${w.id}|${w.offset.from}|${w.offset.dz}|${w.offset.side}`) && !busy.has(w.id));
       if (!pick) continue;
-      tried.add(`${pick.id}|${pick.offset.from}|${pick.offset.dz}`);
+      tried.add(`${pick.id}|${pick.offset.from}|${pick.offset.dz}|${pick.offset.side}`);
       busy.add(pick.id);
       add.push(pick);
     }
     if (!add.length) break;
-    const trial = (ids: typeof add): BimSettings => ({ ...set, offsets: ids.reduce((o, w) => twins(w.id).reduce((q, id) => ({ ...q, [id]: merge([...(q[id] ?? []), w.offset]) }), o), set.offsets) });
+    const trial = (ids: typeof add): BimSettings => ({ ...set, routes: model.routes, offsets: ids.reduce((o, w) => twins(w.id).reduce((q, id) => ({ ...q, [id]: merge([...(q[id] ?? []), w.offset]) }), o), set.offsets) });
     const hits = (l: readonly Clash[], id: string): number => score(l.filter((c) => pipeIdOf(c.a.id) === id || pipeIdOf(c.b.id) === id || c.a.id.startsWith(`${id}~`) || c.b.id.startsWith(`${id}~`)));
-    let next = findClashes(buildBimModel(src, trial(add)), set);
-    const good = add.filter((w) => hits(next, w.id) < hits(list, w.id));
-    if (!good.length) continue;
-    const nextSet = trial(good);
-    const nextModel = buildBimModel(src, nextSet);
-    next = findClashes(nextModel, set);
-    if (score(next) >= score(list)) continue;
-    [set, model, list] = [nextSet, nextModel, next];
+    const next = findClashes(buildBimModel(src, trial(add)), set);
+    const gain = (w: (typeof add)[number]): number => hits(list, w.id) - hits(next, w.id);
+    // steps that spoil each other: the better half is tried alone
+    for (let good = add.filter((w) => gain(w) > 0).sort((p, q) => gain(q) - gain(p)); good.length; good = good.slice(0, Math.floor(good.length / 2))) {
+      const goodSet = trial(good);
+      const goodModel = buildBimModel(src, goodSet);
+      const left = findClashes(goodModel, set);
+      if (score(left) >= score(list)) continue;
+      [set, model, list] = [goodSet, goodModel, left];
+      break;
+    }
   }
   return { settings: set, before, after: list.length, offsets: count(set) - had, reordered: [], shortBefore: 0, shortAfter: 0 };
 }
@@ -105,12 +114,12 @@ export function coordinate(src: BimSources, start: BimSettings, progress: (done:
   const used = (['supply', 'return', 'sprinkler', 'water'] as Band[]).filter((b) => model.zones.some((z) => z.bands.some((q) => q.band === b)));
   const orders = used.length < 2 ? [] : permutations(used).map((o): Band[] => [...o, 'refrigerant']);
   const level = (m: BimModel, z: number): string => ([...m.levels].reverse().find((l) => l.elev <= z + 0.01) ?? m.levels[0]).id;
-  const clean = { ...start, offsets: {} };
+  const clean = { ...start, offsets: {}, routes: undefined };
   const best = new Map<string, { s: number; order: Band[]; shared: boolean }>();
   /** Levels where the services fit, for the last measured settings. */
   let fits = new Set<string>();
   const measure = (set: BimSettings): Map<string, number> => {
-    const m = buildBimModel(src, { ...set, supports: false });
+    const m = buildBimModel(src, { ...set, supports: false }, true);
     const out = new Map(m.levels.map((l) => [l.id, 0]));
     for (const c of findClashes(m, set)) { const id = level(m, c.at[2]); out.set(id, out.get(id)! + (MOVABLE.includes(c.a.system) && MOVABLE.includes(c.b.system) ? 0.5 : 1) * score([c])); }
     fits = new Set(m.zones.filter((z) => z.needed <= z.available + 0.005).map((z) => z.levelId));
@@ -132,7 +141,7 @@ export function coordinate(src: BimSources, start: BimSettings, progress: (done:
     for (const [id, s] of got) if ((!shared || (!fitted.has(id) && fits.has(id))) && s < best.get(id)!.s - (shared ? 5 : 0.5)) best.set(id, { s, order, shared });
   }
   const levels = start.levels.map((l) => ({ ...l, order: best.get(l.id)!.order, shared: best.get(l.id)!.shared }));
-  const r = resolvePipes(src, { ...clean, levels }, 6, (d) => progress(0.8 + 0.2 * d));
+  const r = resolvePipes(src, { ...clean, levels }, 12, (d) => progress(0.8 + 0.2 * d));
   // counted as the clash list shows them
   const items = (m: BimModel, l: readonly Clash[]): number => groupClashes(m, l, {}, start.clearance).length;
   const last = buildBimModel(src, r.settings);
