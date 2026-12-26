@@ -40,7 +40,7 @@ export const STEEL: readonly { dn: number; inch: number; od: number; id: number 
 ].map(([dn, inch, od, id]) => ({ dn, inch, od, id }));
 
 /** Water density, kg/m³ (Kell), and viscosity, Pa·s (Vogel). */
-export const waterDensity = (t: number): number => (999.83952 + 16.945176 * t - 7.9870401e-3 * t ** 2 - 46.170461e-6 * t ** 3 + 105.56302e-9 * t ** 4 - 280.54253e-12 * t ** 5) / (1 + 16.89785e-3 * t);
+export const waterDensity = (t: number): number => (999.83952 + 16.945176 * t - 7.9870401e-3 * t ** 2 - 46.170461e-6 * t ** 3 + 105.56302e-9 * t ** 4 - 280.54253e-12 * t ** 5) / (1 + 16.87985e-3 * t);
 export const waterViscosity = (t: number): number => 2.414e-5 * 10 ** (247.8 / (t + 133.15));
 /** Friction, Pa/m: Darcy-Weisbach with the Swamee-Jain factor, steel roughness 0.046 mm. */
 export function frictionPaPerM(m3s: number, idMm: number, tC = 10): number {

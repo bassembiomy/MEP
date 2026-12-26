@@ -43,7 +43,7 @@ export interface PipeOptions {
   soffit?: number;
 }
 
-let offsets: Record<string, readonly { from: number; to: number; dz: number; side?: number }[]> = {};
+let offsets: Record<string, readonly { from: number; to: number; dz: number; side?: number; xy?: [number, number] }[]> = {};
 /** Pipes built inside `fn` step up or down where the coordinator asked for it. */
 export function withOffsets<T>(map: typeof offsets, fn: () => T): T {
   const old = offsets;
@@ -56,14 +56,17 @@ export const pipeIdOf = (id: string): string => id.replace(/~.*$/, '');
 function stepped(e: PipeEdge, prefix: string): PipeEdge[] {
   const list = offsets[`${prefix}${e.id}`];
   const l = dist3(e.a, e.b);
-  if (!list?.length || Math.abs(e.a[2] - e.b[2]) > 0.02) return [e];
+  if (!list?.length ) return [e];
+  const upright = Math.hypot(e.a[0] - e.b[0], e.a[1] - e.b[1]) < 0.01;
+  if (!upright && Math.abs(e.a[2] - e.b[2]) > 0.02) return [e];
   const pts: V3[] = [e.a];
   let end = 0.05;
   for (const o of [...list].sort((p, q) => p.from - q.from)) {
     const [s, t] = [Math.max(end, o.from), Math.min(l - 0.05, o.to)];
     if (t - s < 0.05) continue;
     const [p, q] = [lerp(e.a, e.b, s / l), lerp(e.a, e.b, t / l)];
-    const [x, y] = [(-(e.b[1] - e.a[1]) / l) * (o.side ?? 0), ((e.b[0] - e.a[0]) / l) * (o.side ?? 0)];
+    if (upright !== !!o.xy) continue;
+    const [x, y] = o.xy ?? [(-(e.b[1] - e.a[1]) / l) * (o.side ?? 0), ((e.b[0] - e.a[0]) / l) * (o.side ?? 0)];
     pts.push(p, [p[0] + x, p[1] + y, p[2] + o.dz], [q[0] + x, q[1] + y, q[2] + o.dz], q);
     end = t + 0.05;
   }

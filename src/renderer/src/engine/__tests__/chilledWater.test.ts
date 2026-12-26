@@ -1,7 +1,7 @@
 /** Hourly building load, chilled water design, its sheets, prices and model parts. */
 import { DEFAULT_OPERATION, blockLoad, gainToLoad, roomProfile } from '../hourlyLoad';
 import { calculateZoneLoad } from '../loadCalc';
-import { MAX_FRICTION, designChilledWater, insulationFor, pipeFor } from '../chilledWater/chwDesign';
+import { MAX_FRICTION, designChilledWater, insulationFor, pipeFor, waterDensity } from '../chilledWater/chwDesign';
 import { plantLayout } from '../chilledWater/plantLayout';
 import { generateHvacDrawings } from '../hvacDrawing/hvacSheets';
 import { evaluate, hvacCalcReport, hvacWorkbook } from '../report/hvacReport';
@@ -35,7 +35,10 @@ for (const z of [east, west]) assert(blockLoad([z], project).peak <= calculateZo
 assert(blockLoad([east], { ...project, operation: { ...DEFAULT_OPERATION, togetherPct: 50 } }).peak < blockLoad([east], project).peak, 'fewer gains together');
 near(blockLoad([{ ...east, manualCoolingOverride: 5000 }], project).peak, 5000 * 3.412142, 0.001, 'a load entered by hand');
 
-// chilled water, two floors
+// density of water from published tables, kg/m³ (Kell)
+for (const [t, r] of [[4, 999.97], [7, 999.9], [20, 998.21], [45, 990.21]]) assert(Math.abs(waterDensity(t) - r) < 0.02, `density at ${t}: ${waterDensity(t)}`);
+
+// chilled water, three floors
 const floors = [0, 1, 2].map((i) => ({ id: `l${i}`, name: `Floor ${i}`, elevation: i * 3.5, zones: [east, west].map((z) => ({ ...z, id: `${z.id}${i}`, name: `${z.name}${i}` })) }));
 const d = designChilledWater(floors, project)!;
 near(d.coilFlow, (6 * 24000 / 3412.142) / (4.19 * 5.5), 0.01, 'flow of all coils');
@@ -101,4 +104,9 @@ const make = (x: number, y: number): BimElement[] => { const q = part('chiller',
 const free = freePlace(make, [part('tank', 0.5)], null, false);
 assert(Math.hypot(...free.moved) > 1 && Math.hypot(...free.moved) < 4, `moved ${free.moved.join()}`);
 assert(freePlace(make, [part('tank', 0.5)], null, true).moved.join() === '0,0', 'the place of the user stays');
+
+// a vertical pipe steps aside and comes back
+const drop = withOffsets({ 'T-v': [{ from: 1, to: 2, dz: 0, xy: [0.1, 0] }] }, () => buildPipes([{ ...straight, id: 'v', b: [0, 0, 0] }], { prefix: 'T-', disc: 'PLUMBING', system: 'COLD-WATER', levelId: 'l', material: 'steel', nets: [] }));
+const dropBox = boundsOf(drop.flatMap((q) => q.parts));
+assert(Math.abs(dropBox[3] - 0.13) < 0.02 && dropBox[0] > -0.06, `vertical step ${dropBox.map((v) => v.toFixed(2)).join()}`);
 console.log('chilled water: all checks passed');

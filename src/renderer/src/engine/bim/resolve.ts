@@ -7,11 +7,12 @@ import { elbowCentreToEnd, pipeIdOf } from './pipeFamilies';
 
 const MOVABLE: SystemId[] = ['REFRIGERANT', 'COLD-WATER', 'HOT-WATER', 'SPRINKLER', 'AGENT', 'STANDPIPE', 'CHILLED-WATER'];
 const PRIORITY: Partial<Record<SystemId, number>> = { REFRIGERANT: 0, 'HOT-WATER': 1, 'COLD-WATER': 1, AGENT: 2, SPRINKLER: 3, STANDPIPE: 4, 'CHILLED-WATER': 4 };
+const upright = (e: BimElement): boolean => e.cat === 'pipe' && e.parts[0].k === 'rod' && Math.hypot(e.parts[0].a[0] - e.parts[0].b[0], e.parts[0].a[1] - e.parts[0].b[1]) < 0.01;
 const flat = (e: BimElement): boolean => e.cat === 'pipe' && e.parts[0].k === 'rod' && Math.abs(e.parts[0].a[2] - e.parts[0].b[2]) < 0.01;
 
 /** The ways to pass the other part: under it, over it, and beside it. */
 function ways(c: Clash, m: BimModel, clearance: number): { id: string; offset: PipeOffset }[] {
-  const pair = [c.a, c.b].filter((e) => MOVABLE.includes(e.system) && flat(e)).sort((p, q) => PRIORITY[p.system]! - PRIORITY[q.system]! || (p.parts[0] as { r: number }).r - (q.parts[0] as { r: number }).r);
+  const pair = [c.a, c.b].filter((e) => MOVABLE.includes(e.system) && (flat(e) || upright(e))).sort((p, q) => PRIORITY[p.system]! - PRIORITY[q.system]! || (p.parts[0] as { r: number }).r - (q.parts[0] as { r: number }).r);
   const me = pair[0];
   if (!me) return [];
   const other = me === c.a ? c.b : c.a;
@@ -22,20 +23,29 @@ function ways(c: Clash, m: BimModel, clearance: number): { id: string; offset: P
   // the whole pipe before its fittings were cut out starts at the first end
   const line = me.parts[0] as { a: V3; b: V3 };
   const L = dist3(line.a, line.b);
-  if (same.length > 1 || L < 0.3) return [];
-  const d: V3 = [(line.b[0] - line.a[0]) / L, (line.b[1] - line.a[1]) / L, 0];
-  const cut = Number(me.props?.['Cut start m'] ?? 0);
+  // a pipe with steps: only the pieces on its own line take another one
+  const piece = Number(/~(\d+)/.exec(me.id)?.[1] ?? 0);
+  const start = same.length > 1 ? same.find((e) => /~0$/.test(e.id)) : me;
+  if (!start || piece % 4 || L < 0.3) return [];
+  const d: V3 = [(line.b[0] - line.a[0]) / L, (line.b[1] - line.a[1]) / L, (line.b[2] - line.a[2]) / L];
+  const own = Number(me.props?.['Cut start m'] ?? 0);
+  // from the start of the whole pipe to the start of this piece
+  const cut = Number(start.props?.['Cut start m'] ?? 0) + dist3((start.parts[0] as { a: V3 }).a, line.a);
   const ins = me.ins ?? 0;
   // only the solids of the other part near the clash count
   const near = other.parts.filter((p) => { const b = boundsOf([p], 0.3); return [0, 1, 2].every((k) => c.at[k] >= b[k] && c.at[k] <= b[k + 3]); });
   const b = boundsOf(near.length ? near : other.parts, (other.ins ?? 0) + clearance + ins + r);
-  const [t0, t1] = [0, 1].map((k) => (Math.abs(d[k]) < 1e-6 ? [-Infinity, Infinity] : [(b[k] - line.a[k]) / d[k], (b[k + 3] - line.a[k]) / d[k]].sort((p, q) => p - q)));
-  const [s, t] = [Math.max(t0[0], t1[0]), Math.min(t0[1], t1[1])];
+  const reachOf = [0, 1, 2].map((k) => (!upright(me) && k === 2 ? [-Infinity, Infinity] : Math.abs(d[k]) < 1e-6 ? [-Infinity, Infinity] : [(b[k] - line.a[k]) / d[k], (b[k + 3] - line.a[k]) / d[k]].sort((p, q) => p - q)));
+  const [s, t] = [Math.max(...reachOf.map((q) => q[0])), Math.min(...reachOf.map((q) => q[1]))];
   if (!(t > s) || t - s > 4) return [];
   const od = 2 * r;
   const bend = elbowCentreToEnd('steel', Math.max(0.5, od * 34), od) * 0.5 + r;
   const span = { from: Math.round((cut + s - bend) * 1000) / 1000, to: Math.round((cut + t + bend) * 1000) / 1000 };
-  if (span.from < 0.02 || span.to > cut + L + Number(me.props?.['Cut end m'] ?? 0) - 0.02) return [];
+  if (span.from < cut - own + 0.02 || span.to > cut + L + Number(me.props?.['Cut end m'] ?? 0) - 0.02) return [];
+  if (upright(me)) {
+    const [x, y] = line.a;
+    return ([[b[0] - x - 0.005, 0], [b[3] - x + 0.005, 0], [0, b[1] - y - 0.005], [0, b[4] - y + 0.005]] as [number, number][]).filter((q) => Math.hypot(...q) < 0.4).map((q) => ({ id, offset: { ...span, dz: 0, xy: q.map((v) => Math.round(v * 1000) / 1000) as [number, number] } })).sort((p, q) => size(p.offset) - size(q.offset));
+  }
   const z = line.a[2];
   // beside it: how far the other part reaches on each side of the pipe
   const reach = [[b[0], b[1]], [b[0], b[4]], [b[3], b[1]], [b[3], b[4]]].map(([x, y]) => -(x - line.a[0]) * d[1] + (y - line.a[1]) * d[0]);
@@ -49,7 +59,7 @@ function ways(c: Clash, m: BimModel, clearance: number): { id: string; offset: P
   return [...upDown, ...beside].sort((p, q) => size(p.offset) - size(q.offset));
 }
 
-const size = (o: PipeOffset): number => Math.abs(o.dz) + Math.abs(o.side ?? 0);
+const size = (o: PipeOffset): number => Math.abs(o.dz) + Math.abs(o.side ?? 0) + Math.hypot(...(o.xy ?? [0, 0]));
 
 /** Gas and liquid pipe of one line set step together. */
 const twins = (id: string): string[] => (/-ref\d+-[GL]-/.test(id) ? ['G', 'L'].map((k) => id.replace(/(-ref\d+-)[GL]-/, `$1${k}-`)) : [id]);
@@ -58,7 +68,7 @@ function merge(list: PipeOffset[]): PipeOffset[] {
   const out: PipeOffset[] = [];
   for (const o of [...list].sort((p, q) => p.from - q.from)) {
     const l = out[out.length - 1];
-    if (l && o.from - l.to < 0.2 && !l.side && !o.side && Math.sign(l.dz) === Math.sign(o.dz)) out[out.length - 1] = { from: l.from, to: Math.max(l.to, o.to), dz: Math.abs(o.dz) > Math.abs(l.dz) ? o.dz : l.dz };
+    if (l && o.from - l.to < 0.2 && !l.side && !o.side && !l.xy && !o.xy && Math.sign(l.dz) === Math.sign(o.dz)) out[out.length - 1] = { from: l.from, to: Math.max(l.to, o.to), dz: Math.abs(o.dz) > Math.abs(l.dz) ? o.dz : l.dz };
     else out.push(o);
   }
   return out;
@@ -81,9 +91,9 @@ export function resolvePipes(src: BimSources, start: BimSettings, rounds = 12, p
     const add: { id: string; offset: PipeOffset }[] = [];
     const busy = new Set<string>();
     for (const c of [...list].sort((p, q) => q.depth - p.depth)) {
-      const pick = ways(c, model, set.clearance).find((w) => !tried.has(`${w.id}|${w.offset.from}|${w.offset.dz}|${w.offset.side}`) && !busy.has(w.id));
+      const pick = ways(c, model, set.clearance).find((w) => !tried.has(`${w.id}|${w.offset.from}|${w.offset.dz}|${w.offset.side}|${w.offset.xy}`) && !busy.has(w.id));
       if (!pick) continue;
-      tried.add(`${pick.id}|${pick.offset.from}|${pick.offset.dz}|${pick.offset.side}`);
+      tried.add(`${pick.id}|${pick.offset.from}|${pick.offset.dz}|${pick.offset.side}|${pick.offset.xy}`);
       busy.add(pick.id);
       add.push(pick);
     }

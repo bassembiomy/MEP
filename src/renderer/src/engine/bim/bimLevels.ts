@@ -28,8 +28,8 @@ export interface BimSettings {
 }
 /** `z`: supply pipe, m. `dx`, `dy`: step to the side of all pipes on one vertical or horizontal line of the plan, m, by its place on the plan. `turn`: the connection of a unit runs along y first. */
 export interface ChwRoute { z: number; dx: Record<string, number>; dy: Record<string, number>; turn: boolean }
-/** `side`: step to the left of the pipe direction on the plan, m. */
-export interface PipeOffset { from: number; to: number; dz: number; side?: number }
+/** `side`: step to the left of the pipe direction on the plan, m. `xy`: step of a vertical pipe on the plan, m. */
+export interface PipeOffset { from: number; to: number; dz: number; side?: number; xy?: [number, number] }
 export type ClashStatus = 'new' | 'active' | 'reviewed' | 'approved' | 'resolved';
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
