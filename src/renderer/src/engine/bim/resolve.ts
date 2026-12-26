@@ -12,12 +12,13 @@ const PRIORITY: Partial<Record<SystemId, number>> = { REFRIGERANT: 0, 'HOT-WATER
 const upright = (e: BimElement): boolean => e.cat === 'pipe' && e.parts[0].k === 'rod' && Math.hypot(e.parts[0].a[0] - e.parts[0].b[0], e.parts[0].a[1] - e.parts[0].b[1]) < 0.01;
 const flat = (e: BimElement): boolean => e.cat === 'pipe' && e.parts[0].k === 'rod' && Math.abs(e.parts[0].a[2] - e.parts[0].b[2]) < 0.01;
 
+interface Way { id: string; offset: PipeOffset; /** The step that this one replaces. */ drop?: PipeOffset }
 /** The ways to pass the other part: under it, over it, and beside it. */
-const ways = (c: Clash, m: BimModel, clearance: number): { id: string; offset: PipeOffset }[] => {
+const ways = (c: Clash, m: BimModel, clearance: number, offsets: BimSettings['offsets']): Way[] => {
   const pair = [c.a, c.b].filter((e) => MOVABLE.includes(e.system) && (flat(e) || upright(e))).sort((p, q) => PRIORITY[p.system]! - PRIORITY[q.system]! || (p.parts[0] as { r: number }).r - (q.parts[0] as { r: number }).r);
-  return pair.flatMap((me) => waysOf(me, me === c.a ? c.b : c.a, c, m, clearance));
+  return pair.flatMap((me) => waysOf(me, me === c.a ? c.b : c.a, c, m, clearance, offsets));
 };
-function waysOf(me: BimElement, other: BimElement, c: Clash, m: BimModel, clearance: number): { id: string; offset: PipeOffset }[] {
+function waysOf(me: BimElement, other: BimElement, c: Clash, m: BimModel, clearance: number, offsets: BimSettings['offsets']): Way[] {
   const id = pipeIdOf(me.id);
   const same = m.elements.filter((e) => e.cat === 'pipe' && pipeIdOf(e.id) === id);
   const rods = same.map((e) => e.parts[0] as { a: V3; b: V3; r: number });
@@ -28,7 +29,20 @@ function waysOf(me: BimElement, other: BimElement, c: Clash, m: BimModel, cleara
   // a pipe with steps: only the pieces on its own line take another one
   const piece = Number(/~(\d+)/.exec(me.id)?.[1] ?? 0);
   const start = same.length > 1 ? same.find((e) => /~0$/.test(e.id)) : me;
-  if (!start || piece % 4 || L < 0.3) return [];
+  if (piece % 4) {
+    // the step itself meets something: another size or side of it
+    const list = [...(offsets[id] ?? [])].sort((p, q) => p.from - q.from);
+    const old = list[Math.floor(piece / 4)];
+    if (!old) return [];
+    const { dz, side, xy, ...span } = old;
+    const v = Math.abs(side ?? 0) || Math.abs(dz) || Math.hypot(...(xy ?? [0, 0]));
+    const sizes = [v, v + 0.1, Math.max(0.08, v - 0.1), v + 0.2].filter((q) => q < 0.6);
+    const zone = m.zones.find((q) => q.soffit > line.a[2] && line.a[2] > q.soffit - 6);
+    const fits = (z: number): boolean => { const h = line.a[2] - dz + z; return !zone || (h + r + (me.ins ?? 0) < zone.soffit - 0.01 && (zone.ceiling === null || h - r - (me.ins ?? 0) > zone.ceiling + 0.02)); };
+    return sizes.flatMap((q) => [1, -1].flatMap((k): PipeOffset[] => (xy ? [{ ...span, dz: 0, xy: [k * q, 0] }, { ...span, dz: 0, xy: [0, k * q] }] : [{ ...span, dz: 0, side: k * q }, ...(fits(k * q) ? [{ ...span, dz: k * q }] : [])])))
+      .map((offset) => ({ id, offset, drop: old })).filter((w) => JSON.stringify(w.offset) !== JSON.stringify(old));
+  }
+  if (!start || L < 0.3) return [];
   const d: V3 = [(line.b[0] - line.a[0]) / L, (line.b[1] - line.a[1]) / L, (line.b[2] - line.a[2]) / L];
   const own = Number(me.props?.['Cut start m'] ?? 0);
   // from the start of the whole pipe to the start of this piece
@@ -90,17 +104,17 @@ export function resolvePipes(src: BimSources, start: BimSettings, rounds = 12, p
   const tried = new Set<string>();
   for (let round = 0; round < rounds && list.length; round++) {
     progress(round / rounds);
-    const add: { id: string; offset: PipeOffset }[] = [];
+    const add: Way[] = [];
     const busy = new Set<string>();
     for (const c of [...list].sort((p, q) => q.depth - p.depth)) {
-      const pick = ways(c, model, set.clearance).find((w) => !tried.has(`${w.id}|${w.offset.from}|${w.offset.dz}|${w.offset.side}|${w.offset.xy}`) && !busy.has(w.id));
+      const pick = ways(c, model, set.clearance, set.offsets).find((w) => !tried.has(`${w.id}|${w.offset.from}|${w.offset.dz}|${w.offset.side}|${w.offset.xy}`) && !busy.has(w.id));
       if (!pick) continue;
       tried.add(`${pick.id}|${pick.offset.from}|${pick.offset.dz}|${pick.offset.side}|${pick.offset.xy}`);
       busy.add(pick.id);
       add.push(pick);
     }
     if (!add.length) break;
-    const trial = (ids: typeof add): BimSettings => ({ ...set, routes: model.routes, offsets: ids.reduce((o, w) => twins(w.id).reduce((q, id) => ({ ...q, [id]: merge([...(q[id] ?? []), w.offset]) }), o), set.offsets) });
+    const trial = (ids: typeof add): BimSettings => ({ ...set, routes: model.routes, offsets: ids.reduce((o, w) => twins(w.id).reduce((q, id) => ({ ...q, [id]: merge([...(q[id] ?? []).filter((v) => !w.drop || v.from !== w.drop.from || v.to !== w.drop.to), w.offset]) }), o), set.offsets) });
     const hits = (l: readonly Clash[], id: string): number => score(l.filter((c) => pipeIdOf(c.a.id) === id || pipeIdOf(c.b.id) === id || c.a.id.startsWith(`${id}~`) || c.b.id.startsWith(`${id}~`)));
     const next = findClashes(buildBimModel(src, trial(add)), set);
     const gain = (w: (typeof add)[number]): number => hits(list, w.id) - hits(next, w.id);

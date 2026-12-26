@@ -83,6 +83,12 @@ const SKIP = new Set(['support', 'wall', 'slab']);
 const NEAR_OK = new Set(['fixture', 'column', 'air-terminal', 'sprinkler']);
 const share = (a: BimElement, b: BimElement): boolean => a.nets.some((n) => b.nets.includes(n));
 
+/** Two pipes of one service that start at the same point: a joint. */
+const meet = (a: BimElement, b: BimElement): boolean => {
+  const [p, q] = [a.parts[0], b.parts[0]];
+  return a.cat === 'pipe' && b.cat === 'pipe' && p.k === 'rod' && q.k === 'rod' && [p.a, p.b].some((u) => [q.a, q.b].some((v) => Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]) < 0.02));
+};
+
 const CELL = 1.5;
 /** Solids of an element. Elements are not changed after they are made, so the solids are worked out once. */
 const known = new WeakMap<readonly Part[], { ins: number; items: Item[] }>();
@@ -128,7 +134,7 @@ class ClashGrid {
         const q = this.items[j];
         const c = q.b;
         if (b[0] - g > c[3] || c[0] - g > b[3] || b[1] - g > c[4] || c[1] - g > b[4] || b[2] - g > c[5] || c[2] - g > b[5]) continue;
-        if (q.e === e || share(q.e, e)) continue;
+        if (q.e === e || share(q.e, e) || (q.e.system === e.system && meet(q.e, e))) continue;
         this.pair(it, q);
       }
       if (keep) { this.items.push(it); this.met.push(0); }

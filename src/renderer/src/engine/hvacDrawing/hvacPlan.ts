@@ -6,7 +6,7 @@ import { flowForDisplay, flowUnit, pixelsPerFoot, supplyFlow, zoneLoads, type Zo
 import type { Pt } from '../ducts/ductGeometry';
 import type { CondensateDesign, CondensateLevel } from '../hvacCondensate';
 import type { ChwDesign, ChwLevel } from '../chilledWater/chwDesign';
-import { CONDENSER, refrigerantRoute, ductWidthMm as nominalWidth, terminalWidthMm as terminalWidth, unitHalf, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from './components';
+import { CONDENSER, freeReturnFace, refrigerantRoute, ductWidthMm as nominalWidth, terminalWidthMm as terminalWidth, unitHalf, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from './components';
 import { isReturn, outdoorTags, outdoorUnitsOf, sizeText, terminalKey, terminalMarks, terminalsOf, unitTags, unitsOf } from './tags';
 
 type Quad = [Pt, Pt, Pt, Pt];
@@ -180,6 +180,10 @@ function drawUnits(v: View, z: Zone): void {
   unitsOf(z).forEach((u, i) => {
     const [x, y] = v.at(u.x, u.y);
     v.c.b.insert(block, x, y, unitTurn(z, u), { TAG: v.m.tags.get(z.id)![i], MODEL: z.catalogModel ?? '' }, w, 'M-HVAC-EQPM');
+    if (z.freeReturn?.includes(i)) {
+      const face = freeReturnFace(z, u).map(([p, q]): [number, number] => [x + p, y + q]);
+      v.c.b.polyline('M-DUCT-RETN', [...face, face[0]]);
+    }
     v.P.addHard(boxes[i]);
   });
 }
@@ -291,7 +295,8 @@ export function drawDuctPlan(c: SheetCtx, m: PlanModel): Placer {
     'Reducers: 15 degrees on each side where space allows. Elbows: centre line radius 1.5 x width, 1.0 x width where space is short, else square with turning vanes.',
     'Take-offs have a 45 degree entry on the upstream side. Units connect through a canvas connector. Straight duct is drawn in 1.2 m joints.',
     'Duct routes are schematic between terminals. Coordinate levels with structure, lighting and sprinklers before fabrication.',
-    ...(m.zones.some((z) => terminalsOf(z).some((t) => isReturn(t) && !z.ducts.some((d) => d.type === 'return' && [0, d.points.length - 2].some((i) => Math.hypot(d.points[i] - t.x, d.points[i + 1] - t.y) < 3)))) ? ['Return grilles without a duct open into the ceiling void; the unit takes return air from the void through its return collar.'] : [])
+    ...(m.zones.some((z) => terminalsOf(z).some((t) => isReturn(t) && !z.ducts.some((d) => d.type === 'return' && [0, d.points.length - 2].some((i) => Math.hypot(d.points[i] - t.x, d.points[i + 1] - t.y) < 3)))) ? ['Return grilles without a duct open into the ceiling void; the unit takes return air from the void through its return collar.'] : []),
+    ...(m.zones.some((z) => z.freeReturn?.length) ? ['Units marked with a return grille on their side take the room air through that grille: there is no return duct. Rooftop units have the grille in the ceiling under the unit. Keep it clear.'] : [])
   ]);
   return v.P;
 }

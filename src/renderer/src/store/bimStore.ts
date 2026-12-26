@@ -1,4 +1,5 @@
 /** Settings of the building model: levels, heights of the layers, shifts, reviews of clashes. The model itself is made from the three projects. */
+import { headsMoved } from '../engine/bim/moveHeads'
 import { withPlaces } from '../engine/bim/places'
 import { create } from 'zustand'
 import { type BimSettings, type BimSources, type DiscKey, keepLinks, levelsFromProjects, setHeight, storeyKey, withMissing } from '../engine/bim/bimLevels'
@@ -117,7 +118,10 @@ export const useBimStore = create<BimState>((set, get) => {
         change({ levels: r.settings.levels, offsets: r.settings.offsets, routes: r.settings.routes })
         const riser = r.riser
         if (riser) useProjectStore.setState((s) => ({ project: { ...s.project, condensateRiser: riser }, dirty: true }))
-        const { rooms, outdoor, groundTank, sump } = r.places ?? {}
+        const { rooms, outdoor, groundTank, sump, fire, chwRiser } = r.places ?? {}
+        if (chwRiser) useProjectStore.setState((s) => ({ project: { ...s.project, chilledWater: { ...s.project.chilledWater, riser: chwRiser } }, dirty: true }))
+        const heads = fire ? headsMoved(src.fire, fire) : 0
+        if (fire) useFireProjectStore.getState().commitProject(fire)
         if (rooms?.length || outdoor?.length) {
           const h = useProjectStore.getState()
           const next = withPlaces(src, { rooms, outdoor }).hvac.levels
@@ -125,7 +129,7 @@ export const useBimStore = create<BimState>((set, get) => {
           useProjectStore.setState({ zones: zonesOf(h.activeLevelId) ?? h.zones, levels: h.levels.map((l) => ({ ...l, zones: zonesOf(l.id) ?? l.zones })), dirty: true })
         }
         if (groundTank || sump) usePlumbingStore.getState().setSite({ ...(groundTank ? { groundTank } : {}), ...(sump ? { sump } : {}) })
-        const equipment = [rooms?.length ? `a unit or grille in ${rooms.length} room${rooms.length > 1 ? 's' : ''}` : '', outdoor?.length ? `${outdoor.length} outdoor unit${outdoor.length > 1 ? 's' : ''}` : '', groundTank ? 'the water tank and its pumps' : '', sump ? 'the sump pit' : ''].filter(Boolean).join(', ')
+        const equipment = [chwRiser ? 'the chilled water riser' : '', heads ? `${heads} sprinkler${heads > 1 ? 's' : ''} within the NFPA 13 spacing` : '', rooms?.length ? `a unit or grille in ${rooms.length} room${rooms.length > 1 ? 's' : ''}` : '', outdoor?.length ? `${outdoor.length} outdoor unit${outdoor.length > 1 ? 's' : ''}` : '', groundTank ? 'the water tank and its pumps' : '', sump ? 'the sump pit' : ''].filter(Boolean).join(', ')
         const did = [equipment ? `moved to a free place: ${equipment} (drag them on the plans to change it)` : '', riser ? 'condensate riser moved along the outside wall (drag it on the HVAC plan to change it)' : '', r.reordered.length ? `new layer order on ${r.reordered.length} level${r.reordered.length > 1 ? 's' : ''}` : '', r.offsets ? `${r.offsets} pipe offsets at crossings` : ''].filter(Boolean).join(', ')
         set({ message: { bad: false, text: `Clashes before: ${r.before}, after: ${r.after}. Levels without enough height before: ${r.shortBefore}, after: ${r.shortAfter}. ${did ? `Made: ${did}.` : 'Nothing better was found.'}` } })
       } catch (e) {

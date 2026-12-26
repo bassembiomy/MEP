@@ -1,7 +1,7 @@
 /** One room on the HVAC canvas with its line sets, ducts, air devices and units. It is drawn again only when something of this room changes. */
 import React, { memo } from 'react';
 import { Circle, Group, Line, Text } from 'react-konva';
-import { CONDENSER, refrigerantRoute, terminalWidthMm, unitPart, unitShape, unitTurn, wallTurn } from '../engine/hvacDrawing/components';
+import { CONDENSER, freeReturnFace, mmPerPixel, refrigerantRoute, terminalWidthMm, unitPart, unitShape, unitTurn, wallTurn } from '../engine/hvacDrawing/components';
 import { isReturn, outdoorUnitsOf, unitTerminals, unitsOf } from '../engine/hvacDrawing/tags';
 import { pixelsPerFoot } from '../engine/units';
 import type { AnnotationVisibility, ProjectMetadata, Zone } from '../store/projectStore';
@@ -95,6 +95,19 @@ export const ZoneGraphic = memo(function ZoneGraphic({ zone, isSelected, project
       })()}
 
       <ZoneDucts zone={zone} project={project} stageScale={stageScale} showDucts={annotationVisibility.ducts} showCentres={annotationVisibility.ductCenterlines} detailed={lodTier >= 2} />
+
+      {/* Return grille in the casing of floor standing units without a return duct */}
+      {annotationVisibility.diffusers && unitsOf(zone).map((u, i) => (zone.freeReturn?.includes(i) ? (
+        <Line
+          key={`free-return-${i}`}
+          points={freeReturnFace(zone, u).flatMap(([x, y]) => [u.x + x / mmPerPixel(project), u.y - y / mmPerPixel(project)])}
+          closed
+          stroke="#e879f9"
+          fill="rgba(232, 121, 249, 0.35)"
+          strokeWidth={getStrokeWidth(1, 1.5)}
+          listening={false}
+        />
+      ) : null))}
 
       {/* Diffusers / Terminals Placement */}
       {zone.diffusers.map((dif) => (

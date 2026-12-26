@@ -23,19 +23,34 @@ export function looseReturns(z: Zone, project: ProjectMetadata): Diffuser[] {
 export function unitsWithoutReturn(z: Zone, project: ProjectMetadata): number {
   const own = ownership(z, project);
   const served = new Set(z.diffusers.filter(isReturn).map((d) => own.terminals.get(d.id)));
-  return unitsOf(z).filter((_, i) => !served.has(i)).length;
+  return unitsOf(z).filter((_, i) => !served.has(i) && !z.freeReturn?.includes(i)).length;
 }
 
 /** A ducted room without return grilles, or with grilles that lack their duct. */
 export function lacksReturn(z: Zone, project: ProjectMetadata): boolean {
   if (ductless(z) || !z.ducts.some((d) => d.type !== 'return')) return false;
-  return !z.diffusers.some(isReturn) || ((z.returnAir ?? project.returnAir ?? 'ducted') === 'ducted' && looseReturns(z, project).length > 0);
+  if (!z.diffusers.some(isReturn)) return unitsWithoutReturn(z, project) > 0;
+  return (z.returnAir ?? project.returnAir ?? 'ducted') === 'ducted' && looseReturns(z, project).length > 0;
+}
+
+/** Floor standing units that no return duct reaches take the room air through the grille in their own casing: a ceiling grille cannot feed them. */
+export function withFreeReturns(z: Zone, project: ProjectMetadata): Zone {
+  if (!['packaged', 'ahu'].includes(z.systemType ?? '') || !z.ducts.some((d) => d.type !== 'return') || (z.returnAir ?? project.returnAir ?? 'ducted') !== 'ducted') return z;
+  const own = ownership(z, project);
+  const loose = new Set(looseReturns(z, project).map((d) => d.id));
+  const left = z.diffusers.filter((d) => !loose.has(d.id));
+  const fed = new Set(left.filter(isReturn).map((d) => own.terminals.get(d.id)));
+  const free = unitsOf(z).flatMap((_, i) => (fed.has(i) ? [] : [i]));
+  if (!free.length) return z.freeReturn ? { ...z, freeReturn: undefined } : z;
+  // pieces of a return duct that end nowhere go with the grilles
+  const ducts = z.ducts.filter((d) => d.type !== 'return' || !free.includes(own.ducts.get(d.id) ?? -1));
+  return { ...z, diffusers: left, ducts, freeReturn: free };
 }
 
 /** The room with its return air drawn: grilles where there are none, and their ducts. The supply stays as it is; also for rooms arranged by hand. */
 export function completeReturn(z: Zone, project: ProjectMetadata): Zone {
   if (z.isDiffusersLocked || z.isDuctLocked || !lacksReturn(z, project)) return z;
-  if (z.diffusers.some(isReturn)) return ducted(z, project);
+  if (z.diffusers.some(isReturn)) return withFreeReturns(ducted(z, project), project);
   const own = ownership(z, project);
   const units = unitsOf(z);
   // return air of 90 % of the supply, as in new designs; the rest leaves as exhaust and leakage
@@ -52,7 +67,7 @@ export function completeReturn(z: Zone, project: ProjectMetadata): Zone {
     if (next === from) next = place(from, project, i, [g], 'plenum');
     if (next !== from) out = next;
   }
-  return out;
+  return withFreeReturns(out, project);
 }
 
 /** Return ducts that leave the room or meet a unit, and grilles under a supply duct. */

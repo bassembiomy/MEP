@@ -105,6 +105,14 @@ export function symbolPaths(name: string, scale: number, turn: number): SymbolPa
 /** Width of a part on the canvas in drawing pixels: its real size, but at least 7 pixels on the screen. */
 export const partWidth = (widthMm: number, project: ProjectMetadata, stageScale: number): number => Math.max(widthMm / mmPerPixel(project), 7 / stageScale);
 
+/** Return grille in the casing of a floor standing unit without a return duct, on the side away from the supply: its corners in mm from the middle of the unit, y up. */
+export function freeReturnFace(z: Zone, u: { x: number; y: number }): Pt[] {
+  const { w, ratio } = unitShape(z);
+  const a = (unitTurn(z, u) * Math.PI) / 180;
+  const d = (w * ratio) / 2;
+  return ([[-0.35 * w, d], [0.35 * w, d], [0.35 * w, d + 40], [-0.35 * w, d + 40]] as Pt[]).map(([x, y]): Pt => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]);
+}
+
 /** What the canvas needs to draw the indoor unit of a room at `u`. */
 export function unitPart(z: Zone, u: { x: number; y: number }): { block: string; widthMm: number; ratio: number; turn: number } {
   const { block, w, ratio } = unitShape(z);

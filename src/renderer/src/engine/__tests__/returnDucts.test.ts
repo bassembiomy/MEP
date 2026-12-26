@@ -32,6 +32,16 @@ for (const type of ['concealed', 'packaged', 'fcu', 'ahu'] as const) for (const 
     out = x.updatedZones[0];
   }
   const what = `${type}, room ${name}, ${way}`;
+  if (out.freeReturn) {
+    // no way for a duct: the floor standing unit takes the air through its own casing
+    narrow++;
+    assert(name === '1.8x6' && ['packaged', 'ahu'].includes(type), `${what}: only a floor standing unit in a narrow corridor goes without a return duct`);
+    assert(unitsWithoutReturn(out, project) === 0 && !looseReturns(out, project).length, `${what}: each unit has its return air`);
+    const drawn = out.ducts.filter((d) => d.type === 'return').length;
+    assert(drawn === 0 || out.diffusers.some(isReturn), `${what}: no return duct that ends nowhere`);
+    rooms++;
+    continue;
+  }
   assert(out.diffusers.some(isReturn), `${what}: a return grille`);
   if (looseReturns(out, project).length) { narrow++; assert(name === '1.8x6' && way === 'rooms' && out.ducts.some((d) => d.type === 'return'), `${what}: only a narrow corridor falls back to the ceiling void`); } else assert(out.ducts.some((d) => d.type === 'return') && looseReturns(out, project).length === 0, `${what}: a duct to each return grille`);
   const [supply, back] = [false, true].map((r) => out.diffusers.filter((d) => isReturn(d) === r).reduce((a, d) => a + d.cfm, 0));

@@ -2,7 +2,7 @@
 import type { ProjectMetadata, Zone } from '../../store/projectStore';
 import type { HvacLevel } from '../hvacProject/hvacProjectFile';
 import type { DuctPiece } from '../ducts/ductGeometry';
-import { CONDENSER, ductWidthMm, refrigerantRoute, terminalWidthMm, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from '../hvacDrawing/components';
+import { CONDENSER, ductWidthMm, freeReturnFace, refrigerantRoute, terminalWidthMm, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from '../hvacDrawing/components';
 import { catalogOf } from '../hvacDrawing/hvacData';
 import { isReturn, outdoorTags, outdoorUnitsOf, terminalMarks, terminalsOf, unitTags, unitsOf } from '../hvacDrawing/tags';
 import { type Band, type BimElement, type LevelZones, type ModelNote, type Part, type V2, type V3, box, lerp, rectPts, rod } from './bimTypes';
@@ -123,6 +123,19 @@ export function hvacElements(l: HvacLevel, levels: readonly HvacLevel[], project
         ...base, id: `${net}-u${i}`, system: 'HVAC-EQUIPMENT', cat: 'unit', family: names[z.systemType ?? ''] ?? 'Concealed ducted unit', type: z.catalogModel || 'Model not selected', parts, nets: [net, `${net}-cd`, `${net}-r${i % Math.max(1, outdoorUnitsOf(z).length)}`],
         ref: sure ? 'Manufacturer catalogue dimensions' : 'Typical dimensions, confirm with the approved submittal', props: { Tag: tag, ...room, 'Height mm': Math.round(h * 1000), 'Hanging access': hung ? 'IMC 306.1: keep the space below free' : '' }
       });
+      if (z.freeReturn?.includes(i)) {
+        const face = freeReturnFace(z, u);
+        const cfm = Math.round((z.diffusers.filter((q) => !isReturn(q)).reduce((a, q) => a + q.cfm, 0) * 0.9) / units.length);
+        const grille = { ...base, id: `${net}-u${i}-grille`, system: 'RETURN' as const, cat: 'air-terminal' as const, nets: [net], props: { Tag: tag, 'Flow cfm': cfm, ...room } };
+        if (roofUnit) {
+          // the unit stands on the roof over the room: its return grille is right under it
+          const side = Math.min(0.6, w / 2 - 0.15, d - 0.1, Math.max(0.25, Math.sqrt((cfm / 700) * 0.0929)));
+          const a = (turn * Math.PI) / 180;
+          const at2: V2 = [x + (w / 4) * Math.cos(a), y + (w / 4) * Math.sin(a)];
+          out.push({ ...grille, family: 'Return air grille under the rooftop unit', type: `${Math.round(side * 1000)}x${Math.round(side * 1000)}`, ref: 'SMACNA HVAC Duct Construction Standards', parts: [box(...at2, side + 0.05, side + 0.05, ceiling - 0.012, ceiling, turn), box(...at2, side, side, ceiling, ceiling + 0.1, turn)] },
+            { ...base, id: `${net}-u${i}-return-duct`, system: 'RETURN', cat: 'duct', family: 'Vertical return duct to the unit', type: `${Math.round(side * 1000)}x${Math.round(side * 1000)}`, parts: [box(...at2, side, side, ceiling + 0.1, zu - h / 2, turn)], nets: [net], ref: 'SMACNA HVAC Duct Construction Standards' });
+        } else out.push({ ...grille, family: 'Return air grille in the casing of the unit', type: `${Math.round(w * 700)}x${Math.round(h * 600)}`, ref: 'Free return of a floor standing unit; confirm the grille with the maker', parts: [{ k: 'prism', pts: face.map(([p, q]): V2 => [x + p / 1000, y + q / 1000]), z0: zu - h * 0.35, z1: zu + h * 0.25 }] });
+      }
       if (big) {
         // ducts drop to the unit, supply and return beside each other
         const a = (turn * Math.PI) / 180;

@@ -8,7 +8,7 @@ import { COVERAGE_TARGET, coverageOf, floorOf, frontOf, servedShare, serves, uni
 import { STANDARD_EQUIPMENT_CATALOG } from './hvacCatalogs';
 import { mmPerPixel, terminalWidthMm, unitShape } from './hvacDrawing/components';
 import { catalogOf, zoneLoads } from './hvacDrawing/hvacData';
-import { badReturns, lacksReturn, unitsWithoutReturn, withReturnDucts } from './hvacEdit/returnPath';
+import { badReturns, lacksReturn, unitsWithoutReturn, withFreeReturns, withReturnDucts } from './hvacEdit/returnPath';
 import { ductless, isReturn, outdoorUnitsOf, unitsOf } from './hvacDrawing/tags';
 import { layoutClashes, ownership, refitZone, reroute, withReturnAir } from './hvacEdit/moveParts';
 import { boxAt, boxInRoom, grow, overlaps, unitBox } from './hvacEdit/plan';
@@ -349,5 +349,5 @@ function withWayBack(z: Zone, project: ProjectMetadata): Zone {
 /** The room with its air devices reaching the whole floor, as far as its kind of system can. `resize`: ductless units may change size within their range. */
 export function coverRoom(z: Zone, project: ProjectMetadata, resize = false): Zone {
   if (z.manualLayout || z.points.length < 6) return z;
-  return z.systemType === 'cassette' || z.systemType === 'high-wall' ? (ductless(z) ? coverWithUnits(z, project, resize) : z) : withWayBack(withReturnDucts(coverWithDiffusers(z, project), project), project);
+  return z.systemType === 'cassette' || z.systemType === 'high-wall' ? (ductless(z) ? coverWithUnits(z, project, resize) : z) : withFreeReturns(withWayBack(withReturnDucts(coverWithDiffusers(z, project), project), project), project);
 }

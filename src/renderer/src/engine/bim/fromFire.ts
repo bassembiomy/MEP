@@ -7,6 +7,7 @@ import { tankParts } from './tankFamily';
 import { pumpRoomFrame, tankPolygonUnits } from '../fireProtection/project/pumpRoomPlacement';
 import { formatPipeSize } from '../fireProtection/standards/pipeData';
 import { type BimElement, type BimLevel, type LevelZones, type Part, type V2, type V3, box, dist3, lerp, rod } from './bimTypes';
+import { PlacedParts } from './clash';
 import { segDist } from './geom2';
 import type { ToWorld } from './fromHvac';
 import { type PipeEdge, buildPipes, steelOd } from './pipeFamilies';
@@ -19,10 +20,11 @@ export function fireDepth(l: Level | null): number {
 interface Floor { level: BimLevel; zones: LevelZones; at: ToWorld; mpu: number }
 const size = (n: number): string => { try { return formatPipeSize(n); } catch { return n ? `${n} in` : ''; } };
 
-export function fireElements(p: FireProject, result: FireDesignResult | null, floors: readonly Floor[]): BimElement[] {
+export function fireElements(p: FireProject, result: FireDesignResult | null, floors: readonly Floor[], /** What stands already. */ there: readonly BimElement[] = []): BimElement[] {
   const out: BimElement[] = [];
   const main = (f: Floor): number => f.zones.bands.find((b) => b.band === 'sprinkler')?.z ?? f.zones.beamBottom - 0.15;
   const sr = p.generated.riser;
+  const near = new PlacedParts(there.filter((e) => e.cat !== 'wall'), 0.025);
   for (const f of floors) {
     const src = p.levels.find((l) => l.id === f.level.fire);
     if (!src) continue;
@@ -90,12 +92,23 @@ export function fireElements(p: FireProject, result: FireDesignResult | null, fl
         return null;
       };
       const big = steelOd(Math.max(2, ...s.trim.map((t) => t.sizeIn)));
+      // the test and drain valve hangs below the pipe, or turns to a side where something is under it
+      const drainValve = (x: number, y: number, od: number): Part[] => {
+        const r = big / 2;
+        const turns: Part[][] = [
+          [rod([x, y, zm], [x, y, zm - r - 0.12], od / 2), box(x, y, od * 1.6, od * 1.6, zm - r - 0.2, zm - r - 0.12)],
+          ...([[1, 0], [-1, 0], [0, 1], [0, -1]] as V2[]).map(([u, v]): Part[] => [rod([x, y, zm], [x + u * (r + 0.12), y + v * (r + 0.12), zm], od / 2), box(x + u * (r + 0.16), y + v * (r + 0.16), od * 1.6, od * 1.6, zm - od * 0.8, zm + od * 0.8)])
+        ];
+        // a side along the pipe itself is no way out
+        const onPipe = (q: Part[]): boolean => q !== turns[0] && line.some((b, i) => i > 0 && segDist(q[0].k === 'rod' ? [q[0].b[0], q[0].b[1]] : [x, y], [line[i - 1][0], line[i - 1][1]], [b[0], b[1]]) < r);
+        return turns.find((q) => !onPipe(q) && !near.count([{ ...base, id: 't', system: 'SPRINKLER', cat: 'valve', family: '', type: '', parts: q, nets: [], ref: '' }], false, 1)) ?? turns[0];
+      };
       s.trim.forEach((t, i) => {
         const [x, y] = onLine(t.kind === 'tamper-switch' ? s.trim.findIndex((q) => q.kind === 'control-valve') : i) ?? f.at(t.x, t.y);
         const od = steelOd(t.sizeIn);
         const names: Record<string, string> = { 'control-valve': 'Zone control valve with tamper switch', 'tamper-switch': 'Tamper switch', 'check-valve': 'Check valve', 'flow-switch': 'Water flow switch', 'pressure-gauge': 'Pressure gauge', 'test-drain': 'Test and drain valve' };
         const small = t.kind === 'pressure-gauge' || t.kind === 'tamper-switch';
-        out.push({ ...base, id: `${net}-trim${i}`, system: 'SPRINKLER', cat: 'valve', family: names[t.kind] ?? t.kind, type: size(t.sizeIn), parts: t.kind === 'tamper-switch' ? [box(x + big * 0.9, y, 0.08, 0.08, zm - 0.04, zm + 0.04)] : small ? [rod([x, y, zm], [x, y, zm + big / 2 + 0.05], 0.008), rod([x, y, zm + big / 2 + 0.05], [x, y, zm + big / 2 + 0.11], 0.04)] : t.kind === 'test-drain' ? [rod([x, y, zm], [x, y, zm - big / 2 - 0.12], od / 2), box(x, y, od * 1.6, od * 1.6, zm - big / 2 - 0.2, zm - big / 2 - 0.12)] : [box(x, y, od * 1.4, od * 1.4, zm - od * 0.7, zm + od * 0.7), rod([x, y, zm + od * 0.7], [x, y, zm + od * 1.5], 0.012), rod([x, y, zm + od * 1.5], [x, y, zm + od * 1.5 + 0.02], od * 0.6)], nets: [net], ref: t.reference, props: { Tag: t.tag } });
+        out.push({ ...base, id: `${net}-trim${i}`, system: 'SPRINKLER', cat: 'valve', family: names[t.kind] ?? t.kind, type: size(t.sizeIn), parts: t.kind === 'tamper-switch' ? [box(x + big * 0.9, y, 0.08, 0.08, zm - 0.04, zm + 0.04)] : small ? [rod([x, y, zm], [x, y, zm + big / 2 + 0.05], 0.008), rod([x, y, zm + big / 2 + 0.05], [x, y, zm + big / 2 + 0.11], 0.04)] : t.kind === 'test-drain' ? drainValve(x, y, od) : [box(x, y, od * 1.4, od * 1.4, zm - od * 0.7, zm + od * 0.7), rod([x, y, zm + od * 0.7], [x, y, zm + od * 1.5], 0.012), rod([x, y, zm + od * 1.5], [x, y, zm + od * 1.5 + 0.02], od * 0.6)], nets: [net], ref: t.reference, props: { Tag: t.tag } });
       });
     });
     owner.generated.agents?.forEach((a) => {

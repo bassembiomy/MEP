@@ -26,7 +26,7 @@ import { type HvacLevel, emptyLevel, parseHvacProject, serializeHvacProject } fr
 import { type CadUnit, guessCadUnit, placeUnderlay, rescaleUnderlay } from '../engine/hvacProject/underlay';
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO';
 import { withReturnAir } from '../engine/hvacEdit/moveParts';
-import { completeReturn, withReturnDucts } from '../engine/hvacEdit/returnPath';
+import { completeReturn, withFreeReturns, withReturnDucts } from '../engine/hvacEdit/returnPath';
 import { coverRoom } from '../engine/coverageLayout';
 import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 import { outdoorUnitsOutside } from '../engine/hvacDrawing/components';
@@ -103,6 +103,8 @@ export interface Zone {
   maxVelocityLimitFpm?: number;
   maxSpaceNcLimit?: number;
   ductLocationCategory?: DuctLocationCategory;
+  /** Floor standing units (by number) with no space for a return duct: they take the room air through the grille in their own casing. */
+  freeReturn?: number[];
   /** Overrides the project's return air method. */
   returnAir?: ReturnAir;
   targetNc?: number;
@@ -422,7 +424,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   setReturnAir: (returnAir) => set((state) => {
     const project = { ...state.project, returnAir };
-    const zones = (list: Zone[]): Zone[] => list.map((z) => (z.manualLayout ? z : withReturnDucts(withReturnAir(z, project, returnAir), project)));
+    const zones = (list: Zone[]): Zone[] => list.map((z) => (z.manualLayout ? z : withFreeReturns(withReturnDucts(withReturnAir(z, project, returnAir), project), project)));
     return { project, zones: zones(state.zones), levels: state.levels.map((l) => (l.id === state.activeLevelId ? l : { ...l, zones: zones(l.zones) })), undoStack: [], redoStack: [] };
   }),
 

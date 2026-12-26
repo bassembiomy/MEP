@@ -1,19 +1,21 @@
 /** Free places for equipment that stands in the way of other services: the water tank with its pumps, the sump and the outdoor units. */
 import type { BimSettings, BimSources } from './bimLevels';
 import { type BimElement, type BimModel, type Part, type V2, boundsOf } from './bimTypes';
-import { buildBimModel } from './buildModel';
+import { buildBimModel, placer } from './buildModel';
+import { type HeadJob, headJob, settled, withHeadsMoved } from './moveHeads';
 import { type Clash, PlacedParts, findClashes } from './clash';
 import { inside } from './routeTree';
 import { mmPerPixel } from '../hvacDrawing/components';
 import { outdoorUnitsOf } from '../hvacDrawing/tags';
 import { plantPoint } from '../plumbing/drainage';
+import { designChilledWater } from '../chilledWater/chwDesign';
 import { designPlumbing } from '../plumbing/design';
 import type { Zone } from '../../store/projectStore';
 import { type HvacPart, beginMove, partPosition } from '../hvacEdit/moveParts';
 import type { Point } from '../plumbing/plTypes';
 
 export interface OutdoorPlace { levelId: string; zoneId: string; index: number; x: number; y: number }
-export interface Places { /** On the plumbing plan, m. */ groundTank?: Point; sump?: Point; /** On the HVAC plan. */ outdoor?: OutdoorPlace[]; /** Rooms in which a unit or grille moved, with their ducts. */ rooms?: { levelId: string; zone: Zone }[] }
+export interface Places { /** Chilled water riser, on the HVAC plan. */ chwRiser?: Point; /** The fire project with sprinklers moved. */ fire?: BimSources['fire']; /** On the plumbing plan, m. */ groundTank?: Point; sump?: Point; /** On the HVAC plan. */ outdoor?: OutdoorPlace[]; /** Rooms in which a unit or grille moved, with their ducts. */ rooms?: { levelId: string; zone: Zone }[] }
 
 type Levels = BimSources['hvac']['levels'];
 export const moveOutdoor = (levels: Levels, list: readonly OutdoorPlace[]): Levels => levels.map((l) => (!list.some((q) => q.levelId === l.id) ? l : {
@@ -28,7 +30,8 @@ export const moveOutdoor = (levels: Levels, list: readonly OutdoorPlace[]): Leve
 export const moveRooms = (levels: Levels, list: NonNullable<Places['rooms']>): Levels => levels.map((l) => (!list.some((q) => q.levelId === l.id) ? l : { ...l, zones: l.zones.map((z) => list.find((q) => q.levelId === l.id && q.zone.id === z.id)?.zone ?? z) }));
 
 export function withPlaces(src: BimSources, q: Places): BimSources {
-  let out = src;
+  let out = q.fire ? { ...src, fire: q.fire } : src;
+  if (q.chwRiser) out = { ...out, hvac: { ...out.hvac, project: { ...out.hvac.project, chilledWater: { ...out.hvac.project.chilledWater, riser: q.chwRiser } } } };
   if (q.rooms?.length) out = { ...out, hvac: { ...out.hvac, levels: moveRooms(out.hvac.levels, q.rooms) } };
   if (q.outdoor?.length) out = { ...out, hvac: { ...out.hvac, levels: moveOutdoor(out.hvac.levels, q.outdoor) } };
   if (q.groundTank || q.sump) {
@@ -46,6 +49,20 @@ const moves = (reach: number, step: number): V2[] => {
   for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) if (i || j) list.push([i * step, j * step]);
   return list.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
 };
+
+/** Places for the chilled water riser outside the walls, the nearest to the automatic one first. */
+function chwRiserPlaces(levels: Levels, project: BimSources['hvac']['project']): Point[] {
+  const now = designChilledWater(levels, project)?.riser;
+  const all = levels.flatMap((l) => l.zones.flatMap((z) => Array.from({ length: z.points.length / 2 }, (_, i) => ({ x: z.points[2 * i], y: z.points[2 * i + 1] }))));
+  if (!now || !all.length) return [];
+  const m = 1000 / mmPerPixel(project);
+  const [x0, x1, y0, y1] = [Math.min(...all.map((q) => q.x)), Math.max(...all.map((q) => q.x)), Math.min(...all.map((q) => q.y)), Math.max(...all.map((q) => q.y))];
+  const o = Math.max(0.3 * m, now.x < x0 ? x0 - now.x : now.x - x1);
+  const list: Point[] = [0.3, 0.6].map((d) => ({ x: now.x + (now.x < x0 ? -d : d) * m, y: now.y }));
+  for (const d of [-0.6, 0.6, -1.2, 1.2, -2, 2, -3, 3]) if (now.y + d * m > y0 && now.y + d * m < y1) list.push({ x: now.x, y: now.y + d * m });
+  for (const t of [0.5, 0.25, 0.75]) list.push({ x: now.x < x0 ? x1 + o : x0 - o, y: y0 + t * (y1 - y0) }, { x: x0 + t * (x1 - x0), y: y0 - o }, { x: x0 + t * (x1 - x0), y: y1 + o });
+  return list.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) }));
+}
 
 /** Room to walk round a part, m. */
 const ROUND = 0.3;
@@ -114,7 +131,7 @@ export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes ha
       const e = c.a.disc === 'HVAC' ? c.a : c.b;
       if (c.kind !== 'hard' || !still(e === c.a ? c.b : c.a) || !['unit', 'air-terminal'].includes(e.cat) || tried.has(e.id)) continue;
       for (const l of now.hvac.levels) for (const z of l.zones) {
-        const unit = ['cassette', 'high-wall'].includes(z.systemType ?? '') ? numberAfter(e.id, `H-${z.id}-u`) : null;
+        const unit = numberAfter(e.id, `H-${z.id}-u`);
         const grille = z.diffusers.find((d) => e.id === `H-${z.id}-t-${d.id}`);
         if (unit !== null) jobs.push({ l, z, part: { kind: 'unit', index: unit }, e }); else if (grille) jobs.push({ l, z, part: { kind: 'terminal', id: grille.id }, e });
       }
@@ -144,6 +161,45 @@ export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes ha
     }
     if (best) { places = best.q; now = best.src; at = best.r; }
   }
+
+  // the automatic chilled water riser, along the outside walls
+  const chilled = (c: Clash): boolean => c.kind === 'hard' && [c.a, c.b].some((e) => e.id.startsWith('H-chp-') && e.system === 'CHILLED-WATER' && e.props?.Tag === 'CHW riser');
+  if (late && !src.hvac.project.chilledWater?.riser && at.clashes.some(chilled)) {
+    const plain = (q: BimSources): number => { const v = { ...set, offsets: {}, routes: undefined, supports: false }; return score(findClashes(buildBimModel(q, v), v)); };
+    let least = plain(now);
+    let found: Places | null = null;
+    for (const riser of chwRiserPlaces(src.hvac.levels, src.hvac.project).slice(0, big ? 2 : 12)) {
+      const q = { ...places, chwRiser: riser };
+      const s = plain(withPlaces(src, q));
+      if (s < least) [least, found] = [s, q];
+      if (!s) break;
+    }
+    if (found) { places = found; now = withPlaces(src, found); at = look(now); }
+  }
+
+  // sprinklers, along their branch line or with it
+  const stuck = new Set<string>();
+  for (let turn = 0; turn < (big ? 4 : 16); turn++) {
+    const place = placer(now, set.shift);
+    let job: HeadJob | null = null;
+    for (const c of at.clashes) {
+      const q: HeadJob | null = c.kind === 'hard' ? headJob(now.fire, c, at.model.elements, at.model.levels, (id) => place.fire(id).at, late) : null;
+      if (q && !stuck.has(q.key)) { job = q; break; }
+    }
+    if (!job) break;
+    stuck.add(job.key);
+    let left = big ? 2 : 5;
+    for (const t of job.tries) {
+      const project = withHeadsMoved(now.fire, job.levelId, job.roomId, t.to);
+      if (!project) continue;
+      const q: Places = { ...places, fire: project };
+      const s = withPlaces(src, q);
+      const m = look(s);
+      if (m.s < at.s) { places = q; now = s; at = m; break; }
+      if (!--left) break;
+    }
+  }
+  if (places.fire) places = { ...places, fire: settled(places.fire) };
   return places;
 }
 /** Number at the end of an element id. */

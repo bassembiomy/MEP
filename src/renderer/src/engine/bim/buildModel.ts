@@ -20,6 +20,7 @@ import { drainDepth, plumbingElements, waterDepth } from './fromPlumbing';
 import { layoutClashes } from '../hvacEdit/moveParts';
 import { continuityNotes } from './continuity';
 import { crossAt } from './geom2';
+import { clearRods } from './unitHangers';
 import { withOffsets } from './pipeFamilies';
 
 interface Place { at: ToWorld; size: { w: number; h: number } | null; entities: DxfEntity[] }
@@ -152,7 +153,7 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
     }
     if (pl && plUsed && Math.abs(st[l.plumbing!].z - l.elev) > 0.01) notes.push({ status: 'WARN', text: `${l.name} is at ${l.elev.toFixed(2)} m here and at ${st[l.plumbing!].z.toFixed(2)} m in the plumbing project.` });
   });
-  if (fireUsed(s)) elements.push(...fireElements(s.fire, fireResult(s), levels.flatMap((level, i) => (level.fire && fireLevel(level) ? [{ level, zones: zones[i], ...((): { at: ToWorld; mpu: number } => { const q = place.fire(level.fire); return { at: q.at, mpu: 1 }; })() }] : []))));
+  if (fireUsed(s)) elements.push(...fireElements(s.fire, fireResult(s), levels.flatMap((level, i) => (level.fire && fireLevel(level) ? [{ level, zones: zones[i], ...((): { at: ToWorld; mpu: number } => { const q = place.fire(level.fire); return { at: q.at, mpu: 1 }; })() }] : [])), elements));
   if (plUsed) {
     const list = levels.flatMap((level, i) => (level.plumbing !== null && st[level.plumbing] ? [{ level, zones: zones[i], at: place.plumbing(st[level.plumbing].levelId).at, below: i ? { level: levels[i - 1], zones: zones[i - 1] } : null, index: level.plumbing }] : []));
     elements.push(...plumbingElements(s.plumbing.project, s.plumbing.design, list, notes));
@@ -187,6 +188,7 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
       say(`${fan.name} ${fan.garage ? 'were' : 'was'}`, q.moved);
     }
   }
+  clearRods(elements);
   const site = s.plumbing.project.site;
   if (elements.some((e) => e.disc === 'PLUMBING' && e.cat === 'tank') && !site.groundTank && !site.plant?.ground?.outline && !site.plant?.ground?.tank) notes.push({ status: 'WARN', text: 'The water tank and its pumps stand in an automatic place that knows nothing of the rooms. Mark the tank room on the Plumbing plan before the clash test is final.' });
   if (!elements.some((e) => e.disc !== 'BUILDING')) notes.push({ status: 'WARN', text: 'Nothing is designed yet. Design at least one system in the HVAC, Fire or Plumbing tab.' });
