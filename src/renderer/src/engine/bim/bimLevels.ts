@@ -23,6 +23,8 @@ export interface BimSettings {
   offsets: Record<string, PipeOffset[]>;
   /** Route of the chilled water pipes that the offsets belong to, by HVAC level. */
   routes?: Record<string, ChwRoute>;
+  /** Levels the user keeps out of the building: `hvac:id`, `fire:id`, `plumbing:level#storey`. */
+  leftOut?: string[];
   /** Decisions of the coordinator by clash key. */
   review: Record<string, { status: ClashStatus; note?: string }>;
 }
@@ -43,39 +45,110 @@ const hvacRows = (s: BimSources): Row[] => s.hvac.levels.map((l, i, a) => ({ nam
 const fireRows = (s: BimSources): Row[] => [...s.fire.levels].sort((a, b) => a.elevationM - b.elevationM).map((l) => ({ name: l.name, elev: l.elevationM, height: l.floorToFloorM, roof: l.isRoof }));
 const plRows = (s: BimSources): Row[] => s.plumbing.design.storeys.map((q) => ({ name: q.label, elev: q.z, height: q.ftf, roof: q.use === 'roof' }));
 
-const near = <T,>(list: readonly T[], z: (t: T) => number, elev: number): T | undefined => {
-  const best = list.reduce<T | undefined>((b, t) => (b === undefined || Math.abs(z(t) - elev) < Math.abs(z(b) - elev) ? t : b), undefined);
-  return best !== undefined && Math.abs(z(best) - elev) <= 1 ? best : undefined;
+/** Plumbing floors that somebody worked on; a new project starts with a template of floors. */
+export const plumbingTouched = (s: Pick<BimSources, 'plumbing'>): boolean => {
+  const p = s.plumbing.project;
+  return p.shafts.length > 0 || p.levels.some((l) => l.fixtures.length > 0 || l.people > 0 || l.underlay !== null || l.guides.length > 0 || Object.keys(l.quantities).length > 0)
+    || p.levels.map((l) => `${l.name}|${l.count}|${l.floorToFloor}`).join() !== 'Ground Floor|1|3,Typical Floor|5|3,Roof|1|3';
 };
+/** The disciplines whose floors are floors of the building. */
+export function included(s: BimSources): Record<DiscKey, boolean> {
+  const fire = s.fire.levels.length > 0;
+  const plumbing = plumbingTouched(s);
+  return { fire, plumbing, hvac: hvacUsed(s) || s.hvac.levels.length > 1 || s.hvac.levels.some((l) => l.underlay !== null) || (!fire && !plumbing) };
+}
 
-/** Levels taken from the projects: the discipline with most levels leads, the others are matched by elevation. */
+/** One floor of a discipline. */
+export interface DiscLevel { key: string; name: string; elev: number; height: number; roof: boolean; plan: string | null }
+export const storeyKey = (s: Pick<BimSources, 'plumbing'>, index: number): string | undefined => {
+  const q = s.plumbing.design.storeys[index];
+  return q && `${q.levelId}#${s.plumbing.design.storeys.slice(0, index).filter((o) => o.levelId === q.levelId).length}`;
+};
+export function discLevels(s: BimSources, d: DiscKey): DiscLevel[] {
+  if (d === 'hvac') return hvacRows(s).map((r, i) => ({ ...r, key: s.hvac.levels[i].id, plan: s.hvac.levels[i].underlay?.fileName ?? null }));
+  if (d === 'fire') return [...s.fire.levels].sort((a, b) => a.elevationM - b.elevationM).map((l, i) => ({ ...fireRows(s)[i], key: l.id, plan: l.drawing?.fileName ?? null }));
+  const once = new Map(s.plumbing.project.levels.map((l) => [l.id, l.count === 1 ? l.underlay?.fileName ?? null : null]));
+  return plRows(s).map((r, i) => ({ ...r, key: String(s.plumbing.design.storeys[i].index), plan: once.get(s.plumbing.design.storeys[i].levelId) ?? null }));
+}
+const DISCS: DiscKey[] = ['hvac', 'fire', 'plumbing'];
+const plain = (name: string): string => name.toLowerCase().replace(/\b(floor|level|storey|fl|lvl)\b/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** Finds the floor of each level: the same plan file first, when it is used on one floor only, then the elevation, then the name. */
+function pair(rows: readonly { name: string; elev: number; plan: string | null }[], items: readonly DiscLevel[]): Map<number, DiscLevel> {
+  const out = new Map<number, DiscLevel>();
+  const left = new Set(items);
+  const free = (): number[] => rows.map((_, i) => i).filter((i) => !out.has(i));
+  const take = (i: number, q: DiscLevel): void => { out.set(i, q); left.delete(q); };
+  const only = (key: (q: { name: string; plan: string | null }) => string | null): void => {
+    for (const q of [...left]) {
+      const k = key(q);
+      if (!k || items.filter((o) => key(o) === k).length > 1) continue;
+      const found = rows.flatMap((r, i) => (key(r) === k ? [i] : []));
+      if (found.length === 1 && !out.has(found[0])) take(found[0], q);
+    }
+  };
+  only((q) => q.plan);
+  const gaps = free().flatMap((i) => [...left].map((q) => ({ i, q, d: Math.abs(rows[i].elev - q.elev) }))).filter((g) => g.d <= 1).sort((a, b) => a.d - b.d);
+  for (const g of gaps) if (!out.has(g.i) && left.has(g.q)) take(g.i, g.q);
+  only((q) => plain(q.name) || null);
+  return out;
+}
+
+const blank = (r: { name: string; elev: number; height: number; roof: boolean }, id: string): BimLevel => ({
+  id, name: r.name, elev: r3(r.elev), height: r3(r.height), slab: 0.2, beam: r.roof || r.height < 3.3 ? 0 : 0.4, ceiling: r.roof || /garage|basement|parking|roof/i.test(r.name) ? null : r3(Math.min(2.6, r.height - 0.65)),
+  hvac: null, fire: null, plumbing: null, order: [...BANDS], fixed: {}
+});
+export const nextId = (levels: readonly BimLevel[]): string => `BL-${Math.max(0, ...levels.map((l) => Number(l.id.replace(/\D/g, '')) || 0)) + 1}`;
+
+/** Floors of the building from the projects: the discipline with most levels leads, the levels of the others join their floor or make a new one. */
 export function levelsFromProjects(s: BimSources): BimLevel[] {
-  const sets = [hvacUsed(s) ? hvacRows(s) : [], fireUsed(s) ? fireRows(s) : [], plumbingUsed(s) ? plRows(s) : []];
+  const used = [hvacUsed(s) ? hvacRows(s) : [], fireUsed(s) ? fireRows(s) : [], plumbingUsed(s) ? plRows(s) : []];
+  const has = included(s);
+  const sets = used.some((r) => r.length) ? used : [has.hvac ? hvacRows(s) : [], has.fire ? fireRows(s) : [], has.plumbing ? plRows(s) : []];
   const rows = sets.reduce((a, b) => (b.length > a.length ? b : a));
-  return linkLevels((rows.length ? rows : hvacRows(s)).map((r, i) => ({
-    id: `BL-${i + 1}`, name: r.name, elev: r3(r.elev), height: r3(r.height), slab: 0.2, beam: r.roof || r.height < 3.3 ? 0 : 0.4, ceiling: r.roof || /garage|basement|parking|roof/i.test(r.name) ? null : r3(Math.min(2.6, r.height - 0.65)),
-    hvac: null, fire: null, plumbing: null, order: [...BANDS], fixed: {}
-  })), s);
+  return withMissing(linkLevels((rows.length ? rows : hvacRows(s)).map((r, i) => blank(r, `BL-${i + 1}`)), s), s);
 }
 /** Matches the levels of the disciplines again after the elevations changed. */
 export function linkLevels(levels: BimLevel[], s: BimSources): BimLevel[] {
-  return levels.map((l) => ({
-    ...l,
-    hvac: near(s.hvac.levels, (q) => q.elevation, l.elev)?.id ?? null,
-    fire: near(s.fire.levels, (q) => q.elevationM, l.elev)?.id ?? null,
-    plumbing: near(s.plumbing.design.storeys, (q) => q.z, l.elev)?.index ?? null
-  }));
+  const plans = levels.map((): string | null => null);
+  const out = levels.map((l): BimLevel => ({ ...l, hvac: null, fire: null, plumbing: null, plumbingOn: undefined }));
+  const has = included(s);
+  const byName = DISCS.filter((d) => has[d]).map((d) => ({ d, items: discLevels(s, d) })).sort((a, b) => b.items.length - a.items.length);
+  for (const { d, items } of byName) for (const [i, q] of pair(out.map((l, j) => ({ ...l, plan: plans[j] })), items)) {
+    plans[i] ??= q.plan;
+    if (d === 'plumbing') { out[i].plumbing = Number(q.key); out[i].plumbingOn = storeyKey(s, Number(q.key)); } else out[i][d] = q.key;
+  }
+  return out;
 }
-/** Links made earlier stay when heights change. A deleted level loses its link, a new one is linked by its elevation. '' and -1 = the user wants none. */
-export function keepLinks(levels: BimLevel[], s: BimSources): BimLevel[] {
-  const auto = linkLevels(levels, s);
+/** Adds the levels of the projects that no floor shows, each on its own floor. Levels the user has left out stay out. */
+export function withMissing(levels: BimLevel[], s: BimSources, leftOut: readonly string[] = []): BimLevel[] {
+  const has = included(s);
+  const out = [...levels];
+  for (const d of DISCS) if (has[d]) for (const q of discLevels(s, d)) {
+    if (out.some((l) => String(l[d]) === q.key) || leftOut.includes(`${d}:${d === 'plumbing' ? storeyKey(s, Number(q.key)) : q.key}`)) continue;
+    const l = blank(q, nextId(out));
+    if (d === 'plumbing') { l.plumbing = Number(q.key); l.plumbingOn = storeyKey(s, Number(q.key)); } else l[d] = q.key;
+    out.push(l);
+  }
+  return out.length === levels.length ? levels : out.sort((a, b) => a.elev - b.elev);
+}
+/** Links made earlier stay when heights change. A deleted level loses its link, a new one is linked by plan, elevation or name. '' and -1 = the user wants none. */
+export function keepLinks(levels: BimLevel[], s: BimSources, leftOut: readonly string[] = []): BimLevel[] {
   const has = { hvac: new Set(s.hvac.levels.map((l) => l.id)), fire: new Set(s.fire.levels.map((l) => l.id)) };
-  const storeys = new Set(s.plumbing.design.storeys.map((q) => q.index));
-  const used = { hvac: new Set(levels.map((l) => l.hvac)), fire: new Set(levels.map((l) => l.fire)), plumbing: new Set(levels.map((l) => l.plumbing)) };
-  return levels.map((l, i) => {
-    const pick = (k: 'hvac' | 'fire'): string | null => (l[k] === '' || (l[k] && has[k].has(l[k]!)) ? l[k] : used[k].has(auto[i][k]) ? null : auto[i][k]);
-    const plumbing = l.plumbing === -1 || (l.plumbing !== null && storeys.has(l.plumbing)) ? l.plumbing : used.plumbing.has(auto[i].plumbing) ? null : auto[i].plumbing;
-    return { ...l, hvac: pick('hvac'), fire: pick('fire'), plumbing };
+  const storeys = s.plumbing.design.storeys;
+  const byKey = new Map(storeys.map((q) => [storeyKey(s, q.index)!, q.index]));
+  const kept = levels.map((l): BimLevel => {
+    const plumbing = l.plumbing === -1 ? -1 : l.plumbingOn !== undefined ? byKey.get(l.plumbingOn) ?? null : l.plumbing !== null && storeys.some((q) => q.index === l.plumbing) ? l.plumbing : null;
+    return { ...l, hvac: l.hvac === '' || has.hvac.has(l.hvac ?? '') ? l.hvac : null, fire: l.fire === '' || has.fire.has(l.fire ?? '') ? l.fire : null, plumbing, plumbingOn: plumbing === null || plumbing < 0 ? undefined : storeyKey(s, plumbing) };
+  });
+  const auto = linkLevels(levels, s).map((l) => ({ ...l, hvac: leftOut.includes(`hvac:${l.hvac}`) ? null : l.hvac, fire: leftOut.includes(`fire:${l.fire}`) ? null : l.fire, plumbing: leftOut.includes(`plumbing:${l.plumbingOn}`) ? null : l.plumbing }));
+  const taken = { hvac: new Set(kept.map((l) => l.hvac)), fire: new Set(kept.map((l) => l.fire)), plumbing: new Set(kept.map((l) => l.plumbing)) };
+  return kept.map((l, i) => {
+    const plumbing = l.plumbing === null && !taken.plumbing.has(auto[i].plumbing) ? auto[i].plumbing : l.plumbing;
+    return {
+      ...l, plumbing, plumbingOn: plumbing === null || plumbing < 0 ? undefined : storeyKey(s, plumbing),
+      hvac: l.hvac === null && !taken.hvac.has(auto[i].hvac) ? auto[i].hvac : l.hvac, fire: l.fire === null && !taken.fire.has(auto[i].fire) ? auto[i].fire : l.fire
+    };
   });
 }
 /** Levels of a project with content that no level of the model shows. */

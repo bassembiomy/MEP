@@ -19,7 +19,7 @@ export function parseBimFile(json: string): BimFile {
     ceiling: typeof l.ceiling === 'number' ? num(l.ceiling, 2.6, 1.5, 50) : null, order: Array.isArray(l.order) ? l.order.filter((b) => BANDS.includes(b)) : [...BANDS], fixed: l.fixed ?? {}
   }));
   return {
-    settings: { levels, shift: { hvac: move(s.shift?.hvac), fire: move(s.shift?.fire), plumbing: move(s.shift?.plumbing) }, clearance: num(s.clearance, 0.025, 0, 0.5), supports: s.supports !== false, offsets: s.offsets ?? {}, review: s.review ?? {} },
+    settings: { levels, shift: { hvac: move(s.shift?.hvac), fire: move(s.shift?.fire), plumbing: move(s.shift?.plumbing) }, clearance: num(s.clearance, 0.025, 0, 0.5), supports: s.supports !== false, offsets: s.offsets ?? {}, review: s.review ?? {}, ...(Array.isArray(s.leftOut) ? { leftOut: s.leftOut.map(String) } : {}) },
     hvac: JSON.stringify(o.hvac), fire: JSON.stringify(o.fire), plumbing: JSON.stringify(o.plumbing)
   };
 }

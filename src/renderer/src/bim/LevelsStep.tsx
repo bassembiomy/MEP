@@ -20,7 +20,7 @@ export const LevelsStep: React.FC<{ data: BimData }> = ({ data }) => {
     { key: 'fire', name: 'Fire level', options: src.fire.levels.map((l) => [l.id, l.name]) },
     { key: 'plumbing', name: 'Plumbing floor', options: src.plumbing.design.storeys.map((q) => [String(q.index), q.label]) }
   ]
-  const setLink = (l: BimLevel, key: DiscKey, v: string): void => s.setLevel(l.id, key === 'plumbing' ? { plumbing: v === '' ? -1 : Number(v) } : { [key]: v })
+  const setLink = (l: BimLevel, key: DiscKey, v: string): void => s.link(l.id, key, v === '' ? null : key === 'plumbing' ? Number(v) : v)
   const worst = { FAIL: 0, WARN: 1, INFO: 2 }
   const notes = [...m.notes].sort((a, b) => worst[a.status] - worst[b.status])
   return (

@@ -26,6 +26,8 @@ import { Award, ClipboardCheck, Coins, Fan, FileSpreadsheet, Gauge, LayoutList, 
 import { ChilledWaterPanel } from './panels/ChilledWaterPanel';
 import { SmokePanel } from './panels/SmokePanel';
 import { ReviewPanel } from './panels/ReviewPanel';
+import { BuildingTree } from './components/BuildingTree';
+import { follow } from './store/buildingStore';
 import { AppHeader } from './components/AppHeader';
 import { DesignConditions } from './components/DesignConditions';
 import { type TabItem, Tabs } from './components/Tabs';
@@ -54,7 +56,9 @@ function App(): React.JSX.Element {
     if (discardOk()) await openProject();
   }, [openProject]);
   const discipline = useFireProtectionStore((s) => s.discipline);
-  const setDiscipline = useFireProtectionStore((s) => s.setDiscipline);
+  const openDiscipline = useFireProtectionStore((s) => s.setDiscipline);
+  // the same floor of the building stays open
+  const setDiscipline = useCallback((d: typeof discipline): void => { openDiscipline(d); follow(d); }, [openDiscipline]);
   const isFire = discipline === 'fire';
   const isPlumbing = discipline === 'plumbing';
   const isBim = discipline === 'bim';
@@ -137,7 +141,7 @@ function App(): React.JSX.Element {
               {hvacError && <div role="alert" className="text-xs rounded-lg px-4 py-3 border border-red-800 text-red-200 bg-red-950/40">{hvacError}</div>}
               <HvacProjectBar />
               <div className="flex gap-4 items-stretch">
-                <Toolbar />
+                <div className="flex flex-col gap-4 w-60 shrink-0"><BuildingTree at="hvac" /><Toolbar /></div>
                 <div className="flex-1 min-w-0"><FloorPlanCanvas /></div>
               </div>
               <Tabs label="HVAC views" items={HVAC_TABS} active={activeTab} onPick={setActiveTab} />

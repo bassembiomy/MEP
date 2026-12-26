@@ -26,7 +26,8 @@ export function guessCadUnit(insUnits: number | null, bbox: BoundingBox): { unit
   return { unit: usual ?? order.find(plausible) ?? 'mm', sure: false };
 }
 
-function map(entities: readonly DxfEntity[], f: number, fy: number, dx: number, dy: number): DxfEntity[] {
+/** Points of a plan times f and fy, moved by dx and dy. */
+export function mapPlan(entities: readonly DxfEntity[], f: number, fy: number, dx: number, dy: number): DxfEntity[] {
   return entities.map((e) => ({
     ...e,
     ...(e.x === undefined ? {} : { x: e.x * f + dx }),
@@ -40,7 +41,7 @@ function map(entities: readonly DxfEntity[], f: number, fy: number, dx: number, 
 export function placeUnderlay(entities: readonly DxfEntity[], bbox: BoundingBox, unit: CadUnit, pxPerMetre: number): { entities: DxfEntity[]; bbox: BoundingBox } {
   const f = metresOf(unit) * pxPerMetre;
   return {
-    entities: map(entities, f, -f, -bbox.minX * f, bbox.maxY * f),
+    entities: mapPlan(entities, f, -f, -bbox.minX * f, bbox.maxY * f),
     bbox: { minX: 0, minY: 0, maxX: (bbox.maxX - bbox.minX) * f, maxY: (bbox.maxY - bbox.minY) * f }
   };
 }
@@ -48,5 +49,5 @@ export function placeUnderlay(entities: readonly DxfEntity[], bbox: BoundingBox,
 /** The user corrects the unit: the plan is resized about its corner. */
 export function rescaleUnderlay(entities: readonly DxfEntity[], bbox: BoundingBox, from: CadUnit, to: CadUnit): { entities: DxfEntity[]; bbox: BoundingBox } {
   const f = metresOf(to) / metresOf(from);
-  return { entities: map(entities, f, f, 0, 0), bbox: { minX: bbox.minX * f, minY: bbox.minY * f, maxX: bbox.maxX * f, maxY: bbox.maxY * f } };
+  return { entities: mapPlan(entities, f, f, 0, 0), bbox: { minX: bbox.minX * f, minY: bbox.minY * f, maxX: bbox.maxX * f, maxY: bbox.maxY * f } };
 }

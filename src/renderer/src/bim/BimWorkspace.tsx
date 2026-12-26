@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useMemo } from 'react'
+import { BuildingTree } from '../components/BuildingTree'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { type BimSettings, type BimSources, fireUsed, hvacUsed, plumbingUsed } from '../engine/bim/bimLevels'
 import type { BimModel } from '../engine/bim/bimTypes'
@@ -44,6 +45,7 @@ export const BimWorkspace: React.FC = () => {
       <Steps items={steps} active={step} onPick={setStep} prefix="bim-step">
         {busy && <Working small text="Updating the model" />}
       </Steps>
+      <div className="flex flex-col lg:flex-row gap-4 items-stretch flex-1 min-w-0"><BuildingTree at="bim" className="lg:w-60 shrink-0 self-start w-full" /><div className="flex-1 min-w-0 flex flex-col gap-4">
       <ErrorBoundary key={step} area={steps.find((q) => q.id === step)!.title}>
         {step === 'levels' ? <LevelsStep data={data} />
           : !parts ? <div className={`${card} text-sm text-neutral-400 text-center`}>The model is made from your HVAC, Fire Fighting and Plumbing projects. Design at least one of them first, or open a building file.</div>
@@ -51,6 +53,7 @@ export const BimWorkspace: React.FC = () => {
           : step === 'drawings' ? <BimDrawingsStep data={data} />
           : <Suspense fallback={<Working text="Opening the 3D view..." />}><ModelStep data={data} clashMode={step === 'clashes'} /></Suspense>}
       </ErrorBoundary>
+      </div></div>
     </main>
   )
 }

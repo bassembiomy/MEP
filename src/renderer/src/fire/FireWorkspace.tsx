@@ -21,6 +21,7 @@ import { useFireProtectionStore, type FireView } from '../store/fireProtectionSt
 import { useShallow } from 'zustand/react/shallow'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { useFireProjectStore } from '../store/fireProjectStore'
+import { BuildingTree } from '../components/BuildingTree'
 import { ProjectTree } from './project/ProjectTree'
 import { PropertiesPanel } from './project/PropertiesPanel'
 import { ProjectPane } from './project/ProjectNodeView'
@@ -172,6 +173,7 @@ export const FireWorkspace: React.FC = () => {
   return (
     <main className="flex-1 grid grid-cols-1 xl:grid-cols-[260px_minmax(0,1fr)_300px] gap-4 p-4">
       <aside className="flex flex-col gap-3 min-w-0 xl:sticky xl:top-17 xl:self-start">
+        <BuildingTree at="fire" />
         <ProjectTree />
       </aside>
       <div className="flex flex-col gap-5 min-w-0">

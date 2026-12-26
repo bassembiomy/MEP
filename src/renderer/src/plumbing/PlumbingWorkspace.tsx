@@ -1,5 +1,6 @@
 import React from 'react'
 import { Steps } from '../components/Tabs'
+import { BuildingTree } from '../components/BuildingTree'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { ServiceCostPanel } from '../panels/ServiceCostPanel'
 import { type PlStep, usePlumbingStore } from '../store/plumbingStore'
@@ -25,9 +26,11 @@ export const PlumbingWorkspace: React.FC = () => {
     <main className="flex-1 flex flex-col gap-4 p-4">
       {fileError && <div role="alert" className="text-xs rounded-xl px-4 py-3 border border-red-800 text-red-200 bg-red-950/40">{fileError}</div>}
       <Steps items={steps} active={step} onPick={setStep} prefix="pl-step" />
+      <div className="flex flex-col lg:flex-row gap-4 items-stretch flex-1 min-w-0"><BuildingTree at="plumbing" className="lg:w-60 shrink-0 self-start w-full" /><div className="flex-1 min-w-0 flex flex-col gap-4">
       <ErrorBoundary key={step} area={steps.find((q) => q.id === step)!.title}>
         {step === 'project' ? <ProjectStep /> : step === 'plans' ? <PlansStep /> : step === 'design' ? <DesignStep /> : step === 'cost' ? <ServiceCostPanel disc="PLUMBING" name={p.name} pricing={p.pricing} save={setPricing} /> : <DrawingsStep />}
       </ErrorBoundary>
+      </div></div>
     </main>
   )
 }

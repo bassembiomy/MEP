@@ -176,6 +176,8 @@ interface FireProjectState {
   removeFromTypical: (levelId: Id) => void
 
   importDrawing: (levelId: Id, file: File) => Promise<void>
+  /** Plan taken from another discipline, mm, y up. */
+  setPlan: (levelId: Id, plan: { fileName: string; entities: DxfEntity[]; blocks?: DxfEntity[]; sure: boolean }) => void
   calibrate: (
     levelId: Id,
     a: { x: number; y: number },
@@ -611,6 +613,12 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       } catch (e) {
         set({ lastError: `Could not import the drawing: ${errMsg(e)}` })
       }
+    },
+    setPlan: (levelId, plan) => {
+      apply((p) => M.setDrawing(p, levelId, {
+        fileName: plan.fileName, sourceFormat: plan.fileName.toLowerCase().endsWith('.dwg') ? 'dwg' : 'dxf',
+        entities: plan.entities, blocks: plan.blocks, layers: buildLayers(plan.entities), insUnits: plan.sure ? 4 : null
+      }))
     },
     calibrate: (levelId, a, b, realLengthM) => {
       apply((p) => M.calibrateLevel(p, levelId, a, b, realLengthM))

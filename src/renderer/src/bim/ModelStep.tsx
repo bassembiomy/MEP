@@ -11,6 +11,7 @@ import { btn, card, input } from '../plumbing/plUi'
 import { useBimStore } from '../store/bimStore'
 import { useFireProtectionStore } from '../store/fireProtectionStore'
 import type { BimData } from './BimWorkspace'
+import { useBuildingStore } from '../store/buildingStore'
 import { ModelView, type ModelViewHandle, type ViewName } from './ModelView'
 
 const VIEWS: [ViewName, string][] = [['3d', '3D'], ['top', 'Top'], ['south', 'South'], ['east', 'East']]
@@ -41,7 +42,9 @@ export const ModelStep: React.FC<{ data: BimData; clashMode: boolean }> = ({ dat
   const view = useRef<ModelViewHandle>(null)
   const { geometry, failed } = useGeometry(data)
   const [hidden, setHidden] = useState<ReadonlySet<SystemId>>(new Set())
-  const [level, setLevel] = useState<string | null>(null)
+  const shown = useBuildingStore((s) => s.shown)
+  const level = model.levels.some((l) => l.id === shown) ? shown : null
+  const setLevel = (shown: string | null): void => useBuildingStore.setState({ shown })
   const [picked, setPicked] = useState<string | null>(null)
   const { clash: key, setClash } = useBimStore()
   const clash = clashMode ? clashes.find((c) => c.key === key) ?? null : null

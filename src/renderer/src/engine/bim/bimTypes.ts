@@ -56,6 +56,8 @@ export interface BimLevel {
   /** Suspended ceiling above the floor, m; null = open to the slab. */
   ceiling: number | null;
   /** Matching levels of the discipline projects; plumbing by storey number. */
+  /** Plumbing level and its storey (`level#0`), so that the link stays when floors are added below. */
+  plumbingOn?: string;
   hvac: string | null;
   fire: string | null;
   plumbing: number | null;

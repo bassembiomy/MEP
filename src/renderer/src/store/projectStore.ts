@@ -266,6 +266,9 @@ interface ProjectState {
   copyLevel: () => void;
   updateLevel: (id: string, updates: { name?: string; elevation?: number }) => void;
   deleteLevel: (id: string) => void;
+  /** New empty level at an elevation; returns its id. The open level stays open. */
+  insertLevel: (name: string, elevation: number) => string;
+  setLevelPlan: (id: string, plan: Pick<HvacLevel, 'dxfEntities' | 'dxfBoundingBox' | 'underlay'>) => void;
   /** Design the air system of rooms of the active level again; locked rooms stay. Returns the rooms that failed. */
   designRooms: (ids: string[]) => string[];
   newProject: () => void;
@@ -523,6 +526,18 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   }),
 
   updateLevel: (id, updates) => set((state) => ({ levels: byElevation(state.levels.map((l) => (l.id === id ? { ...l, ...updates } : l))) })),
+
+  insertLevel: (name, elevation) => {
+    const next = emptyLevel(newId('level'), name, Math.round(elevation * 1000) / 1000);
+    set((state) => ({ levels: byElevation([...allLevels(state), next]) }));
+    return next.id;
+  },
+
+  setLevelPlan: (id, plan) => {
+    const dxfLayers: Record<string, DxfLayerInfo> = {};
+    for (const e of plan.dxfEntities) { const name = e.layer || '0'; (dxfLayers[name] ??= { name, visible: true, count: 0 }).count++; }
+    set((state) => (id === state.activeLevelId ? { ...plan, dxfLayers } : { levels: state.levels.map((l) => (l.id === id ? { ...l, ...plan, dxfLayers } : l)) }));
+  },
 
   deleteLevel: (id) => set((state) => {
     const levels = allLevels(state);

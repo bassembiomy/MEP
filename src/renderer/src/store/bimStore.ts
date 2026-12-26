@@ -1,6 +1,6 @@
 /** Settings of the building model: levels, heights of the layers, shifts, reviews of clashes. The model itself is made from the three projects. */
 import { create } from 'zustand'
-import { type BimSettings, type BimSources, keepLinks, levelsFromProjects, setHeight } from '../engine/bim/bimLevels'
+import { type BimSettings, type BimSources, type DiscKey, keepLinks, levelsFromProjects, setHeight, storeyKey, withMissing } from '../engine/bim/bimLevels'
 import type { BimLevel } from '../engine/bim/bimTypes'
 import { JobStopped, bimJob, stopBimJob } from '../bim/bimClient'
 import { parseBimFile, serializeBimFile } from '../engine/bim/bimFile'
@@ -30,6 +30,8 @@ interface BimState {
   setClash: (key: string | null) => void
   change: (v: Partial<BimSettings>) => void
   setLevel: (id: string, v: Partial<BimLevel>) => void
+  /** Puts a level of a discipline (storey number for plumbing) on a floor; null leaves it out of the building. */
+  link: (id: string, disc: DiscKey, to: string | number | null) => void
   setHeight: (id: string, height: number) => void
   /** Same heights and layers for every floor above this one, without the roof. */
   copyUp: (id: string) => void
@@ -48,7 +50,8 @@ export function bimSources(): BimSources {
   const p = usePlumbingStore.getState()
   return { hvac: { project: h.project, levels: allLevels(h) }, fire: useFireProjectStore.getState().project, plumbing: { project: p.project, design: p.design } }
 }
-export const effectiveSettings = (s: BimSettings, src: BimSources): BimSettings => ({ ...s, levels: s.levels.length ? keepLinks(s.levels, src) : levelsFromProjects(src) })
+export const effectiveSettings = (s: BimSettings, src: BimSources): BimSettings => ({ ...s, levels: s.levels.length ? withMissing(keepLinks(s.levels, src, s.leftOut), src, s.leftOut) : levelsFromProjects(src) })
+const DISCS: DiscKey[] = ['hvac', 'fire', 'plumbing']
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 export const useBimStore = create<BimState>((set, get) => {
@@ -70,6 +73,20 @@ export const useBimStore = create<BimState>((set, get) => {
     change,
     // offsets belong to the old heights
     setLevel: (id, v) => change({ levels: now().levels.map((l) => (l.id === id ? { ...l, ...v } : l)), offsets: {} }),
+    link: (id, disc, to) => {
+      const src = bimSources()
+      const { levels, leftOut = [] } = now()
+      const at = levels.find((l) => l.id === id)
+      if (!at) return
+      const old = at[disc] === '' || at[disc] === -1 ? null : at[disc]
+      const put = (l: BimLevel, v: string | number | null): BimLevel => (disc === 'plumbing' ? { ...l, plumbing: v as number | null, plumbingOn: typeof v === 'number' && v >= 0 ? storeyKey(src, v) : undefined } : { ...l, [disc]: v })
+      const key = (v: string | number): string => `${disc}:${disc === 'plumbing' ? storeyKey(src, v as number) : v}`
+      // the two floors change places, so no level is lost
+      const next = levels.map((l) => (l.id === id ? put(l, to ?? (disc === 'plumbing' ? -1 : '')) : to !== null && l[disc] === to ? put(l, old) : l))
+      // a floor that gave its only level away is not a floor any more
+      const bare = (l: BimLevel): boolean => l.id !== id && l[disc] === null && DISCS.every((d) => l[d] === null || l[d] === '' || l[d] === -1) && levels.some((o) => o.id === l.id && o[disc] === to)
+      change({ levels: next.filter((l) => to === null || !bare(l)), offsets: {}, leftOut: to === null ? (old === null ? leftOut : [...leftOut, key(old)]) : leftOut.filter((k) => k !== key(to)) })
+    },
     setHeight: (id, height) => change({ levels: setHeight(now().levels, id, height), offsets: {} }),
     copyUp: (id) => {
       let levels = now().levels
@@ -80,7 +97,7 @@ export const useBimStore = create<BimState>((set, get) => {
       const ids = new Set(above.map((l) => l.id))
       change({ levels: levels.map((l) => (ids.has(l.id) ? { ...l, slab: src.slab, beam: src.beam, ceiling: src.ceiling, order: src.order, fixed: src.fixed, shared: src.shared } : l)), offsets: {} })
     },
-    relink: () => change({ levels: [], offsets: {} }),
+    relink: () => change({ levels: [], offsets: {}, leftOut: [] }),
     review: (key, v) => set((s) => ({ settings: { ...s.settings, review: { ...s.settings.review, [key]: { ...(s.settings.review[key] ?? { status: 'new' }), ...v } } }, dirty: true })),
     autoCoordinate: async () => {
       if (get().coordinating !== null) return
