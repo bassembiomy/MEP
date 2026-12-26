@@ -115,7 +115,8 @@ export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes ha
       const s = withPlaces(src, q);
       const r = look(s);
       if (r.s < (best?.r.s ?? at.s)) best = { q, src: s, r };
-      if (!r.s) break;
+      const ids = new Set(own.map((e) => e.id));
+      if (!r.s || (r.s <= at.s - 10 && !r.clashes.some((c) => c.kind === 'hard' && (ids.has(c.a.id) || ids.has(c.b.id))))) break;
     }
     if (best) { places = best.q; now = best.src; at = best.r; }
   };
@@ -190,7 +191,8 @@ export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes ha
       const s = withPlaces(src, q);
       const m = look(s);
       if (m.s < (best?.r.s ?? at.s)) best = { q, src: s, r: m };
-      if (!m.s || !--left) break;
+      // free of hard clashes here and none new elsewhere: no need to look farther
+      if ((m.s <= at.s - 10 && !m.clashes.some((c) => c.kind === 'hard' && (c.a.id === e.id || c.b.id === e.id))) || !--left) break;
     }
     if (best) { places = best.q; now = best.src; at = best.r; }
   }

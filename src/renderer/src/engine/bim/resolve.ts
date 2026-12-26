@@ -140,11 +140,14 @@ function betterRiser(src: BimSources, set: BimSettings, last: BimModel): { riser
   if (project.condensateRiser || !mine(findClashes(last, set))) return null;
   const at = (riser: { x: number; y: number }): BimSources => ({ ...src, hvac: { ...src.hvac, project: { ...project, condensateRiser: riser } } });
   // other pipes choose their ways anew once the drain has moved
-  const measure = (q: BimSources): number => score(findClashes(buildBimModel(q, { ...set, offsets: {}, routes: undefined, supports: false }, last.elements.length > 4000), set));
+  const large = last.elements.length > 4000;
+  const measure = (q: BimSources, quick = large): number => score(findClashes(buildBimModel(q, { ...set, offsets: {}, routes: undefined, supports: false }, quick), set));
   const now = measure(src);
   let best: { riser: { x: number; y: number }; s: number } | null = null;
-  // large models take a second or more each
-  for (const riser of riserPlaces(src.hvac.levels, project, last.elements.length > 4000 ? 2 : 7)) {
+  // large models take a second or more each; for the others a quick look tells which places to try with all ways looked for
+  const places = riserPlaces(src.hvac.levels, project, large ? 2 : 7);
+  const ranked = large ? places : places.map((riser) => ({ riser, s: measure(at(riser), true) })).sort((a, b) => a.s - b.s).slice(0, 4).map((q) => q.riser);
+  for (const riser of ranked) {
     const s = measure(at(riser));
     if (s < (best?.s ?? now)) best = { riser, s };
     if (!s) break;
