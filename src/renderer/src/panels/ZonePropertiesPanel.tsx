@@ -76,6 +76,7 @@ export const ZonePropertiesPanel: React.FC = () => {
     selectedZone.systemType === 'concealed' ||
     selectedZone.systemType === 'packaged' ||
     selectedZone.systemType === 'ahu' ||
+    selectedZone.systemType === 'fcu' ||
     selectedZone.systemType === 'vrf';
 
   const defaultSpaceTarget = DEFAULT_SPACE_NC_TARGETS[selectedZone.spaceTypeId] || {
@@ -259,6 +260,7 @@ export const ZonePropertiesPanel: React.FC = () => {
       updatedZone.systemType === 'concealed' ||
       updatedZone.systemType === 'packaged' ||
       updatedZone.systemType === 'ahu' ||
+      updatedZone.systemType === 'fcu' ||
       updatedZone.systemType === 'vrf';
 
     let finalOutdoorUnitPos = updatedZone.outdoorUnitPos;

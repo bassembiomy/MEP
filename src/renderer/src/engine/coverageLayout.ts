@@ -3,11 +3,12 @@
  * the room. Every way of designing a room ends here. A layout that already serves the floor and fits stays as it is;
  * otherwise the devices are set out in even modules, more of them when the reach asks for it, and the ducts follow.
  */
-import type { Diffuser, ProjectMetadata, Zone } from '../store/projectStore';
+import type { Diffuser, DuctSegment, ProjectMetadata, Zone } from '../store/projectStore';
 import { COVERAGE_TARGET, coverageOf, floorOf, frontOf, servedShare, serves, unitReachFt, type Floor, type Reaching, type Spot } from './coverage';
 import { STANDARD_EQUIPMENT_CATALOG } from './hvacCatalogs';
 import { mmPerPixel, terminalWidthMm, unitShape } from './hvacDrawing/components';
 import { catalogOf, zoneLoads } from './hvacDrawing/hvacData';
+import { badReturns, lacksReturn, unitsWithoutReturn, withReturnDucts } from './hvacEdit/returnPath';
 import { ductless, isReturn, outdoorUnitsOf, unitsOf } from './hvacDrawing/tags';
 import { layoutClashes, ownership, refitZone, reroute, withReturnAir } from './hvacEdit/moveParts';
 import { boxAt, boxInRoom, grow, overlaps, unitBox } from './hvacEdit/plan';
@@ -308,8 +309,43 @@ function coverWithDiffusers(z: Zone, project: ProjectMetadata): Zone {
   return best.zone;
 }
 
+/** Units that leave no way for their return ducts, such as two side by side in a corridor, stand one after the other along the room instead. */
+function withWayBack(z: Zone, project: ProjectMetadata): Zone {
+  if (z.isEquipmentLocked || z.isDiffusersLocked || z.isDuctLocked || (z.returnAir ?? project.returnAir ?? 'ducted') !== 'ducted') return z;
+  const wrong = (q: Zone): number => (lacksReturn(q, project) ? 1 : 0) + unitsWithoutReturn(q, project) + badReturns(q, project);
+  if (!wrong(z)) return z;
+  const n = unitsOf(z).length;
+  const trunk = z.ducts.find((d) => d.type !== 'return');
+  if (!n || !trunk) return z;
+  const at = (k: 0 | 1): number[] => z.points.filter((_, i) => i % 2 === k);
+  const [xs, ys] = [at(0), at(1)];
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const long = x1 - x0 >= y1 - y0;
+  const [faults, reach] = [layoutClashes(z, project).length, coverageOf(z, project)?.ratio ?? 0];
+  let best: { zone: Zone; f: number; c: number } | undefined;
+  for (const across of [0.5, 0.35, 0.65]) for (const along of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+    // the first and last unit mirror each other, so both leave the ends of the room free
+    const units = Array.from({ length: n }, (_, i) => {
+      const t = (i + (i % 2 ? 1 - along : along)) / n;
+      return round(long ? { x: x0 + t * (x1 - x0), y: y0 + across * (y1 - y0) } : { x: x0 + across * (x1 - x0), y: y0 + t * (y1 - y0) });
+    });
+    // everything is routed again from the new places: a stub tells which unit feeds what
+    const ducts = units.map((u, i): DuctSegment => ({ ...trunk, id: `duct-${z.id}-${i}-1`, points: [u.x, u.y, u.x + (long ? 1 : 0), u.y + (long ? 0 : 1)] }));
+    let k = 0;
+    const back = z.diffusers.filter(isReturn);
+    const diffusers = z.diffusers.map((d) => (isReturn(d) && n > 1 ? { ...d, ...units[Math.floor((k++ * n) / back.length)] } : d));
+    const moved = { ...z, ducts, diffusers, unitPos: units[0], ...(z.unitPositions?.length ? { unitPositions: units } : {}) };
+    const next = withReturnDucts(coverWithDiffusers(moved, project), project);
+    const [f, c] = [layoutClashes(next, project).length, Math.min(COVERAGE_TARGET, coverageOf(next, project)?.ratio ?? 0)];
+    if (wrong(next) || f > faults || c < Math.min(reach, COVERAGE_TARGET) - 0.02 || (best && (f > best.f || (f === best.f && c <= best.c)))) continue;
+    best = { zone: next, f, c };
+    if (!f && c >= COVERAGE_TARGET) return next;
+  }
+  return best?.zone ?? z;
+}
+
 /** The room with its air devices reaching the whole floor, as far as its kind of system can. `resize`: ductless units may change size within their range. */
 export function coverRoom(z: Zone, project: ProjectMetadata, resize = false): Zone {
   if (z.manualLayout || z.points.length < 6) return z;
-  return z.systemType === 'cassette' || z.systemType === 'high-wall' ? (ductless(z) ? coverWithUnits(z, project, resize) : z) : coverWithDiffusers(z, project);
+  return z.systemType === 'cassette' || z.systemType === 'high-wall' ? (ductless(z) ? coverWithUnits(z, project, resize) : z) : withWayBack(withReturnDucts(coverWithDiffusers(z, project), project), project);
 }

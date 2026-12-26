@@ -5,6 +5,7 @@ import { catalogOf, requiredEsp, zoneLoads } from '../hvacDrawing/hvacData';
 import { unitsOf } from '../hvacDrawing/tags';
 import { roomStatus } from '../hvacProject/roomStatus';
 import { airFactor, pressureAt, rhOf, saturatedW } from '../psychro';
+import { looseReturns } from '../hvacEdit/returnPath';
 import { designChilledWater } from '../chilledWater/chwDesign';
 import { type SmokeCheck, designGarage, designStair } from '../smoke/smokeControl';
 import { BTUH_PER_W, CFM_PER_LPS, fToC } from '../units';
@@ -85,6 +86,7 @@ export function reviewHvac(p: ProjectMetadata, levels: readonly ReviewLevel[]): 
     });
     const limit = (p.indoorRh ?? 50) + 10;
     bad('Room humidity', `Stays at ${limit} % or less at the design load`, 'ASHRAE Fundamentals, Psychrometrics', 'WARN', (z) => { const a = roomAir(calculateZoneLoad(z, p), p); return a && a.rh > limit ? `about ${Math.round(a.rh)} %` : null; });
+    bad('Return air', 'Every return grille has its duct', undefined, 'WARN', (z) => (looseReturns(z, p).length && (z.returnAir ?? p.returnAir ?? 'ducted') === 'ducted' ? 'no way for a return duct: the air goes through the ceiling void' : null));
     bad('Outdoor air', 'The supply air covers the outdoor air of ASHRAE 62.1', 'ASHRAE 62.1, 6.2', 'WARN', (z) => { const l = zoneLoads(z, p); return l.thermalCfm < l.vozCfm ? 'outdoor air is more than the cooling needs: plan reheat or a separate outdoor air unit' : null; });
     if ((p.altitude ?? 0) > 600) items.push({ status: 'WARN', group: 'Rooms', title: 'Capacity at altitude', detail: `Catalogue capacities are for sea level. At ${p.altitude} m ask the maker for the corrected capacity and fan data.` });
   }

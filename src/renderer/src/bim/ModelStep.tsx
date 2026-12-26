@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Camera, ExternalLink } from 'lucide-react'
+import { Camera, Focus, RotateCcw, RotateCw, ZoomIn, ZoomOut, ExternalLink } from 'lucide-react'
 import type { ClashStatus } from '../engine/bim/bimLevels'
 import { type BimElement, type BimModel, type SystemId, SYSTEMS, boundsOf } from '../engine/bim/bimTypes'
 import type { ClashGroup } from '../engine/bim/clash'
@@ -66,9 +66,14 @@ export const ModelStep: React.FC<{ data: BimData; clashMode: boolean }> = ({ dat
         <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
           {VIEWS.map(([v, t]) => <button key={v} className={btn} data-testid={`bim-look-${v}`} onClick={() => view.current?.look(v)}>{t}</button>)}
           <select aria-label="Level" className={input} value={level ?? ''} onChange={(e) => setLevel(e.target.value || null)}><option value="">All levels</option>{[...model.levels].reverse().map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
+          <button className={btn} aria-label="Zoom in" title="Zoom in (+)" data-testid="bim-zoom-in" onClick={() => view.current?.zoom(0.65)}><ZoomIn size={14} /></button>
+          <button className={btn} aria-label="Zoom out" title="Zoom out (-)" data-testid="bim-zoom-out" onClick={() => view.current?.zoom(1 / 0.65)}><ZoomOut size={14} /></button>
+          <button className={btn} aria-label="Turn left" title="Turn left" onClick={() => view.current?.turn(-30)}><RotateCcw size={14} /></button>
+          <button className={btn} aria-label="Turn right" title="Turn right" onClick={() => view.current?.turn(30)}><RotateCw size={14} /></button>
+          <button className={btn} disabled={!selected || clashMode} title="Zoom to the selected part" onClick={() => selected && view.current?.toPart(selected)}><Focus size={14} /> Selected part</button>
           <button className={btn} onClick={save}><Camera size={14} /> Picture</button>
         </div>
-        <div className="absolute bottom-3 left-3 text-[11px] text-neutral-600 bg-white/80 rounded px-2 py-1">Drag to turn, right drag to move, wheel to zoom, click a part for its data.</div>
+        <div className="absolute bottom-3 left-3 text-[11px] text-neutral-600 bg-white/80 rounded px-2 py-1">Drag to turn about the part under the pointer. Right drag, or Shift and drag, to move. Wheel to zoom to the pointer. Double click for a close view.</div>
       </div>
       <aside className="flex flex-col gap-4 min-w-0">
         {clashMode ? <ClashList list={clashes} model={data.model} active={clash} onPick={setClash} /> : (

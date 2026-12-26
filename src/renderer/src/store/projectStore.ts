@@ -26,6 +26,7 @@ import { type HvacLevel, emptyLevel, parseHvacProject, serializeHvacProject } fr
 import { type CadUnit, guessCadUnit, placeUnderlay, rescaleUnderlay } from '../engine/hvacProject/underlay';
 import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO';
 import { withReturnAir } from '../engine/hvacEdit/moveParts';
+import { completeReturn, withReturnDucts } from '../engine/hvacEdit/returnPath';
 import { coverRoom } from '../engine/coverageLayout';
 import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 import { outdoorUnitsOutside } from '../engine/hvacDrawing/components';
@@ -244,6 +245,8 @@ interface ProjectState {
   setUnits: (units: 'imperial' | 'metric') => void;
   /** Return air of all ducted rooms of the building; rooms with a manual layout keep theirs. */
   setReturnAir: (mode: ReturnAir) => void;
+  /** Draws the return air of rooms that lack it; everything else stays. */
+  completeReturns: () => void;
   setDrawMode: (mode: 'select' | 'polyline' | 'pan') => void;
   addZone: (points: number[]) => void;
   /** Rooms read from the floor plan, each with a first design. */
@@ -416,9 +419,18 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   setReturnAir: (returnAir) => set((state) => {
     const project = { ...state.project, returnAir };
-    const zones = (list: Zone[]): Zone[] => list.map((z) => (z.manualLayout ? z : withReturnAir(z, project, returnAir)));
+    const zones = (list: Zone[]): Zone[] => list.map((z) => (z.manualLayout ? z : withReturnDucts(withReturnAir(z, project, returnAir), project)));
     return { project, zones: zones(state.zones), levels: state.levels.map((l) => (l.id === state.activeLevelId ? l : { ...l, zones: zones(l.zones) })), undoStack: [], redoStack: [] };
   }),
+
+  completeReturns: () => {
+    const before = get().zones;
+    set((state) => {
+      const all = (list: Zone[]): Zone[] => list.map((z) => completeReturn(z, state.project));
+      return { zones: all(state.zones), levels: state.levels.map((l) => (l.id === state.activeLevelId ? l : { ...l, zones: all(l.zones) })) };
+    });
+    get().recordUndo(before, 'Return air');
+  },
 
   setDrawMode: (mode) => set({ drawMode: mode, tempPoints: [] }),
   

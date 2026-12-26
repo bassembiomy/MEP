@@ -1,11 +1,12 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { Copy, Plus, Trash2 } from 'lucide-react'
 import { Steps } from './Tabs'
-import { allLevels } from '../store/projectStore'
+import { allLevels, useProjectStore } from '../store/projectStore'
 import { useCalmProject } from '../store/calmStore'
 import { unitsOf } from '../engine/hvacDrawing/tags'
 import { DEFAULT_U_VALUES } from '../engine/knowledgeBase'
 import { U_SI_PER_IP } from '../engine/units'
+import { lacksReturn } from '../engine/hvacEdit/returnPath'
 import type { Mass } from '../engine/loadCalc'
 import type { ProjectMetadata } from '../store/projectStore'
 
@@ -16,12 +17,16 @@ const input = 'bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1.5 t
 /** Work steps with their state, and the levels of the building. */
 export const HvacProjectBar: React.FC = () => {
   const s = useCalmProject()
+  const [tried, setTried] = useState('')
   const [showInfo, setShowInfo] = useState(false)
   const levels = allLevels(s)
   const rooms = levels.flatMap((l) => l.zones)
   const open = rooms.filter((z) => unitsOf(z).length === 0).length
+  const { project } = s
+  const lacking = useMemo(() => rooms.filter((z) => lacksReturn(z, project)), [s.zones, s.levels, project]) // eslint-disable-line react-hooks/exhaustive-deps
+  const names = lacking.map((z) => z.id).join()
   const active = levels.find((l) => l.id === s.activeLevelId)!
-  const { project, setProject, setReturnAir } = s
+  const { setProject, setReturnAir } = s
   const metric = project.units === 'metric'
   const setBuilding = (b: NonNullable<ProjectMetadata['building']>): void => setProject({ building: { ...project.building, ...b } })
 
@@ -36,6 +41,16 @@ export const HvacProjectBar: React.FC = () => {
   return (
     <div className="flex flex-col gap-3">
       <Steps items={steps} active={showInfo ? 'data' : undefined} onPick={(id) => steps.find((q) => q.id === id)!.go()} prefix="hvac-step" />
+      {lacking.length > 0 && (
+        <div role="status" data-testid="return-missing" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+          {tried === names
+            ? <span>No way for a return duct in {lacking.slice(0, 4).map((z) => z.name).join(', ')}{lacking.length > 4 ? ` and ${lacking.length - 4} more` : ''}. The air returns through the ceiling void. A smaller unit, unlocked parts or another unit place can make room for a duct.</span>
+            : <>
+                <span>{lacking.length === 1 ? '1 room has' : `${lacking.length} rooms have`} no complete return air.</span>
+                <button className="rounded-md bg-amber-600 px-2.5 py-1 font-semibold text-white hover:bg-amber-500" data-testid="return-complete" onClick={() => { s.completeReturns(); const now = useProjectStore.getState(); setTried(allLevels(now).flatMap((l) => l.zones).filter((z) => lacksReturn(z, now.project)).map((z) => z.id).join()) }}>Draw the return air</button>
+              </>}
+        </div>
+      )}
       {showInfo && (
         <div className="flex flex-wrap gap-3 text-[11px] text-neutral-400">
           {([['number', 'Project number'], ['designer', 'Drawn by'], ['location', 'Location']] as const).map(([k, title]) => (

@@ -1,12 +1,13 @@
 /** 3D view of the model: one mesh per system and level, drawn only when something changes. */
 import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { type BimElement, type BimModel, type SystemId, type V3, SYSTEMS } from '../engine/bim/bimTypes'
+import { type BimElement, type BimModel, type SystemId, type V3, SYSTEMS, boundsOf } from '../engine/bim/bimTypes'
 import { type ModelGeometry, type Solids, solidsOf } from '../engine/bim/modelGeometry'
 
+import { Navigation } from './navigation'
+
 export type ViewName = '3d' | 'top' | 'south' | 'east'
-export interface ModelViewHandle { look: (v: ViewName) => void; zoomTo: (at: V3, size: number) => void; picture: () => string }
+export interface ModelViewHandle { look: (v: ViewName) => void; zoom: (factor: number) => void; turn: (degrees: number) => void; toPart: (e: BimElement) => void; zoomTo: (at: V3, size: number) => void; picture: () => string }
 interface Props {
   /** Model and its solids, which are made in the background. */
   model: BimModel
@@ -19,7 +20,7 @@ interface Props {
   onSelect: (e: BimElement | null) => void
 }
 interface Group { system: SystemId; levelId: string; support: boolean; mesh: THREE.Mesh; lines: THREE.LineSegments; owner: Uint32Array; from: Uint32Array }
-interface Scene { renderer: THREE.WebGLRenderer; camera: THREE.PerspectiveCamera; controls: OrbitControls; scene: THREE.Scene; root: THREE.Group; marks: THREE.Group; groups: Group[]; center: V3; /** Building the view was fitted to. */ of: string; draw: () => void }
+interface Scene { renderer: THREE.WebGLRenderer; camera: THREE.PerspectiveCamera; nav: Navigation; scene: THREE.Scene; root: THREE.Group; marks: THREE.Group; groups: Group[]; center: V3; /** Building the view was fitted to. */ of: string; draw: () => void; /** Everything that is shown. */ ball: THREE.Sphere }
 
 function buffers(q: Solids): { solid: THREE.BufferGeometry; edges: THREE.BufferGeometry } {
   const solid = new THREE.BufferGeometry()
@@ -60,14 +61,27 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
     const root = new THREE.Group()
     const marks = new THREE.Group()
     scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa3b2, 1.5), sun, back, root, marks)
-    const controls = new OrbitControls(camera, renderer.domElement)
-    controls.zoomToCursor = true
     let asked = 0
     const draw = (): void => { if (!asked) asked = requestAnimationFrame(() => { asked = 0; renderer.render(scene, camera) }) }
-    controls.addEventListener('change', draw)
+    const shown = (): Group[] => view.current?.groups.filter((g) => g.mesh.visible && g.system !== 'SLAB' && g.system !== 'WALL') ?? []
+    const ray = new THREE.Raycaster()
+    const ball = new THREE.Sphere()
+    const nav = new Navigation({
+      camera, element: renderer.domElement, changed: () => { limits(); draw() },
+      hit: (line) => { ray.ray.copy(line); return ray.intersectObjects(shown().map((g) => g.mesh), false)[0]?.point ?? null },
+      bounds: () => view.current?.ball ?? ball
+    })
+    // near and far planes follow the view: thin parts do not flicker and nothing near is cut off
+    const limits = (): void => {
+      const b = view.current?.ball ?? ball
+      const d = camera.position.distanceTo(b.center)
+      camera.near = Math.max(0.02, (d - b.radius) * 0.5)
+      camera.far = d + b.radius * 3 + 50
+      camera.updateProjectionMatrix()
+    }
     const size = new ResizeObserver(() => { const [w, h] = [el.clientWidth, el.clientHeight]; if (!w || !h) return; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); draw() })
     size.observe(el)
-    const s: Scene = { renderer, camera, controls, scene, root, marks, groups: [], center: [0, 0, 0], of: '', draw }
+    const s: Scene = { renderer, camera, nav, scene, root, marks, groups: [], center: [0, 0, 0], of: '', draw, ball: new THREE.Sphere(new THREE.Vector3(), 10) }
     view.current = s
     // a click that did not turn the view picks a part
     let down: [number, number] = [0, 0]
@@ -87,7 +101,7 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
-    return () => { cancelAnimationFrame(asked); size.disconnect(); controls.dispose(); clear(root); clear(marks); renderer.dispose(); renderer.domElement.remove(); view.current = null }
+    return () => { cancelAnimationFrame(asked); size.disconnect(); nav.dispose(); clear(root); clear(marks); renderer.dispose(); renderer.domElement.remove(); view.current = null }
   }, [])
 
   const fit = (v: ViewName): void => {
@@ -96,12 +110,10 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
     const box = new THREE.Box3()
     for (const g of s.groups) if (g.mesh.visible && g.system !== 'SLAB' && g.system !== 'WALL') box.expandByObject(g.mesh)
     if (box.isEmpty()) return
+    box.getBoundingSphere(s.ball)
     const c = box.getCenter(new THREE.Vector3())
-    const dir = v === 'top' ? new THREE.Vector3(0, -0.0001, 1) : v === 'south' ? new THREE.Vector3(0, -1, 0) : v === 'east' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0.55, -0.75, 0.55)
-    dir.normalize()
-    s.camera.position.copy(c).add(dir.clone())
-    s.camera.lookAt(c)
-    s.camera.updateMatrixWorld()
+    const [azimuth, elevation] = v === 'top' ? [Math.PI / 2, -Math.PI / 2] : v === 'south' ? [Math.PI / 2, 0] : v === 'east' ? [Math.PI, 0] : [Math.atan2(0.75, -0.55), -0.53]
+    s.nav.look(azimuth, elevation)
     // distance at which the corners of the box fill the picture
     const t = Math.tan((s.camera.fov * Math.PI) / 360)
     const q = s.camera.quaternion.clone().invert()
@@ -110,10 +122,7 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
       const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(c).applyQuaternion(q)
       d = Math.max(d, p.z + Math.abs(p.y) / t, p.z + Math.abs(p.x) / t / s.camera.aspect)
     }
-    s.camera.position.copy(c).add(dir.multiplyScalar(d * 1.05))
-    s.controls.target.copy(c)
-    s.controls.update()
-    s.draw()
+    s.nav.goTo(c, d * 1.05)
   }
 
   // solids of a new model
@@ -135,8 +144,7 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
     if (s.of !== model.name) { s.of = model.name; s.renderer.setSize(host.current!.clientWidth, host.current!.clientHeight); s.camera.aspect = host.current!.clientWidth / Math.max(1, host.current!.clientHeight); s.camera.updateProjectionMatrix(); fit('3d') } else {
       const d = new THREE.Vector3(old[0] - s.center[0], old[1] - s.center[1], 0)
       s.camera.position.add(d)
-      s.controls.target.add(d)
-      s.controls.update()
+      s.nav.pivot.add(d)
     }
     s.draw()
   }, [geometry]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -154,6 +162,10 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
       m.needsUpdate = true
       ;(g.lines.material as THREE.LineBasicMaterial).opacity = clash ? 0.12 : 0.45
     }
+    const box = new THREE.Box3()
+    for (const g of s.groups) if (g.mesh.visible && g.system !== 'WALL' && g.system !== 'SLAB') box.expandByObject(g.mesh)
+    if (!box.isEmpty()) box.getBoundingSphere(s.ball)
+    s.nav.refresh()
     clear(s.marks)
     const add = (e: BimElement, color: number): void => {
       const { solid, edges } = buffers(solidsOf([e], s.center))
@@ -169,12 +181,18 @@ export const ModelView = forwardRef<ModelViewHandle, Props>(function ModelView({
       const s = view.current
       if (!s) return
       const p = new THREE.Vector3(at[0] - s.center[0], at[1] - s.center[1], at[2] - s.center[2])
-      const dir = s.camera.position.clone().sub(s.controls.target).normalize()
-      if (Math.abs(dir.z) > 0.95) dir.set(0.55, -0.75, 0.55).normalize()
-      s.controls.target.copy(p)
-      s.camera.position.copy(p).add(dir.multiplyScalar(size / Math.tan((s.camera.fov * Math.PI) / 360)))
-      s.controls.update()
-      s.draw()
+      // straight views show little of a small part
+      if (Math.abs(s.nav.elevation) > 1.3) s.nav.look(Math.atan2(0.75, -0.55), -0.53)
+      s.nav.goTo(p, size / Math.tan((s.camera.fov * Math.PI) / 360))
+    },
+    zoom: (factor) => view.current?.nav.zoom(factor),
+    turn: (degrees) => { const s = view.current; if (!s) return; s.nav.pivot.copy(s.ball.center); s.nav.turn((degrees * Math.PI) / 180, 0) },
+    toPart: (e) => {
+      const s = view.current
+      if (!s) return
+      const b = boundsOf(e.parts)
+      const at = new THREE.Vector3((b[0] + b[3]) / 2 - s.center[0], (b[1] + b[4]) / 2 - s.center[1], (b[2] + b[5]) / 2 - s.center[2])
+      s.nav.goTo(at, Math.max(1.5, Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) * 1.6))
     },
     picture: () => { const s = view.current; if (!s) return ''; s.renderer.render(s.scene, s.camera); return s.renderer.domElement.toDataURL('image/png') }
   }))
