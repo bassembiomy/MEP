@@ -28,7 +28,12 @@ export interface ChwSettings {
   /** Fittings and valves, percent of the straight pipe. */
   fittingsPct: number;
   marginPct: number;
+  /** Size of the selected chiller and pump, m; typical when absent. */
+  chillerSize?: UnitSize;
+  pumpSize?: UnitSize;
 }
+/** Width, length and height, m. */
+export interface UnitSize { w: number; d: number; h: number }
 export const CHW_DEFAULTS: ChwSettings = { supplyC: 7, returnC: 12.5, chillers: 2, spareChiller: false, place: 'roof', coilKpa: 30, valveKpa: 30, chillerKpa: 50, fittingsPct: 50, marginPct: 10 };
 /** Strainer, air separator and the valves at the pump. */
 const PUMP_SET_KPA = 25;

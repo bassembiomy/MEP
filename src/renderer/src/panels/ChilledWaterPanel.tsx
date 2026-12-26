@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { CHW_DEFAULTS, type ChwSettings, designChilledWater } from '../engine/chilledWater/chwDesign'
+import { CHW_DEFAULTS, type ChwSettings, type UnitSize, designChilledWater } from '../engine/chilledWater/chwDesign'
+import { TYPICAL_PUMP, typicalChiller } from '../engine/chilledWater/plantLayout'
 import { DEFAULT_OPERATION, type Operation, blockLoad } from '../engine/hourlyLoad'
 import { BTUH_PER_W } from '../engine/units'
 import { Num, Pick } from '../plumbing/plUi'
@@ -13,6 +14,17 @@ const Facts: React.FC<{ values: [string, string][] }> = ({ values }) => (
   <dl className="flex flex-wrap gap-x-8 gap-y-2">{values.map(([k, v]) => <div key={k}><dt className="text-xs text-neutral-400">{k}</dt><dd className="text-sm font-semibold text-neutral-100 tabular-nums">{v}</dd></div>)}</dl>
 )
 const grid = 'grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-5 gap-3'
+
+/** Size of the selected product; the typical size until it is entered. */
+const SizeRow: React.FC<{ what: string; size?: UnitSize; typical: UnitSize; set: (v: UnitSize | undefined) => void }> = ({ what, size, typical, set }) => {
+  const now = size ?? typical
+  return (
+    <div className={`${grid} items-end`}>
+      {([['w', 'width'], ['d', 'length'], ['h', 'height']] as const).map(([k, name]) => <Num key={k} label={`${what} ${name}`} unit="mm" value={now[k] * 1000} min={200} max={15000} step={10} onChange={(v) => { if (Math.abs(v / 1000 - now[k]) > 1e-4) set({ ...now, [k]: v / 1000 }) }} />)}
+      {size ? <button className="text-xs text-sky-300 text-left pb-2 cursor-pointer" onClick={() => set(undefined)}>Use the typical size</button> : <span className="text-xs text-amber-300 pb-2">Typical size. Enter the product size.</span>}
+    </div>
+  )
+}
 
 /** Load of the whole building hour by hour, and the chilled water system sized on it. */
 export const ChilledWaterPanel: React.FC = () => {
@@ -65,6 +77,10 @@ export const ChilledWaterPanel: React.FC = () => {
             <Num label="Chiller drop" unit="kPa" value={c.chillerKpa} min={10} max={150} onChange={(chillerKpa) => setC({ chillerKpa })} />
             <Num label="Fittings, share of the pipe" unit="%" value={c.fittingsPct} min={0} max={150} step={5} onChange={(fittingsPct) => setC({ fittingsPct })} />
             <label className="flex items-center gap-2 text-xs text-neutral-300 self-end pb-2"><input type="checkbox" checked={c.spareChiller} onChange={(e) => setC({ spareChiller: e.target.checked })} /> One spare chiller</label>
+          </div>
+          <div className="flex flex-col gap-2">
+            <SizeRow what="Chiller" size={c.chillerSize} typical={typicalChiller(d.chillerKw)} set={(chillerSize) => setC({ chillerSize })} />
+            <SizeRow what="Pump" size={c.pumpSize} typical={TYPICAL_PUMP} set={(pumpSize) => setC({ pumpSize })} />
           </div>
           <Facts values={[
             ['Chillers', `${d.chillersTotal} x ${d.chillerKw} kW (${(d.chillerKw / 3.517).toFixed(0)} TR)`], ['Pumps', `${d.pumps.total} x ${d.pumps.flow.toFixed(2)} L/s at ${d.pumps.headM.toFixed(1)} m, ${d.pumps.motorKw} kW`],

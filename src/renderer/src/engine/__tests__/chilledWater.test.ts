@@ -60,6 +60,11 @@ const lay = plantLayout(d);
 const blocks = [...lay.chillers, ...lay.pumps, lay.tank];
 blocks.forEach((p, i) => blocks.slice(i + 1).forEach((q) => assert(Math.abs(p.x - q.x) >= (p.w + q.w) / 2 || Math.abs(p.y - q.y) >= (p.d + q.d) / 2, `${p.tag} stands on ${q.tag}`)));
 
+const sized = plantLayout(designChilledWater(floors, { ...project, chilledWater: { chillerSize: { w: 2.2, d: 5.1, h: 2.5 }, pumpSize: { w: 0.8, d: 1.6, h: 1.1 } } })!);
+assert(sized.chillers[0].w === 2.2 && sized.chillers[0].h === 2.5 && sized.pumps[0].d === 1.6, 'sizes of the selected products');
+near(sized.chillers[1].x - sized.chillers[0].x - 2.2, 1.5, 1e-9, 'way between large chillers');
+assert(sized.pumps[1].x - sized.pumps[0].x >= 1.5 && sized.tank.y > sized.pumps[0].y + 0.8, 'large pumps stand free');
+
 // sheets, for each plant place
 for (const place of ['roof', 'ground'] as const) {
   const dr = generateHvacDrawings({ project: { ...project, chilledWater: { place } }, levels: floors }, '2026-01-01');

@@ -50,7 +50,7 @@ function ways(c: Clash, m: BimModel, clearance: number): { id: string; offset: P
   // beside it: how far the other part reaches on each side of the pipe
   const reach = [[b[0], b[1]], [b[0], b[4]], [b[3], b[1]], [b[3], b[4]]].map(([x, y]) => -(x - line.a[0]) * d[1] + (y - line.a[1]) * d[0]);
   const beside = [Math.min(...reach) - 0.005, Math.max(...reach) + 0.005].filter((v) => Math.abs(v) < 0.6).map((v) => ({ id, offset: { ...span, dz: 0, side: Math.round(v * 1000) / 1000 } }));
-  const upDown = [b[2] - z - 0.005, b[5] - z + 0.005].map((dz) => ({ id, offset: { ...span, dz: Math.round(dz * 1000) / 1000 } })).filter((w) => {
+  const upDown = [b[2] - z - 0.005, b[5] - z + 0.005].flatMap((v) => (Math.abs(v) < 0.08 ? [v, Math.sign(v) * 0.08] : [v])).map((dz) => ({ id, offset: { ...span, dz: Math.round(dz * 1000) / 1000 } })).filter((w) => {
     const zone = m.zones.find((q) => q.soffit > z && z > q.soffit - 6);
     const top = z + w.offset.dz + r + ins;
     const low = z + w.offset.dz - r - ins;

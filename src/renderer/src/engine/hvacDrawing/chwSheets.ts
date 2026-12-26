@@ -176,7 +176,7 @@ function plantPlan(open: Open, d: ChwDesign): void {
   dim(c0.x - c0.w / 2, c0.x + c0.w / 2, y0 - 0.6);
   if (lay.chillers.length > 1) dim(c0.x + c0.w / 2, lay.chillers[1].x - c0.w / 2, y0 - 0.6);
   drawNotes(c, 28, 120, 560, 'NOTES', [
-    `Plant on the ${d.settings.place}. Equipment sizes are typical: replace them with the approved submittal, with its service and air clearances.`,
+    `Plant on the ${d.settings.place}. ${d.settings.chillerSize && d.settings.pumpSize ? 'Equipment sizes are from the product data: check its service and air clearances.' : 'Equipment sizes are typical: replace them with the approved submittal, with its service and air clearances.'}`,
     'Set the chillers and the pumps on concrete bases with vibration isolators. The structural engineer confirms the load.',
     'P: chilled water pump. ET-1: expansion tank. Leave the full tube or fan withdrawal length free.'
   ], 3);

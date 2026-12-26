@@ -133,10 +133,11 @@ export function chwPlantElements(d: ChwDesign, project: ProjectMetadata, levels:
   const z0 = base + 0.45;
   const out: BimElement[] = [];
   const common = { disc: 'HVAC' as const, levelId, nets: ['H-chw'], ref: 'Typical dimensions, confirm with the approved submittal' };
+  const entered = { ref: 'Dimensions entered from the product data' };
   for (const b of [...lay.chillers, ...lay.pumps]) {
     const [x, y] = P(b.x, b.y);
     const ch = b.tag.startsWith('CH-');
-    out.push({ ...common, id: `H-chp-${b.tag}`, system: 'HVAC-EQUIPMENT', cat: ch ? 'outdoor-unit' : 'pump', family: ch ? 'Air cooled chiller on plinth' : 'Chilled water pump on inertia base', type: ch ? `${d.chillerKw} kW` : `${d.pumps.flow.toFixed(1)} L/s, ${d.pumps.headM.toFixed(0)} m`, parts: [box(x, y, b.w, b.d, base + 0.15, base + b.h), box(x, y, b.w + 0.2, b.d + 0.2, base + 0.02, base + 0.15)], props: { Tag: b.tag, ...(ch ? {} : { 'Motor kW': d.pumps.motorKw }) } });
+    out.push({ ...common, ...((ch ? d.settings.chillerSize : d.settings.pumpSize) ? entered : {}), id: `H-chp-${b.tag}`, system: 'HVAC-EQUIPMENT', cat: ch ? 'outdoor-unit' : 'pump', family: ch ? 'Air cooled chiller on plinth' : 'Chilled water pump on inertia base', type: ch ? `${d.chillerKw} kW` : `${d.pumps.flow.toFixed(1)} L/s, ${d.pumps.headM.toFixed(0)} m`, parts: [box(x, y, b.w, b.d, base + 0.15, base + b.h), box(x, y, b.w + 0.2, b.d + 0.2, base + 0.02, base + 0.15)], props: { Tag: b.tag, ...(ch ? {} : { 'Motor kW': d.pumps.motorKw }) } });
   }
   const [tx, ty] = P(lay.tank.x, lay.tank.y);
   out.push({ ...common, id: 'H-chp-ET-1', system: 'HVAC-EQUIPMENT', cat: 'tank', family: 'Diaphragm expansion tank', type: `${d.expansion.tankL} L`, parts: [rod([tx, ty, base + 0.05], [tx, ty, base + 0.4], 0.25)], props: { Tag: 'ET-1' } });
