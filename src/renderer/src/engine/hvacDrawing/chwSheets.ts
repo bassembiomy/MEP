@@ -71,7 +71,7 @@ function schematic(c: SheetCtx, d: ChwDesign, levels: { name: string; elevation:
   line(R, rx, hr, xEnd + 14, hr);
   line('M-HVAC-EQPM', x0, hp, x0 + step * (cols - 1), hp);
   text(140, hs - 2, `CHWS ${main}`);
-  text(140, hr - 2, `CHWR ${main}`);
+  text(122, hr + 5, `CHWR ${main}`);
   for (let i = 0; i < nCh; i++) {
     const x = x0 + i * step;
     line(S, x, hs, x, hs + 16);
