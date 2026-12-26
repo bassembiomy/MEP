@@ -45,82 +45,62 @@ export function routeSteppedSupplyDucts(
     colMap.set(colX, list);
   }
 
-  // Sort columns from closest to equipment to furthest
-  const sortedCols = Array.from(colMap.keys()).sort((a, b) => {
-    return Math.abs(a - eqPos.x) - Math.abs(b - eqPos.x);
-  });
-
-  // Calculate total flow
-  const totalSupplyCfm = supplyTerminals.reduce((sum, t) => sum + t.cfm, 0);
-  let remainingCfm = totalSupplyCfm;
-  let currentTrunkPoint = { x: eqPos.x, y: eqPos.y };
+  // The main duct leaves the unit to each side that has terminals and never doubles back
+  const cfmOf = (list: CoordinatedAirTerminal[]): number => list.reduce((sum, t) => sum + t.cfm, 0);
+  const cols = Array.from(colMap.keys()).sort((a, b) => Math.abs(a - eqPos.x) - Math.abs(b - eqPos.x));
+  const right = cols.filter((c) => c >= eqPos.x);
+  const left = cols.filter((c) => c < eqPos.x);
+  const at = (v: number): number => parseFloat(v.toFixed(2));
   let sectionIndex = 1;
-
-  for (let i = 0; i < sortedCols.length; i++) {
-    const colX = sortedCols[i];
-    const terminalsInCol = colMap.get(colX) || [];
-    const isFirstCol = i === 0;
-    const isLastCol = i === sortedCols.length - 1;
-
-    // 1. Centerline horizontal main trunk segment from current point to this column takeoff
-    const trunkId = `DS-${zone.unitTag}-${sectionIndex++}`;
+  const section = (role: SteppedDuctSection['role'], from: { x: number; y: number }, to: { x: number; y: number }, cfm: number, fed: CoordinatedAirTerminal[], parentDuctId?: string): string => {
+    const id = `DS-${zone.unitTag}-${sectionIndex++}`;
+    const runout = role === 'runout' && !!parentDuctId;
     ducts.push({
-      id: trunkId,
+      id,
       unitId: zone.id,
       designControlMode: 'ai',
       systemType: 'supply',
-      role: isFirstCol ? 'main-trunk' : isLastCol ? 'runout' : 'branch',
-      startPoint: { x: parseFloat(currentTrunkPoint.x.toFixed(2)), y: parseFloat(currentTrunkPoint.y.toFixed(2)) },
-      endPoint: { x: parseFloat(colX.toFixed(2)), y: parseFloat(eqPos.y.toFixed(2)) },
-      airflowCfm: remainingCfm,
+      role,
+      startPoint: { x: at(from.x), y: at(from.y) },
+      endPoint: { x: at(to.x), y: at(to.y) },
+      airflowCfm: cfm,
       shape: 'rectangular',
-      widthIn: remainingCfm >= 1000 ? 24 : remainingCfm >= 600 ? 18 : 14,
-      heightIn: 10,
-      velocityFpm: 950,
-      allowableVelocityFpm: isFirstCol ? 1200 : 900,
-      frictionLossPer100Ft: 0.08,
-      fittingLossInWg: 0.015,
-      totalSectionLossInWg: 0.025,
-      ncRating: 25,
-      connectedDiffuserCount: terminalsInCol.length,
-      connectedDiffusers: terminalsInCol.map((t) => t.id),
+      // starting sizes: sizeDuctNetwork sets the final ones
+      widthIn: runout ? 10 : cfm >= 1000 ? 24 : cfm >= 600 ? 18 : 14,
+      heightIn: runout ? 8 : 10,
+      velocityFpm: runout ? 750 : 950,
+      allowableVelocityFpm: runout ? 800 : role === 'main-trunk' ? 1200 : 900,
+      frictionLossPer100Ft: runout ? 0.07 : 0.08,
+      fittingLossInWg: runout ? 0.01 : 0.015,
+      totalSectionLossInWg: runout ? 0.015 : 0.025,
+      ncRating: runout ? 22 : 25,
+      connectedDiffuserCount: fed.length,
+      connectedDiffusers: fed.map((t) => t.id),
+      ...(parentDuctId ? { parentDuctId } : {}),
       childDuctIds: []
     });
+    return id;
+  };
 
-    // 2. Orthogonal vertical takeoff branches running from trunk centerline to each terminal in this column
-    for (const term of terminalsInCol) {
-      if (Math.abs(term.position.y - eqPos.y) > 0.5) {
-        const branchId = `DS-${zone.unitTag}-${sectionIndex++}`;
-        ducts.push({
-          id: branchId,
-          unitId: zone.id,
-          designControlMode: 'ai',
-          systemType: 'supply',
-          role: 'runout',
-          startPoint: { x: parseFloat(colX.toFixed(2)), y: parseFloat(eqPos.y.toFixed(2)) },
-          endPoint: { x: parseFloat(colX.toFixed(2)), y: parseFloat(term.position.y.toFixed(2)) },
-          airflowCfm: term.cfm,
-          shape: 'rectangular',
-          widthIn: 10,
-          heightIn: 8,
-          velocityFpm: 750,
-          allowableVelocityFpm: 800,
-          frictionLossPer100Ft: 0.07,
-          fittingLossInWg: 0.01,
-          totalSectionLossInWg: 0.015,
-          ncRating: 22,
-          connectedDiffuserCount: 1,
-          connectedDiffusers: [term.id],
-          parentDuctId: trunkId,
-          childDuctIds: []
+  for (const side of [right, left]) {
+    let from = { x: eqPos.x, y: eqPos.y };
+    side.forEach((colX, i) => {
+      const inCol = colMap.get(colX) || [];
+      const to = { x: colX, y: eqPos.y };
+      const rest = side.slice(i).reduce((sum, c) => sum + cfmOf(colMap.get(c) || []), 0);
+      const trunkId = section(i === 0 ? 'main-trunk' : i === side.length - 1 ? 'runout' : 'branch', from, to, rest, inCol);
+      from = to;
+      // one branch to each side of the main duct; it carries all its terminals and gets smaller after each one
+      for (const s of [1, -1]) {
+        const row = inCol.filter((t) => (t.position.y - eqPos.y) * s > 0.5).sort((a, b) => (a.position.y - b.position.y) * s);
+        let start = to;
+        row.forEach((term, k) => {
+          const end = { x: colX, y: term.position.y };
+          section('runout', start, end, cfmOf(row.slice(k)), [term], trunkId);
+          start = end;
         });
       }
-    }
-
-    // Decrement remaining CFM after branching off this column
-    const colCfm = terminalsInCol.reduce((s, t) => s + t.cfm, 0);
-    remainingCfm = Math.max(0, remainingCfm - colCfm);
-    currentTrunkPoint = { x: colX, y: eqPos.y };
+    });
   }
 
   return ducts;

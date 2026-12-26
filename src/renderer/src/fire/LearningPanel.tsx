@@ -71,7 +71,8 @@ const VIEW_LABEL: Record<FireView, string> = {
   tank: 'Tank & Sump',
   room: 'Pump Room',
   checks: 'Checks',
-  report: 'Report'
+  report: 'Report',
+  cost: 'Cost and Prices'
 }
 
 const STEPS: LearningStep[] = [
@@ -591,15 +592,15 @@ export const LearningPanel: React.FC = () => {
     <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-5">
       {/* Step list */}
       <div className="bg-neutral-900 border border-neutral-850 rounded-2xl p-4 flex flex-col gap-1 h-fit">
-        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-neutral-300 mb-2">
+        <div className="flex items-center gap-2 text-xs font-semibold text-neutral-300 mb-2">
           <GraduationCap size={16} className="text-orange-500" />
           Learning example
         </div>
-        <div className="text-[10px] text-neutral-500 mb-2">
+        <div className="text-[11px] text-neutral-500 mb-2">
           {visited.size} of {STEPS.length} steps visited
           <div className="h-1 bg-neutral-800 rounded mt-1">
             <div
-              className="h-1 bg-gradient-to-r from-red-600 to-orange-500 rounded"
+              className="h-1 bg-blue-600 hover:bg-blue-500 rounded"
               style={{ width: `${(visited.size / STEPS.length) * 100}%` }}
             />
           </div>
@@ -610,7 +611,7 @@ export const LearningPanel: React.FC = () => {
             onClick={() => go(i)}
             className={`flex items-start gap-2 text-left text-[11px] px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
               i === stepIndex
-                ? 'bg-red-600/20 text-orange-200'
+                ? 'bg-blue-600/20 text-neutral-100'
                 : 'text-neutral-400 hover:bg-neutral-850 hover:text-neutral-200'
             }`}
           >
@@ -634,7 +635,7 @@ export const LearningPanel: React.FC = () => {
             </span>
             <button
               onClick={loadLearningExample}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-red-600 to-orange-500 text-white font-bold cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
             >
               <PlayCircle size={14} /> Load example
             </button>
@@ -643,11 +644,11 @@ export const LearningPanel: React.FC = () => {
 
         <div className="bg-neutral-900 border border-neutral-850 rounded-2xl p-6 flex flex-col gap-4">
           <div>
-            <div className="text-[10px] uppercase tracking-wider text-neutral-500 font-bold">
+            <div className="text-[11px] text-neutral-500 font-semibold">
               {stepIndex === 0 ? 'Introduction' : `Step ${stepIndex} of ${STEPS.length - 1}`} ·{' '}
               {step.where}
             </div>
-            <h2 className="text-base font-bold text-neutral-100 mt-1 flex items-center gap-2">
+            <h2 className="text-base font-semibold text-neutral-100 mt-1 flex items-center gap-2">
               <BookOpen size={18} className="text-orange-500" />
               {step.title}
             </h2>
@@ -660,14 +661,14 @@ export const LearningPanel: React.FC = () => {
 
           {live.length > 0 && (
             <div className="bg-neutral-950/60 border border-neutral-800 rounded-xl p-4">
-              <div className="text-[10px] uppercase tracking-wider text-emerald-500 font-bold mb-2">
+              <div className="text-[11px] text-emerald-500 font-semibold mb-2">
                 Live values from the current design
               </div>
               <dl className="grid grid-cols-1 sm:grid-cols-[180px_1fr] gap-x-4 gap-y-1.5 text-xs">
                 {live.map(([k, v]) => (
                   <React.Fragment key={k}>
                     <dt className="text-neutral-500">{k}</dt>
-                    <dd className="font-mono text-neutral-100 break-words">{v}</dd>
+                    <dd className=" text-neutral-100 break-words">{v}</dd>
                   </React.Fragment>
                 ))}
               </dl>
@@ -687,7 +688,7 @@ export const LearningPanel: React.FC = () => {
                 <button
                   key={a.label}
                   onClick={() => a.run(api)}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-neutral-850 text-neutral-200 hover:bg-neutral-800 border border-neutral-700 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-neutral-850 text-neutral-200 hover:bg-neutral-800 border border-neutral-700 cursor-pointer"
                 >
                   <PlayCircle size={14} className="text-orange-500" />
                   {a.label}
@@ -701,7 +702,7 @@ export const LearningPanel: React.FC = () => {
           <button
             disabled={stepIndex === 0}
             onClick={() => go(stepIndex - 1)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-neutral-900 text-neutral-300 disabled:opacity-30 cursor-pointer disabled:cursor-default"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-neutral-900 text-neutral-300 disabled:opacity-30 cursor-pointer disabled:cursor-default"
           >
             <ArrowLeft size={14} /> Previous
           </button>
@@ -717,7 +718,7 @@ export const LearningPanel: React.FC = () => {
           <button
             disabled={stepIndex === STEPS.length - 1}
             onClick={() => go(stepIndex + 1)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-red-600 to-orange-500 text-white disabled:opacity-30 cursor-pointer disabled:cursor-default"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-30 cursor-pointer disabled:cursor-default"
           >
             Next <ArrowRight size={14} />
           </button>

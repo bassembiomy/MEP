@@ -8,8 +8,10 @@ import {
   DuctTypeItem
 } from './types';
 import { STANDARD_FITTING_LOSSES } from './hvacCatalogs';
-import { DuctSegment } from '../store/projectStore';
-import { DiffuserPos } from './diffuserPlacer';
+import type { DuctSegment } from '../store/projectStore';
+import type { DiffuserPos } from './diffuserPlacer';
+import { equivalentDiameter, frictionRate } from './ducts/ductPressureCalculator';
+import { traceDuctPath, type PathStep } from './ducts/ductPath';
 
 /**
  * Air density in lb/ft³ at standard sea level conditions (70°F, 29.92 in.Hg) = 0.075 lb/ft³
@@ -79,18 +81,82 @@ export function calculateFittingLoss(
   };
 }
 
+/** Pressure drop of a supply terminal: its own catalog value, else interpolated from the catalog at its airflow. */
+function terminalLoss(dif: DiffuserPos, catalog: DiffuserCatalogItem[]): number {
+  if (dif.deltaPInWg !== undefined && dif.deltaPInWg > 0) return dif.deltaPInWg;
+  const item = catalog.find((c) => c.maxCfm >= dif.cfm) || catalog[catalog.length - 1];
+  const t = [...(item?.performanceTable ?? [])].sort((a, b) => a.cfm - b.cfm);
+  if (t.length === 0) return 0.035;
+  if (dif.cfm <= t[0].cfm) return t[0].deltaPInWg;
+  for (let i = 0; i + 1 < t.length; i++) {
+    if (dif.cfm <= t[i + 1].cfm) {
+      const f = (dif.cfm - t[i].cfm) / (t[i + 1].cfm - t[i].cfm);
+      return t[i].deltaPInWg + f * (t[i + 1].deltaPInWg - t[i].deltaPInWg);
+    }
+  }
+  return t[t.length - 1].deltaPInWg;
+}
+
+const r3 = (v: number): number => Math.round(v * 1000) / 1000;
+
+/** Straight friction (actual, from size and airflow) and fittings of a traced path, added to `out`. Returns the loss. */
+function addPathSegments(steps: PathStep<DuctSegment>[], pxPerFt: number, start: number, prefix: string, out: PressureLossSegment[]): number {
+  let cumulative = start;
+  steps.forEach(({ duct, length }, i) => {
+    const lenFt = Math.max(1, length / pxPerFt);
+    const round = duct.shape === 'round' && duct.diameterIn;
+    const de = round ? (duct.diameterIn as number) : equivalentDiameter(duct.widthIn, duct.heightIn);
+    const area = round ? (Math.PI * de * de) / 576 : (duct.widthIn * duct.heightIn) / 144;
+    const velocity = area > 0 ? duct.cfm / area : 0;
+    const loss = (frictionRate(duct.cfm, de) * lenFt) / 100;
+    cumulative += loss;
+    out.push({
+      id: `${prefix}-${duct.id}`,
+      type: 'straight-duct',
+      name: `${duct.type === 'return' ? 'Return' : duct.type.toUpperCase()} Duct ${round ? `Ø${de}"` : `${duct.widthIn}"x${duct.heightIn}"`} (${Math.round(lenFt)} ft)`,
+      cfm: duct.cfm,
+      velocityFpm: Math.round(velocity),
+      velocityPressureInWg: r3(calculateVelocityPressure(velocity)),
+      lengthFt: Math.round(lenFt * 10) / 10,
+      deltaPInWg: r3(loss),
+      cumulativePInWg: r3(cumulative)
+    });
+    if (i === 0) return;
+    // a branch leaves through a take-off; the trunk goes on through a reducer
+    const key = duct.type === 'branch' ? 'branch-tee' : 'reducer';
+    const fit = calculateFittingLoss(key, velocity);
+    cumulative += fit.deltaPInWg;
+    out.push({
+      id: `${prefix.replace('duct', 'fit')}-${duct.id}`,
+      type: 'fitting',
+      name: STANDARD_FITTING_LOSSES[key].name,
+      cfm: duct.cfm,
+      velocityFpm: Math.round(velocity),
+      velocityPressureInWg: fit.velocityPressureInWg,
+      lossCoefficientK: fit.lossCoefficientK,
+      deltaPInWg: fit.deltaPInWg,
+      cumulativePInWg: r3(cumulative)
+    });
+  });
+  return cumulative - start;
+}
+
 /**
- * Computes pressure loss across a connected supply path and return path to determine the Critical Path
+ * Pressure loss of every supply path (unit, ducts really passed, terminal) and of the return path; the largest supply
+ * path plus the return is the critical path. `scale` is drawing pixels per FOOT (see units.pixelsPerFoot).
  */
 export function solveDirectedNetworkStaticPressure(
   ducts: DuctSegment[],
   diffusers: DiffuserPos[],
   diffuserCatalog: DiffuserCatalogItem[],
-  ductType: DuctTypeItem,
+  _ductType: DuctTypeItem,
   scale: number = 10,
   safetyMarginPct: number = 0.15
 ): CriticalPathResult {
-  if (ducts.length === 0 || diffusers.length === 0) {
+  const supplyDucts = ducts.filter((d) => d.type === 'trunk' || d.type === 'branch');
+  const returnDucts = ducts.filter((d) => d.type === 'return');
+  const terminals = diffusers.filter((d) => d.type !== 'return' && d.type !== 'exhaust');
+  if (supplyDucts.length === 0 || terminals.length === 0) {
     return {
       pathId: 'empty-path',
       terminalId: '',
@@ -105,110 +171,23 @@ export function solveDirectedNetworkStaticPressure(
       espRequiredInWg: 0
     };
   }
+  const tolerance = Math.max(1.5, scale * 0.5);
+  const filter = calculateFittingLoss('filter-merv8', 800);
 
-  // Separate supply ducts (trunk/branch) and return ducts
-  const supplyDucts = ducts.filter(d => d.type === 'trunk' || d.type === 'branch');
-  const returnDucts = ducts.filter(d => d.type === 'return');
-
-  // Evaluate complete paths to each diffuser terminal
-  const pathResults: {
-    terminalId: string;
-    supplySegments: PressureLossSegment[];
-    totalSupplyLoss: number;
-    diffuserLoss: number;
-    terminalCfm: number;
-  }[] = [];
-
-  diffusers.forEach((dif, idx) => {
-    const supplySegments: PressureLossSegment[] = [];
-    let cumulativeP = 0;
-
-    // 1. Initial Equipment Discharge Transition & Filter loss
-    const filterLoss = calculateFittingLoss('filter-merv8', 800);
-    cumulativeP += filterLoss.deltaPInWg;
-    supplySegments.push({
+  const pathResults = terminals.map((dif, idx) => {
+    const supplySegments: PressureLossSegment[] = [{
       id: `seg-filter-${idx}`,
       type: 'accessory',
       name: 'MERV 8 Pleated Air Filter',
       cfm: dif.cfm,
       velocityFpm: 800,
-      velocityPressureInWg: filterLoss.velocityPressureInWg,
-      deltaPInWg: filterLoss.deltaPInWg,
-      cumulativePInWg: Math.round(cumulativeP * 1000) / 1000
-    });
-
-    // 2. Supply Trunks and Branches leading to this diffuser
-    // Find ducts associated with this path
-    const relevantDucts = supplyDucts.filter(d => d.points && d.points.length >= 4);
-
-    relevantDucts.forEach((duct, dIdx) => {
-      const p = duct.points;
-      const dx = (p[2] - p[0]) / scale;
-      const dy = (p[3] - p[1]) / scale;
-      const lenFt = Math.max(2, Math.sqrt(dx * dx + dy * dy));
-
-      const ductLoss = calculateStraightDuctLoss(
-        duct.cfm,
-        duct.widthIn,
-        duct.heightIn,
-        lenFt,
-        ductType.maxFrictionRateInWgPer100Ft
-      );
-
-      cumulativeP += ductLoss.deltaPInWg;
-      supplySegments.push({
-        id: `seg-duct-${duct.id}`,
-        type: 'straight-duct',
-        name: `${duct.type.toUpperCase()} Duct ${duct.widthIn}"x${duct.heightIn}" (${Math.round(lenFt)} ft)`,
-        cfm: duct.cfm,
-        velocityFpm: ductLoss.velocityFpm,
-        velocityPressureInWg: ductLoss.velocityPressureInWg,
-        lengthFt: Math.round(lenFt * 10) / 10,
-        deltaPInWg: ductLoss.deltaPInWg,
-        cumulativePInWg: Math.round(cumulativeP * 1000) / 1000
-      });
-
-      // Add fitting loss: 90° elbow or branch take-off
-      if (dIdx > 0) {
-        const fittingLoss = calculateFittingLoss('branch-tee', ductLoss.velocityFpm);
-        cumulativeP += fittingLoss.deltaPInWg;
-        supplySegments.push({
-          id: `seg-fit-${duct.id}`,
-          type: 'fitting',
-          name: 'Branch Take-off Fitting',
-          cfm: duct.cfm,
-          velocityFpm: ductLoss.velocityFpm,
-          velocityPressureInWg: fittingLoss.velocityPressureInWg,
-          lossCoefficientK: fittingLoss.lossCoefficientK,
-          deltaPInWg: fittingLoss.deltaPInWg,
-          cumulativePInWg: Math.round(cumulativeP * 1000) / 1000
-        });
-      }
-    });
-
-    // 3. Diffuser Terminal Pressure Drop
-    // Look up in diffuser catalog or estimate from standard TMS performance
-    const matchedDiffuser = diffuserCatalog.find(dc => dc.maxCfm >= dif.cfm) || diffuserCatalog[0];
-    let diffuserDeltaP = 0.035; // Default ~0.035 in. wg
-    if (matchedDiffuser && matchedDiffuser.performanceTable.length > 0) {
-      const table = matchedDiffuser.performanceTable;
-      const sorted = [...table].sort((a, b) => a.cfm - b.cfm);
-      if (dif.cfm <= sorted[0].cfm) {
-        diffuserDeltaP = sorted[0].deltaPInWg;
-      } else if (dif.cfm >= sorted[sorted.length - 1].cfm) {
-        diffuserDeltaP = sorted[sorted.length - 1].deltaPInWg;
-      } else {
-        // Linear interpolation
-        for (let i = 0; i < sorted.length - 1; i++) {
-          if (dif.cfm >= sorted[i].cfm && dif.cfm <= sorted[i + 1].cfm) {
-            const frac = (dif.cfm - sorted[i].cfm) / (sorted[i + 1].cfm - sorted[i].cfm);
-            diffuserDeltaP = sorted[i].deltaPInWg + frac * (sorted[i + 1].deltaPInWg - sorted[i].deltaPInWg);
-            break;
-          }
-        }
-      }
-    }
-
+      velocityPressureInWg: filter.velocityPressureInWg,
+      deltaPInWg: filter.deltaPInWg,
+      cumulativePInWg: r3(filter.deltaPInWg)
+    }];
+    let cumulativeP = filter.deltaPInWg;
+    cumulativeP += addPathSegments(traceDuctPath(supplyDucts, dif.x, dif.y, tolerance), scale, cumulativeP, 'seg-duct', supplySegments);
+    const diffuserDeltaP = terminalLoss(dif, diffuserCatalog);
     cumulativeP += diffuserDeltaP;
     supplySegments.push({
       id: `seg-terminal-${dif.id}`,
@@ -217,28 +196,16 @@ export function solveDirectedNetworkStaticPressure(
       cfm: dif.cfm,
       velocityFpm: 650,
       velocityPressureInWg: calculateVelocityPressure(650),
-      deltaPInWg: Math.round(diffuserDeltaP * 1000) / 1000,
-      cumulativePInWg: Math.round(cumulativeP * 1000) / 1000
+      deltaPInWg: r3(diffuserDeltaP),
+      cumulativePInWg: r3(cumulativeP)
     });
-
-    pathResults.push({
-      terminalId: dif.id,
-      supplySegments,
-      totalSupplyLoss: Math.round(cumulativeP * 1000) / 1000,
-      diffuserLoss: Math.round(diffuserDeltaP * 1000) / 1000,
-      terminalCfm: dif.cfm
-    });
+    return { terminalId: dif.id, supplySegments, totalSupplyLoss: r3(cumulativeP), diffuserLoss: r3(diffuserDeltaP), terminalCfm: dif.cfm };
   });
+  const pathLosses = Object.fromEntries(pathResults.map((p) => [p.terminalId, p.totalSupplyLoss]));
 
   // Find the critical supply path (highest pressure loss)
   pathResults.sort((a, b) => b.totalSupplyLoss - a.totalSupplyLoss);
-  const criticalSupply = pathResults[0] || {
-    terminalId: diffusers[0]?.id || '',
-    supplySegments: [],
-    totalSupplyLoss: 0.10,
-    diffuserLoss: 0.035,
-    terminalCfm: 200
-  };
+  const criticalSupply = pathResults[0];
 
   // 4. Return Air Path Calculation
   const returnSegments: PressureLossSegment[] = [];
@@ -259,33 +226,20 @@ export function solveDirectedNetworkStaticPressure(
   });
 
   if (returnDucts.length > 0) {
-    returnDucts.forEach(rd => {
-      const p = rd.points;
-      const dx = (p[2] - p[0]) / scale;
-      const dy = (p[3] - p[1]) / scale;
-      const lenFt = Math.max(2, Math.sqrt(dx * dx + dy * dy));
-
-      const rLoss = calculateStraightDuctLoss(
-        rd.cfm,
-        rd.widthIn,
-        rd.heightIn,
-        lenFt,
-        ductType.maxFrictionRateInWgPer100Ft
-      );
-
-      returnCumulativeP += rLoss.deltaPInWg;
-      returnSegments.push({
-        id: `seg-ret-duct-${rd.id}`,
-        type: 'straight-duct',
-        name: `Return Duct ${rd.widthIn}"x${rd.heightIn}" (${Math.round(lenFt)} ft)`,
-        cfm: rd.cfm,
-        velocityFpm: rLoss.velocityFpm,
-        velocityPressureInWg: rLoss.velocityPressureInWg,
-        lengthFt: Math.round(lenFt * 10) / 10,
-        deltaPInWg: rLoss.deltaPInWg,
-        cumulativePInWg: Math.round(returnCumulativeP * 1000) / 1000
-      });
-    });
+    // return ducts are drawn from the unit outwards; the longest-loss run counts
+    let worst: PressureLossSegment[] = [];
+    let worstLoss = -1;
+    for (const rd of returnDucts) {
+      const n = rd.points.length;
+      const segs: PressureLossSegment[] = [];
+      const loss = addPathSegments(traceDuctPath(returnDucts, rd.points[n - 2], rd.points[n - 1], tolerance), scale, returnCumulativeP, 'seg-ret-duct', segs);
+      if (loss > worstLoss) {
+        worstLoss = loss;
+        worst = segs;
+      }
+    }
+    returnCumulativeP += Math.max(0, worstLoss);
+    returnSegments.push(...worst);
   } else {
     // Plenum return allowance (~0.03 in. wg for plenum wall openings / transfers)
     const plenumLoss = 0.030;
@@ -315,10 +269,11 @@ export function solveDirectedNetworkStaticPressure(
     totalSupplyDeltaPInWg: criticalSupply.totalSupplyLoss,
     totalReturnDeltaPInWg: Math.round(returnCumulativeP * 1000) / 1000,
     diffuserDeltaPInWg: criticalSupply.diffuserLoss,
-    accessoriesDeltaPInWg: 0.15, // Filter + dampers
+    accessoriesDeltaPInWg: filter.deltaPInWg,
     totalLossInWg: Math.round(totalRawLoss * 1000) / 1000,
     marginInWg,
-    espRequiredInWg
+    espRequiredInWg,
+    pathLossesInWg: pathLosses
   };
 }
 
@@ -407,27 +362,25 @@ export function evaluateFanOperatingPoint(
 }
 
 /**
- * Calculates preliminary balancing damper schedule for parallel branches
+ * Balancing dampers: each one takes up the difference between its own path loss and the critical path
  */
 export function calculateBranchBalancingSchedule(
   criticalPath: CriticalPathResult,
   diffusers: DiffuserPos[]
 ): BranchBalancingItem[] {
-  if (diffusers.length <= 1) return [];
-
-  const maxLoss = criticalPath.totalSupplyDeltaPInWg;
-
-  return diffusers.map((dif, idx) => {
-    // Estimate path resistance to this diffuser based on position
-    const pathLoss = dif.id === criticalPath.terminalId ? maxLoss : maxLoss * (0.65 + 0.30 * (idx / diffusers.length));
-    const deficit = Math.max(0, maxLoss - pathLoss);
-
+  const losses = criticalPath.pathLossesInWg;
+  const terminals = diffusers.filter((d) => losses?.[d.id] !== undefined);
+  if (!losses || terminals.length <= 1) return [];
+  const maxLoss = Math.max(...terminals.map((d) => losses[d.id]));
+  return terminals.map((dif) => {
+    const pathLoss = losses[dif.id];
+    const deficit = maxLoss - pathLoss;
     return {
       branchId: `branch-damper-${dif.id}`,
       terminalId: dif.id,
       branchFlowCfm: dif.cfm,
-      branchResistanceInWg: Math.round(pathLoss * 1000) / 1000,
-      pressureDeficitInWg: Math.round(deficit * 1000) / 1000,
+      branchResistanceInWg: r3(pathLoss),
+      pressureDeficitInWg: r3(deficit),
       recommendedDamperSetting: deficit > 0.01 ? `Throttle +${deficit.toFixed(2)} in.wg` : 'Full Open (Critical)'
     };
   });

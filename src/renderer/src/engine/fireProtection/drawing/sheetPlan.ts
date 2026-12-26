@@ -2,6 +2,7 @@
  * FP-101 — Fire pump room plan: walls, partial tank, pumps, controllers, double-line piping at true OD,
  * valves with tags, trench, doors/louvres, dimension strings, equipment/valve keys and room notes.
  */
+import { debugOn } from './debug';
 import type { PlacedEquipment, PlacedValve, ValveKind } from '../fpTypes';
 import type { Pt } from '../pumpRoom/geom';
 import { nearestOnSeg, offsetPolygon } from '../pumpRoom/geom';
@@ -23,7 +24,7 @@ import {
   reliefValve
 } from './symbols';
 import { type Box, type Ctx, FRAME, Placer, PX, PY, TBLK, autoCols, drawNotes, drawSymbolLegend, drawTable, drawTag, sheetTitle, splitInterval, textWidth, wrapText } from './sheetKit';
-import { type PipeDraw, drawPipeNetwork, layerOfService, odOf, tankLayout, westWallMm } from './sheetGeom';
+import { drawPipeNetwork, isPanelTank, layerOfService, odOf, tankLayout, type PipeDraw, westWallMm } from './sheetGeom';
 
 /** Extents (room mm) and paper footprint needed by the plan at scale `s`. */
 export function planFit(c: Pick<Ctx, 'r'>, s: number): { widthP: number; heightP: number } {
@@ -695,7 +696,7 @@ export function drawPlanSheet(c: Ctx): void {
   P.addRect(PX(c, 28), PY(c, 17), 105 * s, 20 * s);
   // ───────────────────────── labels & callouts ─────────────────────────
   const co = (anchor: [number, number], lines: string[], hP = 2.5, prefer?: number[]): void => {
-    if (!P.callout(anchor, lines, hP, prefer) && process.env.FIRE_DEBUG) console.warn('FP-101 callout failed:', lines[0]);
+    if (!P.callout(anchor, lines, hP, prefer) && debugOn()) console.warn('FP-101 callout failed:', lines[0]);
   };
   P.setBounds({ x0: frameBounds.x0, y0: PY(c, 40), x1: frameBounds.x1, y1: frameBounds.y1 });
   // keynote tags (text in the KEYNOTES table, right zone): K1 sensing lines, K2 pump drains, K3 drainage sump
@@ -754,7 +755,7 @@ export function drawPlanSheet(c: Ctx): void {
   P.block(['SECTION A-A', '(SEE FP-102)'], 2.0, [[X(xs + 1100), Y(yCut - 1100)], [X(xs + 1100), Y(yCut + 1100)], [X(xs + 1100), Y(yCut - 1700)]]);
   P.setBounds(outerBounds);
 
-  if (process.env.FIRE_DEBUG && P.fallbacks.length) console.warn('FP-101 tag fallbacks:', P.fallbacks);
+  if (debugOn() && P.fallbacks.length) console.warn('FP-101 tag fallbacks:', P.fallbacks);
   // ───────────────────────── titles, north arrow ─────────────────────────
   sheetTitle(c, 32, 30, 'FIRE PUMP ROOM - PLAN', `SCALE 1:${s}`);
   northArrow(b, X(xs + 1200), Y(yMax) + 12 * s);
@@ -823,7 +824,7 @@ export function drawPlanSheet(c: Ctx): void {
     y2 -= kt.h + 8;
     const pr: string[][] = [['TAG', 'SERVICE', 'SIZE', 'WALL', 'EL (m)', 'DETAIL']];
     for (const q of room.penetrations) {
-      pr.push([q.tag, q.service.toUpperCase(), formatPipeSize(q.sizeIn), q.wall === 'west' ? 'TANK WALL' : q.wall.toUpperCase(), (q.elevationM >= 0 ? '+' : '-') + Math.abs(q.elevationM).toFixed(3), q.kind === 'puddle-flange' ? `PUDDLE FLANGE OD ${q.puddleFlangeOdMm} x 10 THK (FP-110 / 1)` : `SLEEVE ID ${q.sleeveIdMm} + LINK SEAL + FIRESTOP (FP-110 / 2)`]);
+      pr.push([q.tag, q.service.toUpperCase(), formatPipeSize(q.sizeIn), q.wall === 'west' ? 'TANK WALL' : q.wall.toUpperCase(), (q.elevationM >= 0 ? '+' : '-') + Math.abs(q.elevationM).toFixed(3), q.kind === 'puddle-flange' ? `${isPanelTank(c.r) ? 'TANK NOZZLE, FLANGE' : 'PUDDLE FLANGE'} OD ${q.puddleFlangeOdMm}${isPanelTank(c.r) ? '' : ' x 10 THK'} (FP-110 / 1)` : `SLEEVE ID ${q.sleeveIdMm} + LINK SEAL + FIRESTOP (FP-110 / 2)`]);
     }
     drawTable(c, lx, y2, autoCols(pr, 2.3, [12, 18, 14, 22, 14, 70]), pr, { title: 'WALL PENETRATION SCHEDULE', th: 2.3 });
   }

@@ -5,7 +5,6 @@
 import React, { useMemo } from 'react'
 import { Shape, Text } from 'react-konva'
 import type { DrawEntity } from '../../engine/fireProtection/drawing/drawingTypes'
-import type { DxfEntity } from '../../store/projectStore'
 import type {
   LevelDrawing,
   OverlayLayer,
@@ -163,16 +162,33 @@ export const DrawingShapes: React.FC<{
     for (const l of drawing?.layers ?? []) m.set(l.name, l.color ?? '#94a3b8')
     return m
   }, [drawing])
-  const geometryByLayer = useMemo(() => {
-    const m = new Map<string, DxfEntity[]>()
-    if (!drawing) return m
-    for (const e of drawing.entities) {
+  // ready paths for each layer, in parts of a few hundred lines, which the browser strokes faster than one long path: a large plan is drawn again quickly at every move and zoom
+  const paths = useMemo(() => {
+    const m = new Map<string, { list: Path2D[]; n: number }>()
+    for (const e of drawing?.entities ?? []) {
       if (e.type === 'TEXT' || e.type === 'MTEXT') continue
       const name = e.layer || '0'
       if (hiddenLayers.has(name)) continue
-      const arr = m.get(name)
-      if (arr) arr.push(e)
-      else m.set(name, [e])
+      const [x, y] = [e.x ?? 0, e.y ?? 0]
+      const pts = e.points ?? []
+      let own = m.get(name)
+      if (!own) m.set(name, (own = { list: [], n: 0 }))
+      if (own.n <= 0) {
+        own.list.push(new Path2D())
+        own.n = 300
+      }
+      own.n -= 1 + pts.length / 2
+      const path = own.list[own.list.length - 1]
+      if (e.type === 'LINE') {
+        path.moveTo(x, y)
+        path.lineTo(pts[0] ?? 0, pts[1] ?? 0)
+      } else if ((e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') && pts.length >= 4) {
+        path.moveTo(pts[0], pts[1])
+        for (let i = 2; i + 1 < pts.length; i += 2) path.lineTo(pts[i], pts[i + 1])
+      } else if ((e.type === 'CIRCLE' || e.type === 'ARC') && typeof e.radius === 'number') {
+        path.moveTo(x + e.radius, y)
+        path.arc(x, y, e.radius, 0, Math.PI * 2)
+      }
     }
     return m
   }, [drawing, hiddenLayers])
@@ -190,36 +206,16 @@ export const DrawingShapes: React.FC<{
   )
   return (
     <>
-      {[...geometryByLayer.entries()].map(([name, ents]) => (
+      {[...paths.entries()].map(([name, { list }]) => (
         <Shape
           key={`g-${name}`}
           listening={false}
-          stroke={layerColors.get(name) ?? '#94a3b8'}
-          strokeWidth={lw}
           opacity={0.6}
-          sceneFunc={(ctx, shape) => {
-            ctx.beginPath()
-            for (const ent of ents) {
-              if (ent.type === 'LINE') {
-                ctx.moveTo(ent.x ?? 0, ent.y ?? 0)
-                ctx.lineTo(ent.points?.[0] ?? 0, ent.points?.[1] ?? 0)
-              } else if (
-                (ent.type === 'LWPOLYLINE' || ent.type === 'POLYLINE') &&
-                ent.points &&
-                ent.points.length >= 4
-              ) {
-                const pts = ent.points
-                ctx.moveTo(pts[0], pts[1])
-                for (let i = 2; i + 1 < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1])
-              } else if (
-                (ent.type === 'CIRCLE' || ent.type === 'ARC') &&
-                typeof ent.radius === 'number'
-              ) {
-                ctx.moveTo((ent.x ?? 0) + ent.radius, ent.y ?? 0)
-                ctx.arc(ent.x ?? 0, ent.y ?? 0, ent.radius, 0, Math.PI * 2)
-              }
-            }
-            ctx.fillStrokeShape(shape)
+          sceneFunc={(ctx) => {
+            const c = ctx._context
+            c.strokeStyle = layerColors.get(name) ?? '#94a3b8'
+            c.lineWidth = lw
+            for (const path of list) c.stroke(path)
           }}
         />
       ))}
@@ -228,10 +224,11 @@ export const DrawingShapes: React.FC<{
           listening={false}
           opacity={0.7}
           sceneFunc={(ctx) => {
-            const minX = -view.x / view.zoom
-            const maxX = (size.width - view.x) / view.zoom
-            const minY = (view.y - size.height) / view.zoom
-            const maxY = view.y / view.zoom
+            // one screen more on each side: the view moves over it before the release
+            const minX = (-view.x - size.width) / view.zoom
+            const maxX = (2 * size.width - view.x) / view.zoom
+            const minY = (view.y - 2 * size.height) / view.zoom
+            const maxY = (view.y + size.height) / view.zoom
             ctx.save()
             ctx.setAttr('fillStyle', '#94a3b8')
             ctx.setAttr('font', `${10 / view.zoom}px sans-serif`)

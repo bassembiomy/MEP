@@ -1,3 +1,4 @@
+import { readPricing } from '../../pricing/servicePricing';
 import type { FireProject, RectPlacement } from './fireProjectTypes';
 import { ptsToFlat, rectToPts } from './pumpRoomGeometry';
 import { FireProjectError, defaultRoutingSettings } from './fireProjectModel';
@@ -77,5 +78,5 @@ function withDefaults(o: Record<string, unknown>): FireProject {
   const rt = (typeof routing === 'object' && routing !== null ? routing : {}) as Record<string, unknown>;
   const dr = defaultRoutingSettings();
   const routingOut = { obstacleLayers: rt.obstacleLayers ?? dr.obstacleLayers, clearanceM: rt.clearanceM ?? dr.clearanceM, ...rt };
-  return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels: lv, status, generated, routing: routingOut, fdc: (rest2 as Record<string, unknown>).fdc ?? null, ...rest2 } as unknown as FireProject;
+  return { schemaVersion, info, building, settings, pumpRoom, tank: tank ?? null, levels: lv, status, generated, routing: routingOut, fdc: (rest2 as Record<string, unknown>).fdc ?? null, ...rest2, ...(rest2.pricing !== undefined ? { pricing: readPricing(rest2.pricing) } : {}) } as unknown as FireProject;
 }

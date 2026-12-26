@@ -39,13 +39,13 @@ export const LevelFeProps: React.FC<{ levelId: Id; locked: boolean }> = ({ level
       className="border-t border-neutral-850 pt-2 flex flex-col gap-2"
       data-testid="prop-fe-section"
     >
-      <div className="text-[10px] font-bold text-neutral-500 uppercase">
+      <div className="text-[11px] font-semibold text-neutral-500">
         Portable extinguishers (NFPA 10)
       </div>
       <div className="text-[11px] text-neutral-300" data-testid="prop-fe-summary">
         {info.units} unit{info.units === 1 ? '' : 's'}, {info.gaps} gap{info.gaps === 1 ? '' : 's'}
       </div>
-      <div className="text-[10px] text-neutral-500">
+      <div className="text-[11px] text-neutral-500">
         {info.edited ? 'Layout edited by hand.' : 'Automatic layout.'}
       </div>
       <button
@@ -93,7 +93,7 @@ export const FeUnitProps: React.FC<{ levelId: Id; unitId: Id; locked: boolean }>
     <div className="flex flex-col gap-3" data-testid="props-fe">
       <div className="text-[11px] text-neutral-400">
         Tag:{' '}
-        <strong className="font-mono text-neutral-200" data-testid="prop-fe-tag">
+        <strong className=" text-neutral-200" data-testid="prop-fe-tag">
           {unit.tag}
         </strong>
         {unit.manual ? <span className="text-neutral-500"> (manual)</span> : null}

@@ -5,7 +5,7 @@
  * offsets between levels. Pure; called from `generateSystemRiser`.
  *
  * NFPA 14-2019 §6.3.5.1 (riser isolation valves), §6.4 (FDC), §7.3 (riser offsets), §7.6 (sizes);
- * NFPA 13-2019 §16.12.5 (no shutoff between the FDC and the system), §28.2.2.1 (Hazen-Williams).
+ * NFPA 13-2019 §16.12.5 (no shutoff between the FDC and the system), §27.2.2.1 (Hazen-Williams).
  */
 import { designFireProtectionSystem } from '../fireProtectionEngine';
 import type { DesignCheck, FireDesignResult } from '../fpTypes';
@@ -518,7 +518,7 @@ export function routeFeedMain(p: FireProject, riser: SystemRiser): FeedMainResul
   checks.push({
     id: 'feed-friction',
     title: 'Feed main friction loss',
-    reference: 'NFPA 14-2019 §7.6; NFPA 13-2019 §28.2.2.1 (Hazen-Williams, C 120); NFPA 13-2019 Table 28.2.3.1.1 (equivalent lengths)',
+    reference: 'NFPA 14-2019 §7.6; NFPA 13-2019 §27.2.2.1 (Hazen-Williams, C 120); NFPA 13-2019 Table 28.2.3.1.1 (equivalent lengths)',
     status: frictionPsi <= marginPsi + 1e-9 ? 'pass' : 'warn',
     detail: `${f1(frictionPsi)} psi over ${f1(farthest)} m of ${sizeIn}" pipe plus fittings (${fit.elbows} elbows, ${fit.tees} tee${fit.tees === 1 ? '' : 's'}, 1 riser isolation valve = ${f1(eq.eqFt)} ft equivalent, ${eq.desc}; total ${f1(eqFt)} ft) at ${Math.round(z1.demandFlowGpm)} gpm to the farthest riser vs ${f1(marginPsi)} psi pressure margin (rated net ${z1.pump.ratedNetPressurePsi} psi + suction ${Math.round(riser.suction.at100Psi)} psi - demand ${f1(z1.demandPsiAtPump)} psi)${
       frictionPsi <= marginPsi + 1e-9 ? '' : ': upsize the feed main'

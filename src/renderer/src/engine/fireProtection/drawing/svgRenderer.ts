@@ -1,6 +1,7 @@
 /** SVG preview renderer — same Drawing model as the DXF writer (what you see = what is exported). */
 import { entitiesBBox } from './drawingBuilder';
-import { expandInsert } from './symbolLibrary';
+import { explodeEntity } from './explode';
+import { EM_PER_CAP_HEIGHT, TEXT_WIDTH_FACTOR } from './textMetrics';
 import type { Drawing, DrawEntity, LayerDef, Linetype } from './drawingTypes';
 
 export interface SvgOptions {
@@ -109,7 +110,9 @@ function decodeText(t: string): string {
 function entitySvg(e: DrawEntity, color: string): string {
   switch (e.kind) {
     case 'insert':
-      return e.block ? expandInsert(e).map((q) => entitySvg(q, color)).join('') : '';
+    case 'dimension':
+    case 'hatch':
+      return explodeEntity(e).map((q) => entitySvg(q, color)).join('');
     case 'line':
       return `<line x1="${n(e.x1)}" y1="${n(-e.y1)}" x2="${n(e.x2)}" y2="${n(-e.y2)}"/>`;
     case 'polyline': {
@@ -132,10 +135,10 @@ function entitySvg(e: DrawEntity, color: string): string {
     case 'text': {
       const anchor = e.align === 'left' ? 'start' : e.align === 'center' ? 'middle' : 'end';
       const dy = e.vAlign === 'middle' ? e.height / 2 : e.vAlign === 'top' ? e.height : 0;
-      const rot = Math.abs(e.rotationDeg) > 1e-9 ? ` transform="rotate(${n(-e.rotationDeg)} ${n(e.x)} ${n(-e.y)})"` : '';
+      const rot = Math.abs(e.rotationDeg) > 1e-9 ? ` rotate(${n(-e.rotationDeg)})` : '';
       return (
-        `<text x="${n(e.x)}" y="${n(-e.y)}"${dy ? ` dy="${n(dy)}"` : ''} font-family="Arial, sans-serif" font-size="${n(e.height * 1.25)}" ` +
-        `text-anchor="${anchor}" dominant-baseline="alphabetic" fill="${color}" stroke="none"${rot}>${esc(decodeText(e.text))}</text>`
+        `<text transform="translate(${n(e.x)} ${n(-e.y)})${rot} scale(${TEXT_WIDTH_FACTOR} 1)"${dy ? ` y="${n(dy)}"` : ''} font-family="Arial, sans-serif" font-size="${n(e.height * EM_PER_CAP_HEIGHT)}" ` +
+        `text-anchor="${anchor}" dominant-baseline="alphabetic" fill="${color}" stroke="none">${esc(decodeText(e.text))}</text>`
       );
     }
     case 'solid': {
@@ -143,6 +146,19 @@ function entitySvg(e: DrawEntity, color: string): string {
       return `<polygon points="${pts}" fill="${color}" stroke="none"/>`;
     }
   }
+}
+
+/** True when the entity has a part in the window. */
+function reaches(e: DrawEntity, x0: number, y0: number, x1: number, y1: number): boolean {
+  let b: readonly [number, number, number, number];
+  switch (e.kind) {
+    case 'line': b = [Math.min(e.x1, e.x2), Math.min(e.y1, e.y2), Math.max(e.x1, e.x2), Math.max(e.y1, e.y2)]; break;
+    case 'circle':
+    case 'arc': b = [e.cx - e.r, e.cy - e.r, e.cx + e.r, e.cy + e.r]; break;
+    case 'text': { const r = e.height * (decodeText(e.text).length + 1) * 1.2; b = [e.x - r, e.y - r, e.x + r, e.y + r]; break; }
+    default: { const q = entitiesBBox([e]); b = [q.minX, q.minY, q.maxX, q.maxY]; }
+  }
+  return b[0] <= x1 && b[2] >= x0 && b[1] <= y1 && b[3] >= y0;
 }
 
 export function renderSvg(drawing: Drawing, opts: SvgOptions = {}): string {
@@ -182,7 +198,12 @@ export function renderSvg(drawing: Drawing, opts: SvgOptions = {}): string {
   const layers: LayerDef[] = drawing.layers.slice();
   const names = new Set(layers.map((l) => l.name));
   // inserts are drawn as their expanded geometry (blocks are expanded on the fly: what the preview shows is what AutoCAD shows)
-  const drawn = drawing.entities.flatMap((e): DrawEntity[] => (e.kind === 'insert' ? expandInsert(e) : [e]));
+  let drawn = drawing.entities.flatMap((e): DrawEntity[] => explodeEntity(e));
+  if (sheet && drawing.sheets.length > 1) {
+    // all sheets lie side by side in one drawing: only what reaches this one is written
+    const [mx, my] = [0.1 * vw, 0.1 * vh];
+    drawn = drawn.filter((e) => reaches(e, vx - mx, sheet.originY - my, vx + vw + mx, sheet.originY + vh + my));
+  }
   for (const e of drawn) {
     if (!names.has(e.layer)) {
       names.add(e.layer);

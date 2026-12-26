@@ -30,6 +30,8 @@ import {
 
 export interface ExplodedCad {
   entities: DxfEntity[]
+  /** Box around every inserted block: `text` is the block name, `points` its corners (0-1 along the block's own x). */
+  blocks: DxfEntity[]
   bbox: BoundingBox
 }
 
@@ -46,6 +48,7 @@ interface Ctx {
 
 export function explodeCad(doc: CadDoc): ExplodedCad {
   const out: DxfEntity[] = []
+  const blocks: DxfEntity[] = []
 
   const layerHidden = (name: string): boolean => {
     const l = doc.layers.get(name)
@@ -194,6 +197,30 @@ export function explodeCad(doc: CadDoc): ExplodedCad {
     }
   }
 
+  /** Box of the entities drawn since `from`, square to the block. */
+  function pushBlock(name: string, layer: string, angle: number, from: number): void {
+    const c = Math.cos(angle)
+    const s = Math.sin(angle)
+    let [u0, v0, u1, v1] = [Infinity, Infinity, -Infinity, -Infinity]
+    const add = (x: number, y: number, r = 0): void => {
+      const u = x * c + y * s
+      const v = y * c - x * s
+      u0 = Math.min(u0, u - r)
+      u1 = Math.max(u1, u + r)
+      v0 = Math.min(v0, v - r)
+      v1 = Math.max(v1, v + r)
+    }
+    for (let i = from; i < out.length; i++) {
+      const q = out[i]
+      if (q.type === 'TEXT') continue
+      if (q.x !== undefined && q.y !== undefined) add(q.x, q.y, q.radius ?? 0)
+      for (let k = 0; q.points && k + 1 < q.points.length; k += 2) add(q.points[k], q.points[k + 1])
+    }
+    if (!(u0 < u1) || !(v0 < v1)) return
+    const at = (u: number, v: number): number[] => [u * c - v * s, u * s + v * c]
+    blocks.push({ type: 'LWPOLYLINE', layer, text: name, points: [...at(u0, v0), ...at(u1, v0), ...at(u1, v1), ...at(u0, v1)] })
+  }
+
   function explodeInsert(e: Extract<CadEntity, { kind: 'INSERT' }>, ctx: Ctx, layer: string, color: string): void {
     const blk = doc.blocks.get(e.name.toUpperCase())
     if (ctx.depth >= MAX_DEPTH) return
@@ -206,7 +233,9 @@ export function explodeCad(doc: CadDoc): ExplodedCad {
         for (let c = 0; c < cols; c++) {
           // array spacing is applied in the insert's rotated (but unscaled) frame
           const m = mul(base, mul(translate(e.p.x, e.p.y), mul(rotation(e.rot), mul(translate(c * e.colSp, r * e.rowSp), scaleToBase))))
+          const from = out.length
           explodeList(blk.entities, { m, insertLayer: layer, insertColor: color, depth: ctx.depth + 1 })
+          pushBlock(e.name, layer, Math.atan2(m[1], m[0]), from)
         }
       }
     }
@@ -254,7 +283,7 @@ export function explodeCad(doc: CadDoc): ExplodedCad {
     minY: isFinite(minY) ? minY : 0,
     maxY: isFinite(maxY) ? maxY : 500
   }
-  return { entities: out, bbox }
+  return { entities: out, blocks, bbox }
 }
 
 /** TEXT entity cleaners re-exported for the readers. */

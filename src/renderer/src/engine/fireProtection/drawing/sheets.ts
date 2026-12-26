@@ -18,15 +18,14 @@ import { drawAgentScheduleSheet } from './sheetAgentSchedule';
 import { drawAgentPlansSheet } from './sheetAgentPlans';
 import type { AgentRoomDesign } from '../agent/agentTypes';
 import { drawSprinklerPlanSheet, pickSprinklerPlanScale, type SprinklerPlanData } from './sheetSprinklerPlan';
+import { drawSprinklerScheduleSheet } from './sheetSprinklerSchedule';
 import { drawSystemRiserSheet, type SystemRiserSheetData } from './sheetSystemRiser';
 import { drawValveDetailsSheet } from './sheetValveDetails';
 import { drawLegendSheet } from './sheetLegend';
 import { drawExtinguisherDetailSheet, drawExtinguisherLayoutSheet, extinguisherSheetNumber, planExtinguisherLayout } from './sheetExtinguishers';
 
 const GAP = 5000;
-const DATE = '2026-10-31';
 
-/** Generate the complete 5-sheet drawing set for a fire pump room and tank design. */
 /** Optional project-derived sheets (sub-project 3): one sprinkler plan per owner level with fresh floor piping, FP-111 …. */
 export interface DrawingExtras {
   sprinklerPlans?: SprinklerPlanData[];
@@ -36,7 +35,8 @@ export interface DrawingExtras {
   agentSchedule?: AgentRoomDesign[];
 }
 
-export function generateFireDrawings(result: FireDesignResult, extras?: DrawingExtras): Drawing {
+/** Generate the complete drawing set for a fire pump room and tank design, with the project-derived sheets in `extras`. */
+export function generateFireDrawings(result: FireDesignResult, extras?: DrawingExtras, date = new Date().toISOString().slice(0, 10)): Drawing {
   const b = new DrawingBuilder(`Fire Pump Room & Tank - ${result.input.projectName}`);
   const sheets: SheetInfo[] = [];
   let ox = 0;
@@ -54,9 +54,9 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
       drawingTitle: sh.title,
       sheetNumber: sh.number,
       scaleText,
-      date: DATE,
+      date,
       drawnBy: result.input.designer,
-      checkedBy: 'CHECKER',
+      checkedBy: '',
       standards: stds
     });
     return { b, sheet: sh, r: result };
@@ -74,7 +74,11 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
   const s4 = add('FP-104', 'FIRE PUMP SCHEMATIC', 10, schematicExtraWidth(result.boosters.length));
   drawSchematicSheet(frame(s4, 'NTS'));
   const s5 = add('FP-105', 'SCHEDULES & HYDRAULIC CALCULATIONS', 10);
-  drawScheduleSheet(frame(s5, 'NTS'));
+  let schedulePages = 1;
+  drawScheduleSheet(frame(s5, 'NTS'), () => {
+    schedulePages++;
+    return frame(add(`FP-105${String.fromCharCode(63 + schedulePages)}`, `SCHEDULES & HYDRAULIC CALCULATIONS (${schedulePages})`, 10), 'NTS');
+  });
   if (result.standpipe) {
     const spScale = pickStandpipeScale({ r: result });
     const s6 = add('FP-106', 'STANDPIPE RISER DIAGRAM - ELEVATION', spScale);
@@ -109,8 +113,14 @@ export function generateFireDrawings(result: FireDesignResult, extras?: DrawingE
   (extras?.sprinklerPlans ?? []).forEach((plan, i) => {
     const spScale = pickSprinklerPlanScale(plan);
     const sh = add(`FP-${111 + i}`, `SPRINKLER PLAN — ${plan.levelName.toUpperCase()}`, spScale);
-    drawSprinklerPlanSheet(frame(sh, `1:${spScale}`, 'NFPA 13-2019 / NFPA 25 / IBC 714'), plan);
+    drawSprinklerPlanSheet(frame(sh, `1:${spScale}`, 'NFPA 13-2019 / NFPA 25 / IBC 714'), plan, extras?.systemRiser ? 'FP-202' : undefined);
   });
+  const scheduled = (extras?.sprinklerPlans ?? []).filter((q) => q.schedule.length > 0);
+  if (scheduled.length > 0) {
+    let n = 0;
+    const open = (): Ctx => frame(add(`FP-203${n ? String.fromCharCode(64 + n) : ''}`, `SPRINKLER SCHEDULE${n++ ? ` (${n})` : ''}`, 10), 'NTS', 'NFPA 13-2019');
+    drawSprinklerScheduleSheet(open(), scheduled.map((q) => ({ levelName: q.typicalFor.length ? `${q.levelName} + ${q.typicalFor.length} typical` : q.levelName, floors: 1 + q.typicalFor.length, rows: q.schedule })), open);
+  }
   // FP-001 legend: first sheet of the set, built last so that it lists every block the other sheets use. Its frame is
   // laid out to the left of the first sheet (model space) so that no sheet frames collide.
   const leg: SheetInfo = { number: 'FP-001', title: 'LEGEND, SYMBOLS, ABBREVIATIONS & GENERAL NOTES', scale: 10, paper: 'A1', paperWidthMm: 841, paperHeightMm: 594, originX: -(841 * 10 + GAP), originY: 0 };

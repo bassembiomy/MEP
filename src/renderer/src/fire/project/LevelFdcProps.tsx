@@ -19,7 +19,7 @@ export const LevelFdcProps: React.FC<{ levelId: Id }> = ({ levelId }) => {
       className="border-t border-neutral-850 pt-2 flex flex-col gap-1 text-[11px] text-neutral-400"
       data-testid="props-level-fdc"
     >
-      <div className="text-[10px] font-bold text-neutral-500 uppercase">
+      <div className="text-[11px] font-semibold text-neutral-500">
         Fire department connection
       </div>
       <div>

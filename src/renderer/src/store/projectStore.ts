@@ -1,5 +1,10 @@
+import type { Operation } from '../engine/hourlyLoad';
+import type { ChwSettings } from '../engine/chilledWater/chwDesign';
+import type { SmokeProject } from '../engine/smoke/smokeControl';
 import { create } from 'zustand';
+import type { PricingSettings } from '../engine/pricing/estimate';
 import { calculateZoneLoad } from '../engine/loadCalc';
+import { DEFAULT_PX_PER_FT, FT_PER_M, convertProjectToUnits, convertZoneToUnits, pixelsPerFoot } from '../engine/units';
 import { generateSystemCandidates, DEFAULT_OPTIMIZATION_WEIGHTS } from '../engine/systemDesigner';
 import {
   OptimizationWeights,
@@ -17,6 +22,14 @@ import {
   buildDeploymentManifest,
   executeDeploymentTransaction
 } from '../engine/deploymentManager';
+import { type HvacLevel, emptyLevel, parseHvacProject, serializeHvacProject } from '../engine/hvacProject/hvacProjectFile';
+import { type CadUnit, guessCadUnit, placeUnderlay, rescaleUnderlay } from '../engine/hvacProject/underlay';
+import { openProjectFile, saveProjectFile } from '../fire/project/projectFileIO';
+import { withReturnAir } from '../engine/hvacEdit/moveParts';
+import { completeReturn, withReturnDucts } from '../engine/hvacEdit/returnPath';
+import { coverRoom } from '../engine/coverageLayout';
+import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
+import { outdoorUnitsOutside } from '../engine/hvacDrawing/components';
 
 export interface Diffuser {
   id: string;
@@ -73,6 +86,15 @@ export interface Zone {
   occupants: number;
   lightingOverride?: number;
   equipmentOverride?: number;
+  /** Outside walls by compass side (north is up). Undefined: half of the perimeter is assumed exterior. */
+  exteriorSides?: ('north' | 'east' | 'south' | 'west')[];
+  /** Glass share of the exterior wall area, 0 to 1. */
+  glazingRatio?: number;
+  glassShgc?: number;
+  roofExposed?: boolean;
+  infiltrationAch?: number;
+  /** Water closets / urinals of a toilet zone. */
+  exhaustFixtures?: number;
   manualCfmOverride?: number;
   manualCoolingOverride?: number;
   systemType?: 'high-wall' | 'cassette' | 'concealed' | 'packaged' | 'vrf' | 'ahu' | 'fcu';
@@ -81,12 +103,21 @@ export interface Zone {
   maxVelocityLimitFpm?: number;
   maxSpaceNcLimit?: number;
   ductLocationCategory?: DuctLocationCategory;
+  /** Overrides the project's return air method. */
+  returnAir?: ReturnAir;
   targetNc?: number;
   acousticSensitivity?: AcousticSensitivity;
   enhancedAcousticPerformance?: boolean;
   isEquipmentLocked?: boolean;
   isDuctLocked?: boolean;
+  /** Reach of a cassette or wall unit to 50 fpm from the maker's data sheet, ft. An assumed value is used without it. */
+  unitReachFt?: number;
   isDiffusersLocked?: boolean;
+  /** Parts were moved by hand: later changes of the room keep their places. */
+  manualLayout?: {
+    /** Room airflow and the airflow of each part before the first change of the load. */
+    base?: { supplyCfm: number; cfm: Record<string, number> };
+  };
   diffusers: Diffuser[];
   ducts: DuctSegment[];
   unitPos?: { x: number; y: number };
@@ -141,18 +172,53 @@ export const DEFAULT_ANNOTATION_VISIBILITY: AnnotationVisibility = {
   dxfText: true,
 };
 
+/** 'ducted': return ducts to every return grille; 'plenum': a collar at the unit, air comes through the ceiling void. */
+export type ReturnAir = 'ducted' | 'plenum';
+
 export interface ProjectMetadata {
   name: string;
+  /** Title block fields. */
+  number?: string;
+  designer?: string;
   location: string;
   scale: number;
   equipmentScale?: number; // Visual equipment symbol scale multiplier (0.5x to 5.0x)
   units: 'imperial' | 'metric';
   outdoorDb: number;
   indoorDb: number;
+  /** Outdoor design wet bulb, project units. */
+  outdoorWb?: number;
+  /** Indoor relative humidity, %. */
+  indoorRh?: number;
+  /** Degrees north; default 30 (Cairo). */
+  latitude?: number;
+  /** Metres above sea level; 0 when absent. */
+  altitude?: number;
+  /** Garage ventilation and stair pressurization. */
+  smoke?: SmokeProject;
+  /** Hours of use, for the building peak; 8 to 18 when absent. */
+  operation?: Operation;
+  /** Chilled water plant; the defaults apply when absent. */
+  chilledWater?: Partial<ChwSettings>;
+  /** Construction for the cooling load, project units (W/m²·K and K, or Btu/h·ft²·°F and °F). */
+  building?: { uWall?: number; uRoof?: number; uGlass?: number; dailyRange?: number; mass?: 'light' | 'medium' | 'heavy'; finish?: 'dark' | 'light' };
+  /** How return air comes back to ducted units; ducted when absent. */
+  returnAir?: ReturnAir;
+  /** Condensate riser, canvas units; automatic when absent. */
+  condensateRiser?: { x: number; y: number };
+  /** Prices and percentages of the cost estimate. */
+  pricing?: PricingSettings;
 }
 
 interface ProjectState {
   project: ProjectMetadata;
+  /** Levels, lowest first. The active level lives in zones, dxf... and underlay; read the whole building with allLevels(). */
+  levels: HvacLevel[];
+  activeLevelId: string;
+  underlay: HvacLevel['underlay'];
+  filePath: string | null;
+  dirty: boolean;
+  fileError: string | null;
   zones: Zone[];
   selectedZoneId: string | null;
   drawMode: 'select' | 'polyline' | 'pan';
@@ -168,21 +234,48 @@ interface ProjectState {
   } | null;
   selectedSystemTypes: string[];
   optimizationWeights: OptimizationWeights;
-  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution';
+  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost' | 'smoke' | 'chilled-water' | 'review';
   activePreview: DeploymentPreview | null;
   undoStack: WorkspaceSnapshot[];
   redoStack: WorkspaceSnapshot[];
   
   // Actions
   setProject: (meta: Partial<ProjectMetadata>) => void;
+  /** Change unit system: project values, scale and every zone's typed values are converted. */
+  setUnits: (units: 'imperial' | 'metric') => void;
+  /** Return air of all ducted rooms of the building; rooms with a manual layout keep theirs. */
+  setReturnAir: (mode: ReturnAir) => void;
+  /** Draws the return air of rooms that lack it; everything else stays. */
+  completeReturns: () => void;
   setDrawMode: (mode: 'select' | 'polyline' | 'pan') => void;
   addZone: (points: number[]) => void;
+  /** Rooms read from the floor plan, each with a first design. */
+  addFoundRooms: (rooms: { points: number[]; name: string; spaceTypeId: string }[]) => void;
   updateZone: (id: string, updates: Partial<Zone>) => void;
   deleteZone: (id: string) => void;
   selectZone: (id: string | null) => void;
   addTempPoint: (x: number, y: number) => void;
   clearTempPoints: () => void;
   setDxfData: (entities: DxfEntity[], bbox: BoundingBox) => void;
+  /** Put a parsed CAD file under the active level at its real size. */
+  importUnderlay: (parsed: { entities: DxfEntity[]; blocks?: DxfEntity[]; bbox: BoundingBox; insUnits: number | null }, fileName: string) => void;
+  setUnderlayUnit: (unit: CadUnit) => void;
+  setActiveLevel: (id: string) => void;
+  addLevel: () => void;
+  /** Copy the active level, rooms and floor plan included, to a new level above. */
+  copyLevel: () => void;
+  updateLevel: (id: string, updates: { name?: string; elevation?: number }) => void;
+  deleteLevel: (id: string) => void;
+  /** New empty level at an elevation; returns its id. The open level stays open. */
+  insertLevel: (name: string, elevation: number) => string;
+  setLevelPlan: (id: string, plan: Pick<HvacLevel, 'dxfEntities' | 'dxfBoundingBox' | 'underlay'>) => void;
+  /** Design the air system of rooms of the active level again; locked rooms stay. Returns the rooms that failed. */
+  designRooms: (ids: string[]) => string[];
+  newProject: () => void;
+  saveProject: (saveAs?: boolean) => Promise<void>;
+  openProject: () => Promise<void>;
+  /** Open the text of a project file. Throws when it cannot be read. */
+  loadJson: (json: string, path: string | null) => void;
   clearDxfData: () => void;
   setDxfLayerVisibility: (layerName: string, visible: boolean) => void;
   toggleAllDxfLayers: (visible: boolean) => void;
@@ -192,23 +285,117 @@ interface ProjectState {
   setLoadedCatalogs: (catalogs: { decorative: { highWall: any[]; cassette: any[] } | null; ducted: any[] | null; errors?: string[] } | null) => void;
   setSelectedSystemTypes: (types: string[]) => void;
   setOptimizationWeights: (weights: Partial<OptimizationWeights>) => void;
-  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution') => void;
+  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost' | 'smoke' | 'chilled-water' | 'review') => void;
   setPreview: (preview: DeploymentPreview | null) => void;
   applyCandidateTransaction: (candidate: SystemDesignCandidate) => { success: boolean; error?: string };
+  /** Undo step back to `zones`, the rooms before a change that is already made. */
+  recordUndo: (zones: Zone[], description: string) => void;
+  /** Drops an unfinished change. */
+  restoreZones: (zones: Zone[]) => void;
   undo: () => void;
   redo: () => void;
+}
+
+let lastId = 0;
+/** Unique also when several are made in the same millisecond, and after a file has been opened. */
+const newId = (prefix: string): string => `${prefix}-${(lastId = Math.max(Date.now(), lastId + 1))}`;
+
+type LevelData = Pick<ProjectState, 'zones' | 'dxfEntities' | 'dxfBoundingBox' | 'dxfLayers' | 'underlay'>;
+const levelData = (s: LevelData): LevelData => ({ zones: s.zones, dxfEntities: s.dxfEntities, dxfBoundingBox: s.dxfBoundingBox, dxfLayers: s.dxfLayers, underlay: s.underlay });
+
+/** Every level with its current content. */
+export const allLevels = (s: Pick<ProjectState, 'levels' | 'activeLevelId'> & LevelData): HvacLevel[] => s.levels.map((l) => (l.id === s.activeLevelId ? { ...l, ...levelData(s) } : l));
+
+const byElevation = (levels: HvacLevel[]): HvacLevel[] => [...levels].sort((a, b) => a.elevation - b.elevation);
+/** State after opening another level: selection, preview and undo belong to the level that was left. */
+const enter = (levels: HvacLevel[], id: string): Partial<ProjectState> => ({
+  levels,
+  activeLevelId: id,
+  ...levelData(levels.find((l) => l.id === id)!),
+  selectedZoneId: null,
+  tempPoints: [],
+  drawMode: 'select',
+  activePreview: null,
+  undoStack: [],
+  redoStack: []
+});
+const GROUND = emptyLevel('level-ground', 'Ground Floor', 0);
+
+/** Same outside plan, new system: what a room keeps when its air system is cleared. */
+export const withoutDesign = (z: Zone): Zone => ({ ...z, manualLayout: undefined, diffusers: [], ducts: [], unitPos: undefined, unitPositions: undefined, outdoorUnitPos: undefined, outdoorUnitPositions: undefined, catalogModel: undefined, catalogQty: undefined, catalogEsp: undefined });
+
+/** The project with one more room and its first design. */
+function withZone(state: ProjectState, from: { points: number[]; name?: string; spaceTypeId?: string }): Pick<ProjectState, 'zones' | 'selectedZoneId'> {
+  const id = newId('zone');
+
+  const draftZone: Zone = {
+    id,
+    name: from.name ?? `Zone ${state.zones.length + 1}`,
+    points: from.points,
+    spaceTypeId: from.spaceTypeId ?? 'office',
+    ceilingHeight: state.project.units === 'metric' ? 3 : 10,
+    occupants: 0, // 0 = from the space type's density
+    systemType: 'concealed',
+    diffusers: [],
+    ducts: [],
+    maxVelocityLimitFpm: 1200,
+    maxSpaceNcLimit: 32
+  };
+
+  const load = calculateZoneLoad(draftZone, state.project);
+  const recommendations = generateSystemCandidates(
+    load.totalLoad,
+    load.sensibleLoad,
+    load.supplyCfm,
+    draftZone.spaceTypeId,
+    load.area,
+    state.project.units === 'imperial',
+    state.optimizationWeights,
+    state.selectedSystemTypes,
+    state.loadedCatalogs,
+    [],
+    [],
+    pixelsPerFoot(state.project)
+  );
+
+  const bestCandidate = recommendations.candidates[0];
+  let newZone = draftZone;
+
+  if (bestCandidate) {
+    const manifest = buildDeploymentManifest(
+      bestCandidate,
+      draftZone,
+      state.zones,
+      state.project,
+      state.dxfEntities,
+      state.dxfBoundingBox
+    );
+    const txResult = executeDeploymentTransaction(manifest, [draftZone]);
+    newZone = txResult.updatedZones[0];
+  }
+
+  return {
+    zones: [...state.zones, newZone],
+    selectedZoneId: id
+  };
 }
 
 export const useProjectStore = create<ProjectState>((set, get) => ({
   project: {
     name: 'Cairo Commercial Office',
     location: 'Cairo, Egypt',
-    scale: 10,
+    scale: DEFAULT_PX_PER_FT * FT_PER_M,
     equipmentScale: 1.5,
-    units: 'imperial',
-    outdoorDb: 95,
-    indoorDb: 75,
+    units: 'metric',
+    outdoorDb: 35,
+    indoorDb: 24,
   },
+  levels: [GROUND],
+  activeLevelId: GROUND.id,
+  underlay: null,
+  filePath: null,
+  dirty: false,
+  fileError: null,
   zones: [],
   selectedZoneId: null,
   drawMode: 'select',
@@ -220,67 +407,46 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   loadedCatalogs: null,
   selectedSystemTypes: ['concealed', 'cassette', 'high-wall', 'vrf', 'packaged', 'ahu'],
   optimizationWeights: DEFAULT_OPTIMIZATION_WEIGHTS,
-  activeTab: 'optimizer',
+  activeTab: 'rooms',
   activePreview: null,
   undoStack: [],
   redoStack: [],
 
   setProject: (meta) => set((state) => ({ project: { ...state.project, ...meta } })),
   
+  setUnits: (units) => set((state) => state.project.units === units ? {} : {
+    project: { ...state.project, ...convertProjectToUnits(state.project, units) },
+    zones: state.zones.map((z) => convertZoneToUnits(z, units)),
+    levels: state.levels.map((l) => (l.id === state.activeLevelId ? l : { ...l, zones: l.zones.map((z) => convertZoneToUnits(z, units)) }))
+  }),
+
+  setReturnAir: (returnAir) => set((state) => {
+    const project = { ...state.project, returnAir };
+    const zones = (list: Zone[]): Zone[] => list.map((z) => (z.manualLayout ? z : withReturnDucts(withReturnAir(z, project, returnAir), project)));
+    return { project, zones: zones(state.zones), levels: state.levels.map((l) => (l.id === state.activeLevelId ? l : { ...l, zones: zones(l.zones) })), undoStack: [], redoStack: [] };
+  }),
+
+  completeReturns: () => {
+    const before = get().zones;
+    set((state) => {
+      const all = (list: Zone[]): Zone[] => list.map((z) => completeReturn(z, state.project));
+      return { zones: all(state.zones), levels: state.levels.map((l) => (l.id === state.activeLevelId ? l : { ...l, zones: all(l.zones) })) };
+    });
+    get().recordUndo(before, 'Return air');
+  },
+
   setDrawMode: (mode) => set({ drawMode: mode, tempPoints: [] }),
   
-  addZone: (points) => set((state) => {
-    const id = `zone-${Date.now()}`;
+  addZone: (points) => set((state) => withZone(state, { points })),
 
-    const draftZone: Zone = {
-      id,
-      name: `Zone ${state.zones.length + 1}`,
-      points,
-      spaceTypeId: 'office',
-      ceilingHeight: 10,
-      occupants: 1,
-      systemType: 'concealed',
-      diffusers: [],
-      ducts: [],
-      maxVelocityLimitFpm: 1200,
-      maxSpaceNcLimit: 32
-    };
-
-    const load = calculateZoneLoad(draftZone, state.project);
-    const recommendations = generateSystemCandidates(
-      load.totalLoad,
-      load.sensibleLoad,
-      load.supplyCfm,
-      draftZone.spaceTypeId,
-      load.area,
-      state.project.units === 'imperial',
-      state.optimizationWeights,
-      state.selectedSystemTypes,
-      state.loadedCatalogs
-    );
-
-    const bestCandidate = recommendations.candidates[0];
-    let newZone = draftZone;
-
-    if (bestCandidate) {
-      const manifest = buildDeploymentManifest(
-        bestCandidate,
-        draftZone,
-        state.zones,
-        state.project,
-        state.dxfEntities,
-        state.dxfBoundingBox
-      );
-      const txResult = executeDeploymentTransaction(manifest, [draftZone]);
-      newZone = txResult.updatedZones[0];
-    }
-
-    return {
-      zones: [...state.zones, newZone],
-      selectedZoneId: id
-    };
+  addFoundRooms: (rooms) => set((state) => {
+    let next = state;
+    for (const r of rooms) next = { ...next, ...withZone(next, r) };
+    const old = new Set(state.zones.map((z) => z.id));
+    const added = new Set(next.zones.filter((z) => !old.has(z.id)).map((z) => z.id));
+    return { zones: outdoorUnitsOutside(next.zones, added, state.project), selectedZoneId: next.selectedZoneId };
   }),
-  
+
   updateZone: (id, updates) => set((state) => ({
     zones: state.zones.map((z) => (z.id === id ? { ...z, ...updates } : z))
   })),
@@ -325,7 +491,128 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set({ dxfEntities: entities, dxfBoundingBox: bbox, dxfLayers: layers });
   },
 
-  clearDxfData: () => set({ dxfEntities: [], dxfBoundingBox: null, dxfLayers: {} }),
+  importUnderlay: (parsed, fileName) => {
+    if (parsed.entities.length === 0) throw new Error('The file has no lines to show.');
+    const { unit, sure } = guessCadUnit(parsed.insUnits, parsed.bbox);
+    const pxPerMetre = pixelsPerFoot(get().project) * FT_PER_M;
+    const placed = placeUnderlay(parsed.entities, parsed.bbox, unit, pxPerMetre);
+    get().setDxfData(placed.entities, placed.bbox);
+    set({ underlay: { fileName, unit, sure, blocks: parsed.blocks && placeUnderlay(parsed.blocks, parsed.bbox, unit, pxPerMetre).entities } });
+  },
+
+  setUnderlayUnit: (unit) => {
+    const { underlay, dxfEntities, dxfBoundingBox } = get();
+    if (!underlay || !dxfBoundingBox) return;
+    const r = rescaleUnderlay(dxfEntities, dxfBoundingBox, underlay.unit, unit);
+    set({ dxfEntities: r.entities, dxfBoundingBox: r.bbox, underlay: { ...underlay, unit, sure: true, blocks: underlay.blocks && rescaleUnderlay(underlay.blocks, dxfBoundingBox, underlay.unit, unit).entities } });
+  },
+
+  setActiveLevel: (id) => set((state) => (id === state.activeLevelId || !state.levels.some((l) => l.id === id) ? {} : enter(allLevels(state), id))),
+
+  addLevel: () => set((state) => {
+    const levels = allLevels(state);
+    const top = levels[levels.length - 1];
+    const next = emptyLevel(newId('level'), `Level ${levels.length}`, Math.round((top.elevation + 3.5) * 100) / 100);
+    return enter([...levels, next], next.id);
+  }),
+
+  copyLevel: () => set((state) => {
+    const levels = allLevels(state);
+    const from = levels.find((l) => l.id === state.activeLevelId)!;
+    const top = levels[levels.length - 1];
+    const next: HvacLevel = { ...structuredClone(from), id: newId('level'), name: `Level ${levels.length}`, elevation: Math.round((top.elevation + 3.5) * 100) / 100 };
+    next.zones = next.zones.map((z) => ({ ...z, id: newId('zone') }));
+    return enter([...levels, next], next.id);
+  }),
+
+  updateLevel: (id, updates) => set((state) => ({ levels: byElevation(state.levels.map((l) => (l.id === id ? { ...l, ...updates } : l))) })),
+
+  insertLevel: (name, elevation) => {
+    const next = emptyLevel(newId('level'), name, Math.round(elevation * 1000) / 1000);
+    set((state) => ({ levels: byElevation([...allLevels(state), next]) }));
+    return next.id;
+  },
+
+  setLevelPlan: (id, plan) => {
+    const dxfLayers: Record<string, DxfLayerInfo> = {};
+    for (const e of plan.dxfEntities) { const name = e.layer || '0'; (dxfLayers[name] ??= { name, visible: true, count: 0 }).count++; }
+    set((state) => (id === state.activeLevelId ? { ...plan, dxfLayers } : { levels: state.levels.map((l) => (l.id === id ? { ...l, ...plan, dxfLayers } : l)) }));
+  },
+
+  deleteLevel: (id) => set((state) => {
+    const levels = allLevels(state);
+    if (levels.length < 2) return {};
+    const rest = levels.filter((l) => l.id !== id);
+    return id === state.activeLevelId ? enter(rest, rest[Math.max(0, levels.findIndex((l) => l.id === id) - 1)].id) : { levels: rest };
+  }),
+
+  designRooms: (ids) => {
+    const state = get();
+    const failed: string[] = [];
+    const designed = state.zones.map((z) => {
+      if (!ids.includes(z.id) || z.isEquipmentLocked || z.isDuctLocked || z.isDiffusersLocked) return z;
+      try {
+        const type = z.systemType ?? 'concealed';
+        if (type !== 'cassette' && type !== 'high-wall') return coverRoom({ ...z, manualLayout: undefined, ...designAirDistributionForZone(z, state.project).payload }, state.project);
+        const load = calculateZoneLoad(z, state.project);
+        const best = generateSystemCandidates(load.totalLoad, load.sensibleLoad, load.supplyCfm, z.spaceTypeId, load.area, state.project.units === 'imperial', state.optimizationWeights, [type], state.loadedCatalogs, [], [], pixelsPerFoot(state.project)).candidates[0];
+        if (!best) throw new Error('no unit');
+        const manifest = buildDeploymentManifest(best, withoutDesign(z), state.zones, state.project, state.dxfEntities, state.dxfBoundingBox, true);
+        const tx = executeDeploymentTransaction(manifest, [withoutDesign(z)]);
+        if (!tx.success) throw new Error(tx.errorDiagnostic?.message);
+        return tx.updatedZones[0];
+      } catch {
+        failed.push(z.name);
+        return z;
+      }
+    });
+    const zones = outdoorUnitsOutside(designed, new Set(ids.filter((id) => { const z = designed.find((q) => q.id === id); return z && !z.isEquipmentLocked && !z.isDuctLocked && !z.isDiffusersLocked; })), state.project);
+    const snapshot: WorkspaceSnapshot = { snapshotId: newId('snap'), timestamp: Date.now(), zones: structuredClone(state.zones), selectedZoneId: state.selectedZoneId, project: { ...state.project }, description: 'Designed rooms' };
+    set({ zones, undoStack: [...state.undoStack, snapshot], redoStack: [], activePreview: null });
+    return failed;
+  },
+
+  newProject: () => {
+    set((state) => ({ ...enter([emptyLevel(newId('level'), 'Ground Floor', 0)], `level-${lastId}`), project: { ...state.project, name: 'New Project', number: '', designer: '', location: '', outdoorWb: undefined, indoorRh: undefined, latitude: undefined, building: undefined }, filePath: null, fileError: null }));
+    set({ dirty: false });
+  },
+
+  saveProject: async (saveAs) => {
+    const state = get();
+    try {
+      const json = serializeHvacProject({ project: state.project, levels: allLevels(state), activeLevelId: state.activeLevelId });
+      const res = await saveProjectFile(json, state.project.name || 'hvac-project', saveAs ? null : state.filePath, 'hvac');
+      if (res.ok) {
+        // an edit made while the file was being written is still unsaved
+        const now = get();
+        const same = now.project === state.project && now.zones === state.zones && now.levels === state.levels && now.dxfEntities === state.dxfEntities && now.underlay === state.underlay && now.activeLevelId === state.activeLevelId;
+        set({ filePath: res.path ?? state.filePath, dirty: !same, fileError: null });
+      } else if (res.error !== 'cancelled') set({ fileError: `Could not save the project: ${res.error ?? 'unknown error'}` });
+    } catch (e) {
+      set({ fileError: `Could not save the project: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  },
+
+  loadJson: (json, path) => {
+    const file = parseHvacProject(json);
+    set({ ...enter(byElevation(file.levels), file.activeLevelId), project: file.project, filePath: path, fileError: null });
+    set({ dirty: false });
+  },
+
+  openProject: async () => {
+    try {
+      const res = await openProjectFile('hvac');
+      if (!res.ok) {
+        if (res.error !== 'cancelled') set({ fileError: `Could not open the project: ${res.error ?? 'unknown error'}` });
+        return;
+      }
+      get().loadJson(res.json ?? '', res.path ?? null);
+    } catch (e) {
+      set({ fileError: e instanceof Error ? e.message : String(e) });
+    }
+  },
+
+  clearDxfData: () => set({ dxfEntities: [], dxfBoundingBox: null, dxfLayers: {}, underlay: null }),
 
   setDxfLayerVisibility: (layerName, visible) => set((state) => ({
     dxfLayers: {
@@ -360,7 +647,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     return { annotationVisibility: updated };
   }),
 
-  loadDemoSystems: () => set(() => {
+  loadDemoSystems: () => set((state) => {
     const zone1Points = [60, 60, 240, 60, 240, 180, 60, 180];
     const zone2Points = [360, 60, 540, 60, 540, 180, 360, 180];
     const zone3Points = [60, 270, 240, 270, 240, 390, 60, 390];
@@ -371,25 +658,6 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const z3Id = `zone-demo-packaged`;
     const z4Id = `zone-demo-cassette`;
 
-    const diffusers1 = [
-      { id: 'dif-z1-1', x: 130, y: 120, cfm: 200, size: '9"x9"', actualNc: 22, throwT50Ft: 9, deltaPInWg: 0.032 },
-      { id: 'dif-z1-2', x: 190, y: 120, cfm: 200, size: '9"x9"', actualNc: 22, throwT50Ft: 9, deltaPInWg: 0.032 }
-    ];
-    const ducts1 = [
-      { id: 'duct-z1-t1', type: 'trunk' as const, points: [95, 120, 130, 120], widthIn: 10, heightIn: 8, cfm: 400, sizeLabel: '10"x8"', velocityFpm: 720 },
-      { id: 'duct-z1-b1', type: 'branch' as const, points: [130, 120, 190, 120], widthIn: 8, heightIn: 6, cfm: 200, sizeLabel: '8"x6"', velocityFpm: 600 }
-    ];
-
-    const diffusers3 = [
-      { id: 'dif-z3-1', x: 130, y: 330, cfm: 250, size: '9"x9"', actualNc: 24, throwT50Ft: 10, deltaPInWg: 0.038 },
-      { id: 'dif-z3-2', x: 190, y: 330, cfm: 250, size: '9"x9"', actualNc: 24, throwT50Ft: 10, deltaPInWg: 0.038 }
-    ];
-    const ducts3 = [
-      { id: 'duct-z3-s1', type: 'trunk' as const, points: [20, 310, 130, 310], widthIn: 12, heightIn: 8, cfm: 500, sizeLabel: '12"x8"', velocityFpm: 750 },
-      { id: 'duct-z3-s2', type: 'branch' as const, points: [130, 310, 190, 310], widthIn: 8, heightIn: 8, cfm: 250, sizeLabel: '8"x8"', velocityFpm: 562 },
-      { id: 'duct-z3-r1', type: 'return' as const, points: [20, 350, 110, 350], widthIn: 12, heightIn: 8, cfm: 500, sizeLabel: '12"x8" (R)', velocityFpm: 750 }
-    ];
-
     const demoZones: Zone[] = [
       {
         id: z1Id,
@@ -399,13 +667,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         ceilingHeight: 9,
         occupants: 3,
         systemType: 'concealed',
-        unitPos: { x: 95, y: 120 },
-        outdoorUnitPos: { x: 20, y: 120 },
-        diffusers: diffusers1,
-        ducts: ducts1,
-        catalogQty: 1,
-        catalogModel: '42QSS024-D',
-        catalogEsp: '0.45 in.wg'
+        diffusers: [],
+        ducts: []
       },
       {
         id: z2Id,
@@ -415,7 +678,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         ceilingHeight: 9,
         occupants: 2,
         systemType: 'high-wall',
-        unitPos: { x: 505, y: 120 },
+        unitPos: { x: 536, y: 120 },
         outdoorUnitPos: { x: 580, y: 120 },
         diffusers: [],
         ducts: [],
@@ -430,13 +693,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         ceilingHeight: 10,
         occupants: 8,
         systemType: 'packaged',
-        unitPos: { x: 95, y: 330 },
-        outdoorUnitPos: { x: 20, y: 330 },
-        diffusers: diffusers3,
-        ducts: ducts3,
-        catalogQty: 1,
-        catalogModel: 'WeatherMaster 48HC-08',
-        catalogEsp: '1.20 in.wg'
+        diffusers: [],
+        ducts: []
       },
       {
         id: z4Id,
@@ -457,8 +715,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       }
     ];
 
+    // the ducted systems come from the design engine, like a room the user designs
+    const inUnits = state.project.units === 'metric' ? demoZones.map((z) => convertZoneToUnits(z, 'metric')) : demoZones;
     return {
-      zones: demoZones,
+      zones: inUnits.map((z) => (z.id === z1Id || z.id === z3Id ? coverRoom({ ...z, ...designAirDistributionForZone(z, state.project).payload }, state.project) : z)),
       selectedZoneId: z1Id,
       drawMode: 'select',
       activePreview: null
@@ -520,7 +780,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }
 
     set({
-      zones: updatedZones,
+      zones: outdoorUnitsOutside(updatedZones, new Set([targetZone.id]), state.project),
       undoStack: [...state.undoStack, snapshot],
       redoStack: [],
       activePreview: null
@@ -528,6 +788,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
     return { success: true };
   },
+
+  recordUndo: (zones, description) => set((state) => ({
+    undoStack: [...state.undoStack.slice(-99), { snapshotId: newId('snap'), timestamp: Date.now(), zones, selectedZoneId: state.selectedZoneId, project: { ...state.project }, description }],
+    redoStack: []
+  })),
+  restoreZones: (zones) => set({ zones }),
 
   undo: () => {
     const state = get();
@@ -581,3 +847,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     });
   }
 }));
+
+// Unsaved changes: anything that goes into the project file
+useProjectStore.subscribe((s, p) => {
+  if (!s.dirty && s.dirty === p.dirty && (s.project !== p.project || s.zones !== p.zones || s.levels !== p.levels || s.dxfEntities !== p.dxfEntities || s.dxfLayers !== p.dxfLayers)) useProjectStore.setState({ dirty: true });
+});

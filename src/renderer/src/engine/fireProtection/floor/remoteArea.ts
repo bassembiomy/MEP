@@ -1,5 +1,5 @@
 /**
- * Remote-area candidates for a generated floor network (NFPA 13-2019 §19.3.3.2 / §28.2.4.1 density-area method).
+ * Remote-area candidates for a generated floor network (NFPA 13-2019 §19.3.3.2 / §27.2.4.1 density-area method).
  * Pure. Spec: docs/superpowers/specs/2026-12-05-fire-sprinkler-layout-and-floor-piping-design.md §3.
  */
 import type { HazardClass } from '../fpTypes';

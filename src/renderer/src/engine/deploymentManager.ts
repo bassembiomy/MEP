@@ -1,3 +1,5 @@
+import { coverRoom } from './coverageLayout';
+import { withReturnAir } from './hvacEdit/moveParts';
 import { SystemDesignCandidate, CriticalPathResult } from './types';
 import {
   DeploymentManifest,
@@ -12,13 +14,14 @@ import {
   planDuctedAirDistribution
 } from './spatialPlanner';
 import { solveDirectedNetworkStaticPressure } from './staticPressureCalc';
+import { pixelsPerFoot } from './units';
 import { STANDARD_DIFFUSER_CATALOG, STANDARD_DUCT_TYPES } from './hvacCatalogs';
 import { Zone, ProjectMetadata, Diffuser, DuctSegment } from '../store/projectStore';
 
 /**
  * Builds the complete deployment manifest for a candidate design without mutating workspace
  */
-export function buildDeploymentManifest(
+function planDeployment(
   candidate: SystemDesignCandidate,
   zone: Zone,
   allZones: Zone[],
@@ -107,6 +110,11 @@ export function buildDeploymentManifest(
       );
       deployedDiffusers = ductPlan.diffusers;
       deployedDucts = ductPlan.ducts;
+      const returnAir = zone.returnAir ?? project.returnAir ?? 'ducted';
+      if (returnAir === 'ducted' && !deployedDucts.some((d) => d.type === 'return')) {
+        const draft = { ...zone, systemType: candidate.systemType as Zone['systemType'], diffusers: deployedDiffusers, ducts: deployedDucts, unitPos: indoorUnitComp.position, unitPositions: undefined };
+        deployedDucts = withReturnAir(draft, project, returnAir).ducts;
+      }
       diagnostics.push(...ductPlan.diagnostics);
     }
     diagnostics.push(...iuPlan.diagnostics);
@@ -165,7 +173,7 @@ export function buildDeploymentManifest(
       deployedDiffusers,
       STANDARD_DIFFUSER_CATALOG,
       STANDARD_DUCT_TYPES[0],
-      project.scale
+      pixelsPerFoot(project)
     );
   }
 
@@ -206,6 +214,47 @@ export function buildDeploymentManifest(
 }
 
 /**
+ * The design of a candidate for a room, with its air devices set out so that they reach the whole floor. `resize`:
+ * ductless units may change size within their range when the room needs more of them.
+ */
+export function buildDeploymentManifest(
+  candidate: SystemDesignCandidate,
+  zone: Zone,
+  allZones: Zone[],
+  project: ProjectMetadata,
+  dxfEntities: any[] = [],
+  dxfBoundingBox: any = null,
+  resize = false
+): DeploymentManifest {
+  const plan = planDeployment(candidate, zone, allZones, project, dxfEntities, dxfBoundingBox);
+  const deployed = plan.isEligibleToApply ? executeDeploymentTransaction(plan, [zone]) : undefined;
+  if (!deployed?.success) return plan;
+  const drawn = deployed.updatedZones[0];
+  const covered = coverRoom(drawn, project, resize);
+  if (covered === drawn) return plan;
+
+  const model = covered.catalogModel ?? candidate.equipment.model;
+  const { indoorUnit, cassetteUnits = [] } = plan.equipment;
+  const indoor = indoorUnit && covered.unitPos ? { ...indoorUnit, model, position: { ...indoorUnit.position, ...covered.unitPos } } : indoorUnit;
+  const shifted = (c: MechanicalComponent, i: number, at: { x: number; y: number }): MechanicalComponent => ({
+    ...c, id: `${c.id.replace(/-\d+$/, '')}-${i}`, model, position: { ...c.position, x: at.x, y: at.y },
+    ports: c.ports.map((q) => ({ ...q, id: q.id.replace(c.id, `${c.id.replace(/-\d+$/, '')}-${i}`), position: { x: q.position.x + at.x - c.position.x, y: q.position.y + at.y - c.position.y } }))
+  });
+  const cassettes = covered.systemType === 'cassette' && cassetteUnits[0] ? covered.diffusers.map((d, i) => shifted(cassetteUnits[0], i, d)) : cassetteUnits;
+  const ducted = covered.ducts.length > 0 && covered.diffusers.length > 0;
+  return {
+    ...plan,
+    terminals: covered.diffusers,
+    ducts: covered.ducts,
+    unitPositions: covered.unitPositions,
+    outdoorUnitPositions: covered.outdoorUnitPositions,
+    equipment: { ...plan.equipment, indoorUnit: indoor, cassetteUnits: cassettes, ...(resize && plan.equipment.outdoorUnit && !indoor ? { outdoorUnit: { ...plan.equipment.outdoorUnit, model } } : {}) },
+    componentsToAdd: [...plan.componentsToAdd.filter((c) => c !== indoorUnit && !cassetteUnits.includes(c)), ...(indoor ? [indoor] : []), ...cassettes],
+    criticalPath: ducted ? solveDirectedNetworkStaticPressure(covered.ducts, covered.diffusers, STANDARD_DIFFUSER_CATALOG, STANDARD_DUCT_TYPES[0], pixelsPerFoot(project)) : plan.criticalPath
+  };
+}
+
+/**
  * Generates an immutable preview of a candidate design
  */
 export function createDeploymentPreview(
@@ -231,7 +280,7 @@ export function createDeploymentPreview(
   const coverageRings = manifest.terminals.map((t) => ({
     x: t.x,
     y: t.y,
-    radiusFt: (t.throwT50Ft || 12) * (project.scale / 10),
+    radiusFt: (t.throwT50Ft || 12) * (pixelsPerFoot(project) / 10),
     cfm: t.cfm
   }));
 
@@ -247,7 +296,8 @@ export function createDeploymentPreview(
     blockingErrors,
     warnings,
     coverageRings,
-    isApplyDisabled: !manifest.isEligibleToApply
+    isApplyDisabled: !manifest.isEligibleToApply,
+    unitPositions: manifest.unitPositions
   };
 }
 
@@ -301,7 +351,11 @@ export function executeDeploymentTransaction(
     ducts: finalDucts,
     unitPos: finalUnitPos,
     outdoorUnitPos: finalOutdoorPos,
-    catalogQty: manifest.equipment.cassetteUnits?.length || 1,
+    // left over from an earlier design with several units, or from parts placed by hand
+    unitPositions: targetZone.isEquipmentLocked ? targetZone.unitPositions : manifest.unitPositions,
+    outdoorUnitPositions: targetZone.isEquipmentLocked ? targetZone.outdoorUnitPositions : manifest.outdoorUnitPositions,
+    manualLayout: undefined,
+    catalogQty: manifest.equipment.cassetteUnits?.length || manifest.unitPositions?.length || 1,
     catalogModel: manifest.equipment.indoorUnit?.model || manifest.equipment.outdoorUnit?.model || '',
     catalogEsp: manifest.criticalPath.espRequiredInWg > 0
       ? `${manifest.criticalPath.espRequiredInWg.toFixed(2)} in.wg`

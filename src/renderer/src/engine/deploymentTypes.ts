@@ -66,6 +66,9 @@ export interface MechanicalComponent {
 }
 
 export interface DeploymentManifest {
+  /** Places of the units when the design takes more than one. */
+  unitPositions?: { x: number; y: number }[];
+  outdoorUnitPositions?: { x: number; y: number }[];
   manifestId: string;
   candidateId: string;
   systemId: string;
@@ -126,6 +129,8 @@ export interface DeploymentPreview {
   warnings: DeploymentDiagnostic[];
   coverageRings: { x: number; y: number; radiusFt: number; cfm: number }[];
   isApplyDisabled: boolean;
+  /** Places of the units when the design takes more than one. */
+  unitPositions?: { x: number; y: number }[];
 }
 
 export interface WorkspaceSnapshot {

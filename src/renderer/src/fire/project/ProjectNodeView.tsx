@@ -22,7 +22,7 @@ import { PumpRoomWorkspace } from './PumpRoomWorkspace'
 
 const Card: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <div className="bg-neutral-900 border border-neutral-850 rounded-2xl p-4 flex flex-col gap-3">
-    <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider">{title}</span>
+    <span className="text-xs font-semibold text-neutral-300">{title}</span>
     {children}
   </div>
 )
@@ -46,7 +46,7 @@ const FinishCheck: React.FC<{
   onChange: (v: boolean) => void
 }> = ({ testId, label, checked, disabled, onChange }) => (
   <label
-    className={`flex items-center gap-2 text-sm font-bold ${disabled ? 'text-neutral-600' : 'text-neutral-200 cursor-pointer'}`}
+    className={`flex items-center gap-2 text-sm font-semibold ${disabled ? 'text-neutral-600' : 'text-neutral-200 cursor-pointer'}`}
   >
     <input
       type="checkbox"
@@ -61,7 +61,7 @@ const FinishCheck: React.FC<{
 )
 
 const BField: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <label className="flex flex-col gap-1 text-[10px] font-bold text-neutral-500 uppercase">
+  <label className="flex flex-col gap-1 text-[11px] font-semibold text-neutral-500">
     {label}
     {children}
   </label>
@@ -91,13 +91,13 @@ const RoutingCard: React.FC = () => {
   }
   return (
     <Card title="Routing">
-      <div className="text-[10px] text-neutral-500" data-testid="routing-hint">
+      <div className="text-[11px] text-neutral-500" data-testid="routing-hint">
         Stairs, shafts, lifts, electrical rooms and similar spaces are avoided automatically. Piping
         also avoids the layers ticked below and any no-go areas drawn on a level. Changing these
         reopens finished levels.
       </div>
       <div className="flex flex-col gap-1">
-        <span className="text-[10px] font-bold text-neutral-500 uppercase">Obstacle layers</span>
+        <span className="text-[11px] font-semibold text-neutral-500">Obstacle layers</span>
         {sorted.length === 0 ? (
           <span className="text-[11px] text-neutral-600">
             Import a drawing on a level to list its layers.
@@ -193,11 +193,11 @@ export const ProjectNodeView: React.FC = () => {
               'application/x-step'
             )
           }
-          className="self-start flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-200 hover:text-red-400 cursor-pointer"
+          className="self-start flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-semibold text-neutral-200 hover:text-red-400 cursor-pointer"
         >
           <Box size={13} /> Export IFC
         </button>
-        <span className="text-[10px] text-neutral-500">
+        <span className="text-[11px] text-neutral-500">
           IFC4 for Revit (Link IFC), ArchiCAD, Navisworks
         </span>
       </Card>
@@ -339,10 +339,10 @@ export const LevelView: React.FC<{ levelId: Id }> = ({ levelId }) => {
   const issues = edit.covered ? [] : validateLevelForFinish(project, levelId)
   return (
     <div className="flex flex-col gap-3" data-testid="level-view">
-      <div className="flex items-center gap-2 text-sm font-bold text-neutral-200">
+      <div className="flex items-center gap-2 text-sm font-semibold text-neutral-200">
         <StatusGlyph status={edit.resolved.status} />
         {edit.level.name}
-        <span className="text-[11px] font-normal text-neutral-500 font-mono">
+        <span className="text-[11px] font-normal text-neutral-500">
           {edit.level.elevationM} m
         </span>
       </div>

@@ -122,11 +122,11 @@ export const PumpRoomWorkspace: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-3" data-testid="pumproom-view">
-      <div className="flex items-center gap-3 text-sm font-bold text-neutral-200">
+      <div className="flex items-center gap-3 text-sm font-semibold text-neutral-200">
         <Warehouse size={16} className="text-neutral-400" />
         Pump Room
         <span
-          className="text-[11px] font-normal text-neutral-400 font-mono"
+          className="text-[11px] font-normal text-neutral-400"
           data-testid="pumproom-status-line"
         >
           {modeText(status)} · {nfpaText(status)}
@@ -170,7 +170,7 @@ export const PumpRoomWorkspace: React.FC = () => {
                 onClick={() => setPrTool(t.id)}
                 className={`${btn} ${
                   prTool === t.id && reason === ''
-                    ? 'bg-gradient-to-r from-red-600 to-orange-500 text-white'
+                    ? 'bg-blue-600 hover:bg-blue-500 text-white'
                     : btnIdle
                 }`}
               >
@@ -252,7 +252,7 @@ export const PumpRoomWorkspace: React.FC = () => {
               <Layers size={13} /> Layers
             </button>
             {layersOpen && layers.length > 0 && (
-              <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-56 max-h-64 overflow-auto bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl p-2 flex flex-col gap-1">
+              <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-56 max-h-64 overflow-auto bg-neutral-900 border border-neutral-800 rounded-xl p-2 flex flex-col gap-1">
                 {layers.map((l) => (
                   <label
                     key={l.name}
@@ -281,7 +281,7 @@ export const PumpRoomWorkspace: React.FC = () => {
           </div>
         </div>
         {noEdit && (
-          <div className="text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
+          <div className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
             {noEdit}
           </div>
         )}

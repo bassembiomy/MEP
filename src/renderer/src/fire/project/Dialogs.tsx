@@ -3,9 +3,9 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
 export const inputCls =
-  'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1 text-xs text-neutral-200 font-mono focus:outline-none focus:border-red-600 disabled:opacity-50'
+  'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1 text-xs text-neutral-200 focus:outline-none focus:border-red-600 disabled:opacity-50'
 export const btnPrimary =
-  'px-3 py-1.5 rounded-lg bg-gradient-to-r from-red-600 to-orange-500 text-white text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-default'
+  'px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-default'
 export const btnGhost =
   'px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs font-bold cursor-pointer hover:text-red-400 disabled:opacity-40 disabled:cursor-default'
 
@@ -27,9 +27,9 @@ export const Modal: React.FC<{
         }
       }}
     >
-      <div className="bg-neutral-900 border border-neutral-800 rounded-2xl shadow-2xl w-[360px] max-w-[92vw] p-4 flex flex-col gap-3">
+      <div className="bg-neutral-900 border border-neutral-800 rounded-2xl w-[360px] max-w-[92vw] p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider">
+          <span className="text-xs font-semibold text-neutral-200">
             {title}
           </span>
           <button
@@ -109,7 +109,7 @@ export const ValueDialog: React.FC<{
   }
   return (
     <Modal title={title} onClose={onCancel} testId={`${testIdPrefix}-dialog`}>
-      <label className="flex flex-col gap-1 text-[10px] font-bold text-neutral-500 uppercase">
+      <label className="flex flex-col gap-1 text-[11px] font-semibold text-neutral-500">
         {label}
         <div className="flex items-center gap-1">
           <input
@@ -127,7 +127,7 @@ export const ValueDialog: React.FC<{
           {unit && <span className="text-xs text-neutral-500 normal-case">{unit}</span>}
         </div>
       </label>
-      {err && v !== '' && <div className="text-[10px] text-amber-400">{err}</div>}
+      {err && v !== '' && <div className="text-[11px] text-amber-400">{err}</div>}
       <div className="flex justify-end gap-2">
         <button type="button" className={btnGhost} onClick={onCancel}>
           Cancel

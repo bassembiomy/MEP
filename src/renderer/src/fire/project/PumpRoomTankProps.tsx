@@ -31,7 +31,7 @@ const deg = (rad: number): number => Math.round(((rad * 180) / Math.PI) * 100) /
 const r3 = (v: number): number => Math.round(v * 1000) / 1000
 
 const Locked: React.FC<{ reason: string }> = ({ reason }) => (
-  <div className="flex items-start gap-1.5 text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
+  <div className="flex items-start gap-1.5 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
     <Lock size={11} className="shrink-0 mt-0.5" /> {reason}
   </div>
 )
@@ -186,7 +186,7 @@ export const PumpRoomRectProps: React.FC = () => {
             failText={`Too small - minimum ${(fit.minLengthMm / 1000).toFixed(2)} x ${(fit.minWidthMm / 1000).toFixed(2)} m, clear height ${(fit.minClearHeightMm / 1000).toFixed(2)} m`}
           />
           {!fit.fits && (
-            <ul className="text-[10px] text-neutral-400 flex flex-col gap-1 list-disc pl-4">
+            <ul className="text-[11px] text-neutral-400 flex flex-col gap-1 list-disc pl-4">
               {fit.governing.map((g) => (
                 <li key={g}>{g}</li>
               ))}
@@ -194,7 +194,7 @@ export const PumpRoomRectProps: React.FC = () => {
           )}
         </>
       ) : (
-        <div className="text-[10px] text-neutral-500" data-testid="pr-fit-status">
+        <div className="text-[11px] text-neutral-500" data-testid="pr-fit-status">
           Fit status appears once the design is calculated.
         </div>
       )}
@@ -340,7 +340,7 @@ export const TankProps: React.FC = () => {
           </div>
         </>
       ) : (
-        <div className="text-[10px] text-neutral-500" data-testid="tank-fit-status">
+        <div className="text-[11px] text-neutral-500" data-testid="tank-fit-status">
           Fit status appears once the design is calculated.
         </div>
       )}

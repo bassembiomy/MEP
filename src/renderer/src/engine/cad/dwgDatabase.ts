@@ -158,6 +158,6 @@ export function dwgDatabaseToParsed(db: any): ParsedDxf {
     blocks,
     entities: mapList(db?.entities)
   }
-  const { entities, bbox } = explodeCad(doc)
-  return { entities, bbox, insUnits: doc.insUnits }
+  const { entities, blocks: boxes, bbox } = explodeCad(doc)
+  return { entities, blocks: boxes, bbox, insUnits: doc.insUnits }
 }

@@ -619,7 +619,7 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
       kind: 'puddle-flange',
       puddleFlangeOdMm: od,
       sleeveIdMm: 0,
-      note: `Cast-in puddle flange, OD ${od} mm, 10 thk, welded to pipe`
+      note: tank.material === 'reinforced-concrete' ? `Cast-in puddle flange, OD ${od} mm, 10 thk, welded to pipe` : `Flanged tank nozzle, OD ${od} mm, bolted to the panel; sealed sleeve in the room wall`
     });
   };
   const addSleeve = (service: WallPenetration['service'], sizeIn: number, wall: 'north' | 'south', x: number, elevationM: number): void => {
@@ -726,10 +726,10 @@ export function designPumpRoom(input: FireDesignInput, pumps: PumpSetSelection, 
   const sleevesOk = otherPen.every((q) => q.kind === 'sleeve-seal');
   checks.push({
     id: 'penetrations',
-    title: 'Tank-wall penetrations use cast-in puddle flanges',
+    title: tank.material === 'reinforced-concrete' ? 'Tank-wall penetrations use cast-in puddle flanges' : 'Tank pipes leave through flanged nozzles on the panels',
     reference: 'NFPA 22 (tank connections); ACI 350 / BS EN 1992-3 (water-retaining walls); IBC 2021 §714 (penetrations of fire-resistance-rated walls)',
     status: flangesOk && sleevesOk ? 'pass' : 'fail',
-    detail: `${westPen.length} puddle flange(s) in the ${wallW} mm tank wall (${westPen.map((q) => `${q.tag} ${q.sizeIn}" OD ${q.puddleFlangeOdMm} mm`).join(', ')}), no wall sleeve in the water-retaining wall; ${otherPen.length} sleeve(s) with link seal and firestop in other walls (${otherPen.map((q) => `${q.tag} ID ${q.sleeveIdMm} mm`).join(', ')})`
+    detail: tank.material !== 'reinforced-concrete' ? `${westPen.length} nozzle(s) on the tank panels (${westPen.map((q) => `${q.tag} ${q.sizeIn}" OD ${q.puddleFlangeOdMm} mm`).join(', ')}); ${otherPen.length} sleeve(s) with link seal and firestop in the walls` : `${westPen.length} puddle flange(s) in the ${wallW} mm tank wall (${westPen.map((q) => `${q.tag} ${q.sizeIn}" OD ${q.puddleFlangeOdMm} mm`).join(', ')}), no wall sleeve in the water-retaining wall; ${otherPen.length} sleeve(s) with link seal and firestop in other walls (${otherPen.map((q) => `${q.tag} ID ${q.sleeveIdMm} mm`).join(', ')})`
   });
   const sensOk =
     sensingLines.length === ctrlDefs.length &&

@@ -11,6 +11,7 @@
  *
  * Do not change without updating the acceptance tests in engine/__tests__/fireProject*.test.ts.
  */
+import type { ServicePricing } from '../../pricing/servicePricing';
 import type { FloorPiping, HeadOverrides, RiserPoint, SprinklerHead } from '../floor/floorTypes';
 import type { SystemRiser } from '../riser/riserTypes';
 import type { AgentOverrides, AgentRoomDesign } from '../agent/agentTypes';
@@ -58,6 +59,8 @@ export interface LevelDrawing {
   sourceFormat: 'dxf' | 'dwg';
   /** Parsed entities only (the raw file is not stored). */
   entities: DxfEntity[];
+  /** Boxes of the inserted blocks with their names; absent in older files. */
+  blocks?: DxfEntity[];
   layers: DxfLayerInfo[];
   /** $INSUNITS from the file header, null when absent. */
   insUnits: number | null;
@@ -269,6 +272,8 @@ export interface FireProject {
   routing: RoutingSettings;
   /** Fire department connection point on a level (sub-project 7); null = automatic (nearest outline point to the pump room outlet). */
   fdc: FdcPoint | null;
+  /** The user's own rates and percentages of the cost estimate. */
+  pricing?: ServicePricing;
 }
 
 /** Content of a level as seen through a typical range: the owner's content, the level's own identity. */
@@ -390,6 +395,8 @@ export interface OverlayPrimitive {
   /** Text height in drawing units. */
   height?: number;
   dashed?: boolean;
+  /** kind 'line' of a pipe, drawn from its upstream end: outside diameter in mm. */
+  odMm?: number;
   /** kind 'symbol': library block name (see drawing/symbolLibrary.ts), insertion point in `center`. */
   block?: string;
   /** kind 'symbol': counter-clockwise rotation in degrees (level axes, +y up). */

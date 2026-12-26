@@ -10,20 +10,21 @@ export function validateSystemAirMassBalance(
   const totalReturn = zones.reduce((sum, z) => sum + z.returnCfm, 0);
   const totalOa = outdoorAirSystem ? outdoorAirSystem.designOutdoorAirCfm : zones.reduce((sum, z) => sum + z.outdoorAirCfm, 0);
 
-  // Steady-state mass balance: Supply + OA = Return + Exhaust + Relief ± Pressurization
-  const pressurizationStrategy = outdoorAirSystem?.pressurizationStrategy || 'positive';
-  const targetPressurization = outdoorAirSystem?.targetPressurizationCfm || Math.round(totalOa * 0.15);
-
-  const isBalanced = pressurizationStrategy === 'positive' ? totalOa >= 0 : true;
+  // Air balance at the units: supply = return + outdoor air. The room then loses the outdoor air by exhaust and
+  // exfiltration, so outdoor air above zero keeps it at positive pressure.
+  const strategy = outdoorAirSystem?.pressurizationStrategy || 'positive';
+  const imbalance = totalSupply - totalReturn - totalOa;
+  const tolerance = Math.max(20, totalSupply * 0.05);
+  const isBalanced = Math.abs(imbalance) <= tolerance && (strategy !== 'positive' || totalOa > 0);
 
   return {
     pointIndex: 3,
     pointName: 'System Air Mass Balance',
     status: isBalanced ? 'PASS' : 'WARNING',
-    metric: `Supply: ${totalSupply} CFM, Return: ${totalReturn} CFM, OA: ${totalOa} CFM [Strategy: ${pressurizationStrategy.toUpperCase()}]`,
-    criteria: 'Supply + OA = Return + Exhaust + Relief ± Pressurization Airflow',
+    metric: `Supply: ${totalSupply} CFM, Return: ${totalReturn} CFM, OA: ${totalOa} CFM [Strategy: ${strategy.toUpperCase()}]`,
+    criteria: 'Supply = Return + Outdoor Air (within 5 %)',
     message: isBalanced
-      ? `System mass balance maintains positive space pressurization (+${targetPressurization} CFM envelope exfiltration)`
-      : 'System air balance indicates potential negative pressure infiltration'
+      ? `Units are balanced; ${totalOa} CFM of outdoor air leaves by exhaust and exfiltration`
+      : `Unit air balance is off by ${Math.round(imbalance)} CFM`
   };
 }

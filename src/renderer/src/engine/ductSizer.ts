@@ -1,4 +1,5 @@
 import { SMACNA_GAUGE_TABLE } from './knowledgeBase';
+import { diameterForFriction, equivalentDiameter, frictionRate as ductFriction } from './ducts/ductPressureCalculator';
 
 export interface DuctSize {
   widthIn: number;
@@ -36,35 +37,22 @@ export function sizeDuct(
     };
   }
 
-  // 1. Calculate equivalent round diameter (De) in inches
-  // De = 0.63 * (CFM^1.85 / FrictionRate)^0.20
-  const De = 0.63 * Math.pow(Math.pow(cfm, 1.85) / Math.max(0.01, frictionRate), 0.20);
-  
-  // 2. Iterate to find suitable width (W) in 2-inch increments for given Height (H)
-  // Huebscher equation: De = 1.30 * (W * H)^0.625 / (W + H)^0.25
-  let width = 6;
-  let H = fixedHeight;
-  
-  while (width < 200) {
-    const testDe = 1.30 * Math.pow(width * H, 0.625) / Math.pow(width + H, 0.25);
-    if (testDe >= De) {
-      break;
-    }
-    width += 2;
-  }
+  // 1. Equivalent round diameter for the friction target
+  const De = diameterForFriction(cfm, frictionRate);
 
-  // Check aspect ratio; if width/height > 3.5, adjust height upward
-  if (width / H > 3.5 && H < 24) {
+  // 2. Width in 2-inch steps for the given height; the height grows only to keep the aspect ratio
+  const widthFor = (h: number): number => {
+    let w = 6;
+    while (w < 200 && equivalentDiameter(w, h) < De) w += 2;
+    return w;
+  };
+  let H = fixedHeight;
+  let width = widthFor(H);
+  while (width / H > 3.5 && H < 24) {
     H += 2;
-    width = 6;
-    while (width < 200) {
-      const testDe = 1.30 * Math.pow(width * H, 0.625) / Math.pow(width + H, 0.25);
-      if (testDe >= De) {
-        break;
-      }
-      width += 2;
-    }
+    width = widthFor(H);
   }
+  const actualDe = equivalentDiameter(width, H);
 
   // 3. Calculate velocity (FPM) = CFM / Area (sqft)
   const areaSqFt = (width * H) / 144;
@@ -77,9 +65,9 @@ export function sizeDuct(
   return {
     widthIn: width,
     heightIn: H,
-    equivalentRoundIn: Math.round(De * 10) / 10,
+    equivalentRoundIn: Math.round(actualDe * 10) / 10,
     velocityFpm,
-    frictionRateInWgPer100Ft: frictionRate,
+    frictionRateInWgPer100Ft: Math.round(ductFriction(cfm, actualDe) * 1000) / 1000,
     aspectRatio: Math.round((Math.max(width, H) / Math.min(width, H)) * 10) / 10,
     thicknessMm: gaugeInfo.thicknessMm,
     gauge: gaugeInfo.gauge,
@@ -107,7 +95,7 @@ export function sizeDuctConstantVelocity(
   let width = Math.ceil(reqAreaSqIn / H / 2) * 2; // Nearest 2 inches
   width = Math.max(6, width);
 
-  if (width / H > 3.5 && H < 24) {
+  while (width / H > 3.5 && H < 24) {
     H += 2;
     width = Math.ceil(reqAreaSqIn / H / 2) * 2;
     width = Math.max(6, width);
@@ -117,9 +105,8 @@ export function sizeDuctConstantVelocity(
   const actualVelocityFpm = Math.round(cfm / actualAreaSqFt);
   
   // Back-calculate equivalent round diameter & friction rate
-  const De = 1.30 * Math.pow(width * H, 0.625) / Math.pow(width + H, 0.25);
-  // Friction rate = (0.63 / De)^5 * CFM^1.85
-  const frictionRate = Math.pow(0.63 / De, 5) * Math.pow(cfm, 1.85);
+  const De = equivalentDiameter(width, H);
+  const frictionRate = ductFriction(cfm, De);
 
   const maxDim = Math.max(width, H);
   const gaugeInfo = SMACNA_GAUGE_TABLE.find(g => maxDim <= g.maxDimension) || SMACNA_GAUGE_TABLE[SMACNA_GAUGE_TABLE.length - 1];
@@ -129,7 +116,7 @@ export function sizeDuctConstantVelocity(
     heightIn: H,
     equivalentRoundIn: Math.round(De * 10) / 10,
     velocityFpm: actualVelocityFpm,
-    frictionRateInWgPer100Ft: Math.round(frictionRate * 100) / 100,
+    frictionRateInWgPer100Ft: Math.round(frictionRate * 1000) / 1000,
     aspectRatio: Math.round((Math.max(width, H) / Math.min(width, H)) * 10) / 10,
     thicknessMm: gaugeInfo.thicknessMm,
     gauge: gaugeInfo.gauge,
@@ -147,7 +134,7 @@ export function sizeRoundDuct(
 ): { diameterIn: number; velocityFpm: number; isVelocityAcceptable: boolean } {
   if (cfm <= 0) return { diameterIn: 6, velocityFpm: 0, isVelocityAcceptable: true };
 
-  const De = 0.63 * Math.pow(Math.pow(cfm, 1.85) / Math.max(0.01, frictionRate), 0.20);
+  const De = diameterForFriction(cfm, frictionRate);
   const diameterIn = Math.max(6, Math.ceil(De / 2) * 2); // 2-inch increments (6, 8, 10, 12, 14, 16...)
 
   const areaSqFt = (Math.PI * Math.pow(diameterIn / 2, 2)) / 144;
@@ -174,7 +161,7 @@ export function sizeDuctMetric(
   thicknessMm: number;
 } {
   const cfm = flowLps * 2.119;
-  const frictionRate = targetFrictionPaM / 2.262;
+  const frictionRate = targetFrictionPaM * 0.1224; // 1 Pa/m = 0.1224 in. w.g. per 100 ft
   const fixedHeightIn = fixedHeightMm / 25.4;
 
   const size = sizeDuct(cfm, frictionRate, fixedHeightIn);

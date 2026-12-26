@@ -366,7 +366,7 @@ export function trimComponents(items: AssemblyItem[]): TrimComponent[] {
 
 /**
  * Friction loss of the floor-stage assembly, psi: the control valve (gate) and the check valve (swing check) at their
- * equivalent lengths (NFPA 13-2019 Table 28.2.3.1.1) plus the path pipe, Hazen-Williams (NFPA 13-2019 §28.2) at the floor
+ * equivalent lengths (NFPA 13-2019 Table 28.2.3.1.1) plus the path pipe, Hazen-Williams (NFPA 13-2019 §27.2) at the floor
  * demand flow. A PRV adds `prvLossPsi` at the riser stage.
  */
 export function assemblyLossPsi(args: { pathLengthMm: number; feedIn: number; schedule: 'sch10' | 'sch40'; c: number; flowGpm: number }): number {

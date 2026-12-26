@@ -3,6 +3,7 @@
  * FLOOR SCHEDULE (every standpipe x floor), governing-riser hydraulic node table and notes.
  * All dimensioned views are drawn at the sheet scale (1:20, model millimetres).
  */
+import { debugOn } from './debug';
 import type { FloorLevel } from '../fpTypes';
 import { formatPipeSize } from '../standards/pipeData';
 import { ballValve, checkValve, gateValveTS, hoseValve, pressureGauge } from './symbols';
@@ -20,7 +21,6 @@ import {
   measureTable,
   sheetTitle,
   splitInterval,
-  tableMinX,
   textWidth,
   wrapText
 } from './sheetKit';
@@ -287,7 +287,7 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   // callouts
   const co = (anchor: Pt, lines: string[], prefer: number[]): void => {
     const a = T(anchor[0], anchor[1]);
-    if (!SV.callout([a[0], a[1]], lines, 2.2, prefer) && process.env.FIRE_DEBUG) console.warn('FP-107 callout failed', lines[0]);
+    if (!SV.callout([a[0], a[1]], lines, 2.2, prefer) && debugOn()) console.warn('FP-107 callout failed', lines[0]);
   };
   co([0, 1850], [`STANDPIPE RISER ${riser.tag}`, fmtSize(riser.sizeIn)], [90, 0, 45, 135]);
   co([-sleeveR, -150], ['STEEL SLEEVE, FIRESTOPPED', '(IBC SEC. 714)'], [270, 225, 315]);
@@ -309,14 +309,14 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   co([xTD, fcvY - 350], ['TEST & DRAIN VALVE'], [0, 315, 45]);
   co([xDrain, fcvY - 1500], [`DRAIN RISER ${fmtSize(sp.drainRiserIn ?? sp.mainDrainIn)}`], [270, 315, 0]);
   co([odR / 2, Math.round(ftf * 0.86)], ['PIPE SUPPORT / CLAMP'], [90, 45, 0, 135, 315, 270]);
-  if (process.env.FIRE_DEBUG && SV.fallbacks.length) console.warn('FP-107 side view fallbacks', SV.fallbacks);
+  if (debugOn() && SV.fallbacks.length) console.warn('FP-107 side view fallbacks', SV.fallbacks);
 
   // view title
   const vt = (xc: number, y: number, title: string, sub: string): void => {
     const hT = 4.5;
     const hS = 2.8;
-    const cT = Math.max(xc, FRAME.x0 + 2 + 0.6 * hT * title.length);
-    const cS = Math.max(xc, FRAME.x0 + 2 + 0.6 * hS * sub.length);
+    const cT = Math.max(xc, FRAME.x0 + 2 + textWidth(hT, title) / 2);
+    const cS = Math.max(xc, FRAME.x0 + 2 + textWidth(hS, sub) / 2);
     b.text('FP-ANNO', PX(c, cT), PY(c, y), hT, title, { align: 'center', vAlign: 'middle' });
     b.text('FP-ANNO', PX(c, cS), PY(c, y - 6.5), hS, sub, { align: 'center', vAlign: 'middle' });
     const wT = 0.78 * hT * title.length;
@@ -452,14 +452,14 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
     }
     const fc = (anchor: Pt, lines: string[], prefer: number[]): void => {
       const a = F(anchor[0], anchor[1]);
-      if (!FP.callout([a[0], a[1]], lines, 2.2, prefer) && process.env.FIRE_DEBUG) console.warn('FP-107 callout failed', lines[0]);
+      if (!FP.callout([a[0], a[1]], lines, 2.2, prefer) && debugOn()) console.warn('FP-107 callout failed', lines[0]);
     };
     fc([xCV, yP + 220], ['CHECK VALVE'], [90, 135]);
     fc([xDr, yP - 330], ['AUTOMATIC BALL DRIP', '(TO DRAIN)'], [225, 270, 180]);
     fc([330, yP + 150], [`${sp.fdc.inlets} x 2-1/2" INLETS`, '(SIAMESE, 45 DEG., PLUGS AND CHAINS)'], [90, 45, 135]);
     fc([-1000, yP - odP / 2 - 60], [`${fmtSize(sp.fdc.pipeSizeIn)} TO STANDPIPE`], [270, 315]);
     fc([650, 1650], ['SIGN: "STANDPIPE"'], [90, 135]);
-    if (process.env.FIRE_DEBUG && FP.fallbacks.length) console.warn('FP-107 FDC fallbacks', FP.fallbacks);
+    if (debugOn() && FP.fallbacks.length) console.warn('FP-107 FDC fallbacks', FP.fallbacks);
     vt(640, 340, 'FIRE DEPARTMENT CONNECTION - ELEVATION', `SCALE 1:${S}  (${sp.fdc.inlets} INLETS, ${sp.fdc.heightAboveGradeMm} MM ABOVE GRADE)`);
   }
 
@@ -486,7 +486,7 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   }
   const schCols = autoCols(sch, th, [16, 30, 14, 18, 9, 20, 16, 18, 20]);
   const schAlign = [false, false, true, true, false, false, true, true, false];
-  const schX = Math.max(498, tableMinX(schCols, sch, th));
+  const schX = 498;
   const schM = measureTable(schCols, sch, { title: 'FLOOR SCHEDULE - STANDPIPE OUTLETS', th });
   drawTable(c, schX, 576, schCols, sch, { title: 'FLOOR SCHEDULE - STANDPIPE OUTLETS', th, alignRight: schAlign });
 
@@ -515,7 +515,7 @@ export function drawStandpipeDetailSheet(c: Ctx): void {
   const hAlign = hCols.map((_, i) => i >= 3);
   const hTitle = `STANDPIPE HYDRAULIC CALCULATION - GOVERNING RISER ${sp.governingRiserTag}`;
   const hM = measureTable(hCols, hyd, { title: hTitle, th: 2.0 });
-  const hX = Math.max(26, tableMinX(hCols, hyd, 2.0));
+  const hX = 26;
   const hTop = 244;
   drawTable(c, hX, hTop, hCols, hyd, { title: hTitle, th: 2.0, alignRight: hAlign });
 

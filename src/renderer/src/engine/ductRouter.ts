@@ -1,3 +1,4 @@
+import { routeOrthogonalSupply } from './ducts/orthogonalRoute';
 import { sizeDuctAcoustically, verifyDuctSectionAcoustics } from './acousticDuctEngine';
 import { DiffuserPos } from './diffuserPlacer';
 import { getPolygonCentroid, calculateOptimalIndoorUnitPos } from './geometry';
@@ -11,6 +12,14 @@ export interface RouteDuctAcousticOptions {
   enhancedPerformance?: boolean;
   zoneName?: string;
   ductShape?: 'rectangular' | 'round';
+}
+
+/** Return duct with one bend; its first leg is at right angles to the supply main. */
+function squareReturn(unit: { x: number; y: number }, grille: { x: number; y: number }, supply: readonly DuctSegment[]): number[] {
+  const [ux, uy, gx, gy] = [Math.round(unit.x), Math.round(unit.y), Math.round(grille.x), Math.round(grille.y)];
+  if (Math.abs(gx - ux) < 4 || Math.abs(gy - uy) < 4) return [ux, uy, gx, gy];
+  const alongX = !supply.length || supply[0].points[1] === supply[0].points[3];
+  return alongX ? [ux, uy, ux, gy, gx, gy] : [ux, uy, gx, uy, gx, gy];
 }
 
 export function routeDucts(
@@ -50,210 +59,35 @@ export function routeDucts(
   }
 
   const centroid = getPolygonCentroid(points);
-
-  // 2. Find the furthest supply diffuser from the Indoor Unit to orient the main trunk
-  let maxDist = -1;
-  let furthestDif = supplyDiffusers[0] || diffusers[0];
-  for (const dif of supplyDiffusers) {
-    const dist = Math.pow(dif.x - unitPos.x, 2) + Math.pow(dif.y - unitPos.y, 2);
-    if (dist > maxDist) {
-      maxDist = dist;
-      furthestDif = dif;
-    }
-  }
-
-  // Define trunk line vector from unitPos (A) towards furthest diffuser or zone axis (B)
-  const A = { x: unitPos.x, y: unitPos.y };
-  const B = { x: furthestDif.x, y: furthestDif.y };
-
-  const vx = B.x - A.x;
-  const vy = B.y - A.y;
-  const lenSq = vx * vx + vy * vy || 1;
-
-  // 3. Project each supply diffuser orthogonally onto the trunk line AB
-  const projectedDiffusers = supplyDiffusers.map((dif) => {
-    const ux = dif.x - A.x;
-    const uy = dif.y - A.y;
-    let t = (ux * vx + uy * vy) / lenSq;
-    t = Math.max(0.05, Math.min(1.0, t));
-    return {
-      diffuser: dif,
-      projX: Math.round(A.x + t * vx),
-      projY: Math.round(A.y + t * vy),
-      t: t
-    };
-  });
-
-  // Sort projections along the trunk from unit outwards
-  projectedDiffusers.sort((a, b) => a.t - b.t);
-
   const ducts: DuctSegment[] = [];
   const fixedHeight = units === 'imperial' ? 10 : 8;
 
-  // 4. Build Trunk Segments
-  let currentStart = { x: unitPos.x, y: unitPos.y };
-
-  for (let i = 0; i < projectedDiffusers.length; i++) {
-    const segmentEnd = {
-      x: projectedDiffusers[i].projX,
-      y: projectedDiffusers[i].projY
+  // 2. Square supply route: the main duct follows a sheet axis, branches leave it at 90 degrees.
+  // Size labels are always in inches; the drawings write them in the units of the project.
+  routeOrthogonalSupply(unitPos, supplyDiffusers).forEach((section, i) => {
+    const isTrunk = section.type === 'trunk';
+    const sectionCategory: DuctSectionCategory = isTrunk ? 'trunk' : 'runout';
+    const size = sizeDuctAcoustically(section.cfm, { locationCategory, targetNc, sectionCategory, shape: ductShape, fixedHeightIn: fixedHeight, enhancedPerformance });
+    const diameterIn = ductShape === 'round' ? size.diameterIn : undefined;
+    const areaSqFt = ductShape === 'round' ? (Math.PI * Math.pow(size.diameterIn / 2, 2)) / 144 : (size.widthIn * size.heightIn) / 144;
+    const base = {
+      id: `duct-${section.type}-${zoneId}-${i}`,
+      type: section.type,
+      widthIn: size.widthIn,
+      heightIn: size.heightIn,
+      diameterIn,
+      shape: ductShape,
+      cfm: section.cfm,
+      velocityFpm: Math.round(section.cfm / Math.max(0.1, areaSqFt)),
+      sectionCategory
     };
-
-    // Flow rate in this trunk segment is the sum of flows of all downstream diffusers
-    let downstreamFlow = 0;
-    for (let j = i; j < projectedDiffusers.length; j++) {
-      downstreamFlow += projectedDiffusers[j].diffuser.cfm;
-    }
-
-    const acousticSizing = sizeDuctAcoustically(downstreamFlow, {
-      locationCategory,
-      targetNc,
-      sectionCategory: 'trunk',
-      shape: ductShape,
-      fixedHeightIn: fixedHeight,
-      enhancedPerformance
-    });
-
-    let sizeLabel = '';
-    let widthVal = acousticSizing.widthIn;
-    let heightVal = acousticSizing.heightIn;
-    const diameterVal = acousticSizing.diameterIn;
-
-    if (ductShape === 'round') {
-      sizeLabel = `Ø${diameterVal}"`;
-    } else if (units === 'imperial') {
-      sizeLabel = `${widthVal}"x${heightVal}"`;
-    } else {
-      const wMm = Math.round((widthVal * 25.4) / 25) * 25;
-      const hMm = Math.round((heightVal * 25.4) / 25) * 25;
-      sizeLabel = `${wMm}x${hMm}`;
-      widthVal = wMm / 25.4;
-      heightVal = hMm / 25.4;
-    }
-
-    const areaSqFt = ductShape === 'round'
-      ? (Math.PI * Math.pow(diameterVal / 2, 2)) / 144
-      : (widthVal * heightVal) / 144;
-    const velocityFpm = Math.round(downstreamFlow / Math.max(0.1, areaSqFt));
-
-    const ductId = `duct-trunk-${zoneId}-${i}`;
-    const verification = verifyDuctSectionAcoustics(
-      {
-        id: ductId,
-        type: 'trunk',
-        widthIn: widthVal,
-        heightIn: heightVal,
-        diameterIn: ductShape === 'round' ? diameterVal : undefined,
-        shape: ductShape,
-        cfm: downstreamFlow,
-        velocityFpm,
-        sectionCategory: 'trunk'
-      },
-      {
-        zoneName,
-        targetNc,
-        locationCategory,
-        enhancedPerformance
-      }
-    );
-
     ducts.push({
-      id: ductId,
-      type: 'trunk',
-      points: [currentStart.x, currentStart.y, segmentEnd.x, segmentEnd.y],
-      widthIn: widthVal,
-      heightIn: heightVal,
-      diameterIn: ductShape === 'round' ? diameterVal : undefined,
-      shape: ductShape,
+      ...base,
+      points: section.points,
       areaSqFt: Math.round(areaSqFt * 1000) / 1000,
-      cfm: downstreamFlow,
-      velocityFpm,
-      sizeLabel,
-      sectionCategory: 'trunk',
-      acousticVerification: verification
+      sizeLabel: ductShape === 'round' ? `Ø${size.diameterIn}"` : `${size.widthIn}"x${size.heightIn}"`,
+      acousticVerification: verifyDuctSectionAcoustics(base, { zoneName, targetNc, locationCategory, enhancedPerformance })
     });
-
-    currentStart = segmentEnd;
-  }
-
-  // 5. Build Orthogonal Branch Segments to Diffusers
-  projectedDiffusers.forEach((pd, idx) => {
-    const dif = pd.diffuser;
-    const branchStart = { x: pd.projX, y: pd.projY };
-    const branchEnd = { x: dif.x, y: dif.y };
-
-    // If diffuser is directly on the trunk, avoid creating a 0-length line
-    const branchDist = Math.hypot(branchEnd.x - branchStart.x, branchEnd.y - branchStart.y);
-    if (branchDist > 4) {
-      const sectionCat: DuctSectionCategory = 'runout';
-      const acousticSizing = sizeDuctAcoustically(dif.cfm, {
-        locationCategory,
-        targetNc,
-        sectionCategory: sectionCat,
-        shape: ductShape,
-        fixedHeightIn: fixedHeight,
-        enhancedPerformance
-      });
-
-      let sizeLabel = '';
-      let widthVal = acousticSizing.widthIn;
-      let heightVal = acousticSizing.heightIn;
-      const diameterVal = acousticSizing.diameterIn;
-
-      if (ductShape === 'round') {
-        sizeLabel = `Ø${diameterVal}"`;
-      } else if (units === 'imperial') {
-        sizeLabel = `${widthVal}"x${heightVal}"`;
-      } else {
-        const wMm = Math.round((widthVal * 25.4) / 25) * 25;
-        const hMm = Math.round((heightVal * 25.4) / 25) * 25;
-        sizeLabel = `${wMm}x${hMm}`;
-        widthVal = wMm / 25.4;
-        heightVal = hMm / 25.4;
-      }
-
-      const areaSqFt = ductShape === 'round'
-        ? (Math.PI * Math.pow(diameterVal / 2, 2)) / 144
-        : (widthVal * heightVal) / 144;
-      const velocityFpm = Math.round(dif.cfm / Math.max(0.1, areaSqFt));
-
-      const ductId = `duct-branch-${zoneId}-${idx}`;
-      const verification = verifyDuctSectionAcoustics(
-        {
-          id: ductId,
-          type: 'branch',
-          widthIn: widthVal,
-          heightIn: heightVal,
-          diameterIn: ductShape === 'round' ? diameterVal : undefined,
-          shape: ductShape,
-          cfm: dif.cfm,
-          velocityFpm,
-          sectionCategory: sectionCat
-        },
-        {
-          zoneName,
-          targetNc,
-          locationCategory,
-          enhancedPerformance
-        }
-      );
-
-      ducts.push({
-        id: ductId,
-        type: 'branch',
-        points: [branchStart.x, branchStart.y, branchEnd.x, branchEnd.y],
-        widthIn: widthVal,
-        heightIn: heightVal,
-        diameterIn: ductShape === 'round' ? diameterVal : undefined,
-        shape: ductShape,
-        areaSqFt: Math.round(areaSqFt * 1000) / 1000,
-        cfm: dif.cfm,
-        velocityFpm,
-        sizeLabel,
-        sectionCategory: sectionCat,
-        acousticVerification: verification
-      });
-    }
   });
 
   // 6. For Ducted Systems (Concealed, Packaged, AHU, VRF), add dedicated Return Air ductwork
@@ -273,9 +107,7 @@ export function routeDucts(
 
         const retLabel = ductShape === 'round'
           ? `Ø${returnSizing.diameterIn}" (R)`
-          : units === 'imperial'
-          ? `${returnSizing.widthIn}"x${returnSizing.heightIn}" (R)`
-          : `${Math.round(returnSizing.widthIn * 25.4)}x${Math.round(returnSizing.heightIn * 25.4)} (R)`;
+          : `${returnSizing.widthIn}"x${returnSizing.heightIn}" (R)`;
 
         const ductId = `duct-return-${zoneId}-${rIdx}`;
         const retAreaSqFt = (returnSizing.widthIn * returnSizing.heightIn) / 144;
@@ -304,7 +136,7 @@ export function routeDucts(
         ducts.push({
           id: ductId,
           type: 'return',
-          points: [unitPos.x, unitPos.y, rd.x, rd.y],
+          points: squareReturn(unitPos, rd, ducts),
           widthIn: returnSizing.widthIn,
           heightIn: returnSizing.heightIn,
           diameterIn: ductShape === 'round' ? returnSizing.diameterIn : undefined,
@@ -333,13 +165,12 @@ export function routeDucts(
 
       const retLabel = ductShape === 'round'
         ? `Ø${returnSizing.diameterIn}" (R)`
-        : units === 'imperial'
-        ? `${returnSizing.widthIn}"x${returnSizing.heightIn}" (R)`
-        : `${Math.round(returnSizing.widthIn * 25.4)}x${Math.round(returnSizing.heightIn * 25.4)} (R)`;
+        : `${returnSizing.widthIn}"x${returnSizing.heightIn}" (R)`;
 
-      // Place return intake near the unit entry point inside the room
-      const retEndX = Math.round(unitPos.x + (centroid.x - unitPos.x) * 0.35);
-      const retEndY = Math.round(unitPos.y + (centroid.y - unitPos.y) * 0.35);
+      // The return intake is at the unit, at right angles to the supply duct, on the side of the room centre
+      const supplyAlongX = !ducts.length || ducts[0].points[1] === ducts[0].points[3];
+      const toward = (k: 'x' | 'y'): number => unitPos[k] + (Math.sign(centroid[k] - unitPos[k]) || 1) * Math.max(30, Math.abs(centroid[k] - unitPos[k]) * 0.35);
+      const [retEndX, retEndY] = supplyAlongX ? [unitPos.x, Math.round(toward('y'))] : [Math.round(toward('x')), unitPos.y];
 
       const ductId = `duct-return-${zoneId}`;
       const retAreaSqFt = (returnSizing.widthIn * returnSizing.heightIn) / 144;
@@ -368,7 +199,7 @@ export function routeDucts(
       ducts.push({
         id: ductId,
         type: 'return',
-        points: [unitPos.x, unitPos.y + 15, retEndX, retEndY],
+        points: [unitPos.x, unitPos.y, retEndX, retEndY],
         widthIn: returnSizing.widthIn,
         heightIn: returnSizing.heightIn,
         diameterIn: ductShape === 'round' ? returnSizing.diameterIn : undefined,
