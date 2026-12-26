@@ -75,7 +75,7 @@ const file = parseHvacProject(serializeHvacProject({ project, levels: [{ ...empt
 assert(JSON.stringify(file.project.smoke) === JSON.stringify(smoke), 'saved with the project');
 void workbookBytes(book).then((bytes) => {
   const wb = read(bytes, { type: 'array' });
-  assert(wb.SheetNames.join() === 'Loads,Air,Units,Garages,Stairs,Review', wb.SheetNames.join());
+  assert(wb.SheetNames.join() === 'Loads,Air,Units,Garages,Stairs,Building peak,Review', wb.SheetNames.join());
   assert(wb.Sheets.Loads.B2.t === 's' && !wb.Sheets.Loads.B2.f && wb.Sheets.Loads.B2.v === '=A1', 'a room name is never a formula');
   near(wb.Sheets.Garages.G2.v as number, gr.designM3s, 1e-6, 'garage formula');
   near(wb.Sheets.Stairs.I2.v as number, r.fanM3s, 1e-6, 'stair formula');

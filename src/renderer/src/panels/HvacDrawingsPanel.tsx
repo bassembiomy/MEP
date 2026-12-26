@@ -35,6 +35,7 @@ export const HvacDrawingsPanel: React.FC = () => {
             project,
             levels: levels.map((l) => ({
               name: l.name,
+              elevation: l.elevation,
               zones: l.zones,
               background: l.dxfEntities.filter((e) => l.dxfLayers[e.layer || '0']?.visible !== false)
             }))

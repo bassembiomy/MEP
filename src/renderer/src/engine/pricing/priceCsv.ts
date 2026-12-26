@@ -72,7 +72,7 @@ export function parsePriceList(text: string): { units: MarketUnit[]; errors: str
 
 const KIND = { published: 'Published', derived: 'Worked out', assumed: 'ASSUMED', quote: 'Your price', missing: 'NO PRICE' } as const;
 
-export function estimateCsv(e: Omit<Estimate, 'offers'>, projectName: string, date: string, title = 'HVAC cost estimate'): string {
+export function estimateCsv(e: Omit<Estimate, 'offers' | 'plant'>, projectName: string, date: string, title = 'HVAC cost estimate'): string {
   const n = (v: number): number => Math.round(v * 100) / 100;
   const total = (label: string, v: number): (string | number)[] => ['', label, '', '', '', n(v)];
   return csv([

@@ -20,7 +20,7 @@ const guess = (section: string, key: string, title: string, mid: number, low = m
 const quotation = (section: string, key: string, title: string, basis = 'Enter a quotation'): Priced => ({ kind: 'quotation', section, key, title, unit: 'no.', basis });
 
 /** Steel pipe schedule 40, ASME B36.10M: DN → kg/m. */
-const STEEL_KG: Record<number, number> = { 15: 1.27, 20: 1.69, 25: 2.5, 32: 3.39, 40: 4.05, 50: 5.44, 65: 8.63, 80: 11.29, 90: 13.57, 100: 16.07, 125: 21.77, 150: 28.26, 200: 42.55, 250: 60.31, 300: 73.88 };
+export const STEEL_KG: Record<number, number> = { 15: 1.27, 20: 1.69, 25: 2.5, 32: 3.39, 40: 4.05, 50: 5.44, 65: 8.63, 80: 11.29, 90: 13.57, 100: 16.07, 125: 21.77, 150: 28.26, 200: 42.55, 250: 60.31, 300: 73.88 };
 /** PPR pipe SDR 6 (PN 20), DIN 8077: outside diameter → kg/m. */
 const PPR_KG: Record<number, number> = { 20: 0.172, 25: 0.266, 32: 0.434, 40: 0.671, 50: 1.04, 63: 1.65, 75: 2.34, 90: 3.36, 110: 5.01, 125: 6.47, 160: 10.6 };
 /** Drain pipe, EGP per metre with 14 % VAT: 2, 3, 4 and 6 in from the page, sizes between them by interpolation. */

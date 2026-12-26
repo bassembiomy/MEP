@@ -5,7 +5,7 @@ import type { ServicePricing } from './servicePricing';
 import { type Priced, extinguisher, priceOf } from './serviceRates';
 
 export type ServiceDisc = 'FIRE' | 'PLUMBING';
-export type ServiceEstimate = Omit<Estimate, 'offers'>;
+export type ServiceEstimate = Omit<Estimate, 'offers' | 'plant'>;
 
 const SECTIONS = ['Pumps and tanks', 'Fire piping', 'Sprinklers and extinguishers', 'Valves and trim', 'Agent systems', 'Water piping', 'Drainage and rain water piping', 'Fixtures and drains', 'Chambers', 'Other'];
 /** Centre line length of a pipe: fittings are measured through, as in a bill of quantities. */

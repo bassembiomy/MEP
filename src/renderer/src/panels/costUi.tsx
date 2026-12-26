@@ -16,7 +16,7 @@ const BADGE: Record<CostLine['kind'], [string, string]> = {
 }
 type Percents = Omit<ServicePricing, 'rates'>
 
-export const CostTotals: React.FC<{ e: Omit<Estimate, 'offers'>; pricing: Percents; set: (p: Percents) => void }> = ({ e, pricing, set }) => {
+export const CostTotals: React.FC<{ e: Omit<Estimate, 'offers' | 'plant'>; pricing: Percents; set: (p: Percents) => void }> = ({ e, pricing, set }) => {
   const totals: [string, number, keyof Percents | null][] = [
     ['Direct cost', e.direct.mid, null],
     ['Site overhead', e.overhead, 'overheadPct'],

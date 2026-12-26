@@ -6,7 +6,8 @@ export const ductless = (z: Zone): boolean => (z.systemType === 'cassette' || z.
 /** Cassettes and wall units can be stored as terminals of the room: then those are the units. */
 export const unitTerminals = (z: Zone): Diffuser[] => (ductless(z) ? z.diffusers.filter((d) => d.type !== 'return' && d.type !== 'exhaust') : []);
 export const unitsOf = (z: Zone): Pos[] => (unitTerminals(z).length ? unitTerminals(z) : z.unitPositions?.length ? z.unitPositions : z.unitPos ? [z.unitPos] : []);
-export const outdoorUnitsOf = (z: Zone): Pos[] => (z.outdoorUnitPositions?.length ? z.outdoorUnitPositions : z.outdoorUnitPos ? [z.outdoorUnitPos] : []);
+/** Chilled water units have no condensing unit. */
+export const outdoorUnitsOf = (z: Zone): Pos[] => (z.systemType === 'fcu' || z.systemType === 'ahu' ? [] : z.outdoorUnitPositions?.length ? z.outdoorUnitPositions : z.outdoorUnitPos ? [z.outdoorUnitPos] : []);
 
 const two = (n: number): string => String(n).padStart(2, '0');
 

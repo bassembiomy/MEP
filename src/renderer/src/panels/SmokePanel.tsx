@@ -4,6 +4,7 @@ import { GARAGE_BASES, type GarageZone, STAIR_BASES, type SmokeCheck, type Smoke
 import { indoorC, summerC } from '../engine/report/hvacReview'
 import { Num, Pick, Text } from '../plumbing/plUi'
 import { useCalmProject } from '../store/calmStore'
+import { allLevels } from '../store/projectStore'
 import { usePlumbingStore } from '../store/plumbingStore'
 import { button, card } from './costUi'
 
@@ -22,6 +23,7 @@ const Result: React.FC<{ values: [string, string][]; checks: SmokeCheck[] }> = (
 export const SmokePanel: React.FC = () => {
   const s = useCalmProject()
   const { project } = s
+  const levels = allLevels(s)
   const plumbing = usePlumbingStore((q) => q.project.levels)
   const smoke: SmokeProject = project.smoke ?? { garages: [], stairs: [] }
   const save = (n: Partial<SmokeProject>): void => s.setProject({ smoke: { ...smoke, ...n } })
@@ -36,7 +38,7 @@ export const SmokePanel: React.FC = () => {
         <button data-testid="add-garage" className={button} onClick={() => save({ garages: [...smoke.garages, newGarage(id(), smoke.garages.length + 1)] })}><Plus size={14} /> Garage</button>
         {found.length > 0 && <button data-testid="garages-from-plumbing" className={button} onClick={() => save({ garages: [...smoke.garages, ...found.map((l) => ({ ...newGarage(id(), 0), name: l.name, areaM2: l.areaM2, heightM: l.floorToFloor }))] })}><Plus size={14} /> {found.length} from Plumbing</button>}
         <button data-testid="add-stair" className={button} onClick={() => save({ stairs: [...smoke.stairs, newStair(id(), smoke.stairs.length + 1, Math.max(2, plumbing.reduce((a, l) => a + (l.count), 0)), 3.3, indoorC(project))] })}><Plus size={14} /> Stair</button>
-        <p className="text-xs text-neutral-400">Metric units. The fans go to sheet M-701, the report and the workbook. Confirm the limits with the local civil defence.</p>
+        <p className="text-xs text-neutral-400">Metric units. Drag the fans on the plan. They go to sheet M-701, the 3D model, the cost, the report and the workbook. Confirm the limits with the local civil defence.</p>
       </div>
       {smoke.garages.map((g) => {
         const r = designGarage(g)
@@ -52,6 +54,7 @@ export const SmokePanel: React.FC = () => {
               <Num label="Smoke air changes per hour" value={g.smokeAch} min={0} max={30} step={0.5} onChange={(smokeAch) => garage(g, { smokeAch })} />
               <Num label="Openings to outside" unit="m²" value={g.openingM2} min={0} max={100000} onChange={(openingM2) => garage(g, { openingM2 })} />
               <Num label="Exhaust fans" value={g.exhaustFans} min={1} max={20} onChange={(n) => garage(g, { exhaustFans: Math.round(n) })} />
+              <Pick label="Level of the fans" value={g.levelId ?? ''} options={[['', 'Automatic'], ...levels.map((l): [string, string] => [l.id, l.name])]} onChange={(v) => garage(g, { levelId: v || undefined })} />
               <Num label="Fan pressure" unit="Pa" value={g.fanPa} min={50} max={2000} step={10} onChange={(fanPa) => garage(g, { fanPa })} />
               <label className="flex items-center gap-2 text-xs text-neutral-300 self-end pb-2"><input type="checkbox" checked={g.detectors} onChange={(e) => garage(g, { detectors: e.target.checked })} /> CO and NO₂ detectors</label>
             </div>

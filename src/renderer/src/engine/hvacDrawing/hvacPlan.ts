@@ -5,6 +5,7 @@ import { type Box, FRAME, PX, PY, Placer, type SheetCtx, TBLK, clipLine, drawNot
 import { flowForDisplay, flowUnit, pixelsPerFoot, supplyFlow, zoneLoads, type ZoneLoads } from './hvacData';
 import type { Pt } from '../ducts/ductGeometry';
 import type { CondensateDesign, CondensateLevel } from '../hvacCondensate';
+import type { ChwDesign, ChwLevel } from '../chilledWater/chwDesign';
 import { CONDENSER, refrigerantRoute, ductWidthMm as nominalWidth, terminalWidthMm as terminalWidth, unitHalf, unitShape, unitTurn, wallTurn, zoneDuctGeometry } from './components';
 import { isReturn, outdoorTags, outdoorUnitsOf, sizeText, terminalKey, terminalMarks, terminalsOf, unitTags, unitsOf } from './tags';
 
@@ -17,6 +18,8 @@ export interface HvacDrawingInput {
 }
 
 export interface HvacPlanLevel {
+  /** Floor level, m. */
+  elevation?: number;
   name: string;
   zones: Zone[];
   background?: DxfEntity[];
@@ -33,6 +36,8 @@ export interface PlanModel extends HvacDrawingInput {
   loads: Map<string, ZoneLoads>;
   /** Condensate drains of this level, and the riser of the building. */
   condensate?: { design: CondensateDesign; level: CondensateLevel; lowest: boolean };
+  /** Chilled water pipes of this level; `plantHere` when the plant stands on this level. */
+  chilledWater?: { design: ChwDesign; level: ChwLevel; plantHere: boolean };
 }
 
 /** Paper area of the plan. */
@@ -228,7 +233,7 @@ function finish(v: View, title: string, notes: string[]): void {
   for (const i of [0, 2, 4]) c.b.text('FP-ANNO', x0 + part * i, y0 + 3.5 * s, 2, `${(part * i) / 1000}${i === 4 ? ' m' : ''}`, { align: 'center' });
   c.b.insert('M-NORTH', PX(c, 815), PY(c, 562), 0, {}, 16 * s, 'FP-ANNO');
   const used = sheetBlocks(c).filter((n) => n !== 'M-NORTH');
-  const layers: [string, string][] = ([['M-DUCT-SUPL', 'SUPPLY AIR DUCT'], ['M-DUCT-RETN', 'RETURN AIR DUCT'], ['M-DUCT-FLEX', 'FLEXIBLE DUCT / CANVAS CONNECTOR'], ['M-REFG-PIPE', 'REFRIGERANT LINE SET (LIQUID + GAS)'], ['M-CNDS-PIPE', 'CONDENSATE DRAIN, ARROW TO THE RISER'], ['A-ROOM', 'ROOM OUTLINE'], ['A-BKGD', 'ARCHITECTURAL BACKGROUND']] as [string, string][]).filter(([l]) => c.b.entities.some((e) => e.layer === l && 'x1' in e ? inSheet(c, e.x1) : e.layer === l && e.kind === 'polyline' && inSheet(c, e.points[0][0])));
+  const layers: [string, string][] = ([['M-DUCT-SUPL', 'SUPPLY AIR DUCT'], ['M-DUCT-RETN', 'RETURN AIR DUCT'], ['M-DUCT-FLEX', 'FLEXIBLE DUCT / CANVAS CONNECTOR'], ['M-REFG-PIPE', 'REFRIGERANT LINE SET (LIQUID + GAS)'], ['M-CNDS-PIPE', 'CONDENSATE DRAIN, ARROW TO THE RISER'], ['M-CHWS-PIPE', 'CHILLED WATER SUPPLY'], ['M-CHWR-PIPE', 'CHILLED WATER RETURN'], ['A-ROOM', 'ROOM OUTLINE'], ['A-BKGD', 'ARCHITECTURAL BACKGROUND']] as [string, string][]).filter(([l]) => c.b.entities.some((e) => e.layer === l && 'x1' in e ? inSheet(c, e.x1) : e.layer === l && e.kind === 'polyline' && inSheet(c, e.points[0][0])));
   const lg = drawSymbolLegend(c, TBLK.x0 + 3, 540, 87, { blocks: used, lines: layers });
   drawNotes(c, TBLK.x0 + 3, 540 - lg.h - 8, 174, 'NOTES', notes, 2.3);
 }
@@ -493,6 +498,51 @@ export function drawEquipmentPlan(c: SheetCtx, m: PlanModel): Placer {
       ...(m.condensate.level.drops.some((d) => d.lift === 'drain pump') ? ['High wall units need a condensate drain pump to reach the pipe above the ceiling, or a separate gravity drain through the wall.'] : [])
     ] : ['Condensate drain: 20 mm (3/4 in) minimum, 1 percent minimum slope to an approved place of disposal (IMC 307.2).']),
     'Seal and fire stop all pipe and duct penetrations of rated walls and floors.'
+  ]);
+  return v.P;
+}
+
+/** Chilled water supply and return of one level. The return is drawn beside the supply, both run in one trapeze. */
+export function drawChilledWaterPlan(c: SheetCtx, m: PlanModel): Placer {
+  const v = openPlan(c, m);
+  const { b } = c;
+  const q = m.chilledWater!;
+  const d = q.design;
+  drawBase(v);
+  for (const z of m.zones) if (unitsOf(z).length) drawUnits(v, z);
+  const quads = m.zones.flatMap((z) => unitQuads(v, z));
+  const gap = 0.7 * v.s;
+  const big = new Map<number, { len: number; at: Pt }>();
+  const mains = [{ ...d.main, b: { x: d.riser.x, y: d.plant.y } }, { ...d.main, a: { x: d.riser.x, y: d.plant.y } }];
+  const pipes = [...q.level.pipes, ...(q.plantHere && d.settings.place === 'ground' ? mains : [])];
+  for (const e of pipes) {
+    const [p, o] = [v.at(e.a.x, e.a.y), v.at(e.b.x, e.b.y)];
+    const len = Math.hypot(o[0] - p[0], o[1] - p[1]);
+    if (len < 1) continue;
+    for (const [layer, g] of [['M-CHWS-PIPE', gap], ['M-CHWR-PIPE', -gap]] as const) for (const [f, t] of outside([p[0] + g, p[1] + g], [o[0] + g, o[1] + g], quads)) b.line(layer, f[0], f[1], t[0], t[1]);
+    v.P.addSoft({ x0: Math.min(p[0], o[0]) - gap * 1.6, y0: Math.min(p[1], o[1]) - gap * 1.6, x1: Math.max(p[0], o[0]) + gap * 1.6, y1: Math.max(p[1], o[1]) + gap * 1.6 });
+    if (len > (big.get(e.dn)?.len ?? 6 * v.s)) big.set(e.dn, { len, at: [(p[0] + o[0]) / 2, (p[1] + o[1]) / 2] });
+  }
+  for (const [dn, { at }] of big) v.P.callout(at, [`CHWS&R DN ${dn}`], 2);
+  const r = v.at(d.riser.x, d.riser.y);
+  const rad = Math.max(60, 0.9 * v.s);
+  for (const [layer, g] of [['M-CHWS-PIPE', gap * 1.4], ['M-CHWR-PIPE', -gap * 1.4]] as const) b.circle(layer, r[0] + g, r[1] + g, rad);
+  v.P.addHard({ x0: r[0] - rad * 2, y0: r[1] - rad * 2, x1: r[0] + rad * 2, y1: r[1] + rad * 2 });
+  const riserDn = Math.max(...d.risers.map((x) => x.pipe.dn));
+  if (!v.P.callout(r, ['CHW RISER', `DN ${riserDn} MAX.`], 2)) label(v, r, [rad, rad], ['CHW RISER', `DN ${riserDn} MAX.`]);
+  for (const z of m.zones) unitsOf(z).forEach((p, i) => {
+    const u = q.level.units.find((x) => x.zoneId === z.id && x.index === i);
+    label(v, v.at(p.x, p.y), unitHalf(unitShape(z), unitTurn(z, p)), [m.tags.get(z.id)![i], ...(u ? [`${u.kw.toFixed(1)} kW, ${u.flow.toFixed(2)} L/s`] : [])]);
+  });
+  roomNames(v, () => []);
+  finish(v, 'CHILLED WATER PIPING PLAN', [
+    `Water ${d.settings.supplyC} / ${d.settings.returnC} deg C. Flow on this level: ${q.level.flow.toFixed(2)} L/s through all coils.`,
+    'Pipe: steel, ASME B36.10M schedule 40. Sizes keep friction below 392 Pa/m, and velocity below 1.2 m/s to DN 50.',
+    `Insulation: ${d.insulationMm} mm closed cell rubber with sealed joints, on pipes, valves and strainers. It keeps the surface dry in air of 32 deg C and 80 % humidity.`,
+    'At each unit: isolating valves, strainer, two-way control valve with pressure independent balancing, flexible connectors, drain and air vent.',
+    'Automatic air vents at the high points, drain valves at the low points. Flush the pipes before the coils are opened.',
+    ...(q.plantHere ? [`Plant on the ${d.settings.place}: ${d.chillersTotal} chillers of ${d.chillerKw} kW, ${d.pumps.total} pumps. See the schematic.`] : []),
+    'Routes are schematic. Coordinate them with the ducts and the structure before fabrication.'
   ]);
   return v.P;
 }

@@ -9,6 +9,8 @@ export const SIDES: readonly Side[] = ['north', 'east', 'south', 'west'];
 
 /** Loads, areas and flows are in the project's units: ft², Btu/h, CFM or m², W, L/s. */
 export interface LoadParts { walls: number; glass: number; solar: number; roof: number; people: number; lighting: number; equipment: number; infiltration: number; oa: number; peopleLatent: number; infiltrationLatent: number; oaLatent: number }
+/** Areas in ft², U in Btu/h·ft²·°F, temperatures in °F. */
+export interface EnvelopeInputs { glass: Partial<Record<Side, number>>; walls: Partial<Record<Side, number>>; roof: number; shgc: number; uWall: number; uRoof: number; uGlass: number; outdoorF: number; indoorF: number; rangeF: number; latitude: number; mass: Mass; finish: 'dark' | 'light' }
 export interface LoadResult {
   area: number;
   perimeter: number;
@@ -33,6 +35,8 @@ export interface LoadResult {
   returnCfm: number;
   /** Parts of the load, in the load unit; `oa` is outdoor air. Absent parts are zero. */
   parts: LoadParts;
+  /** What the hourly calculation needs, IP units. */
+  envelope: EnvelopeInputs;
   /** Values the user did not enter and the calculation assumed. */
   assumptions: string[];
 }
@@ -43,41 +47,46 @@ const DEFAULT_LATITUDE = 30;
 export const COIL_DELTA_T_F = 20;
 const DEFAULT_HUMIDITY_DIFFERENCE = 0.005; // lb/lb
 
-interface Sky {
+export interface Sky {
   a: number;
   b: number;
   c: number;
   decl: number;
 }
 /** ASHRAE clear-sky model, 21st of the month: apparent irradiance A (Btu/h·ft²), extinction B, diffuse factor C, declination. */
-const CLEAR_SKY: readonly Sky[] = [
+export const CLEAR_SKY: readonly Sky[] = [
   { a: 345, b: 0.205, c: 0.134, decl: 23.45 }, // June
   { a: 344, b: 0.207, c: 0.136, decl: 20.6 }, // July
   { a: 351, b: 0.201, c: 0.122, decl: 12.3 }, // August
   { a: 365, b: 0.177, c: 0.092, decl: 0 } // September
 ];
 /** Surface azimuth from south, west positive. */
-const AZIMUTH: Record<Side, number> = { south: 0, west: 90, north: 180, east: -90 };
+export const AZIMUTH: Record<Side, number> = { south: 0, west: 90, north: 180, east: -90 };
 const RAD = Math.PI / 180;
 
-type Face = Side | 'roof';
+export type Face = Side | 'roof';
 
-/** Total clear-sky irradiation on a face at a solar hour, Btu/h·ft². */
-function irradiation(face: Face, m: Sky, hour: number, latitude: number): number {
+/** Clear-sky irradiation on a face at a solar hour, Btu/h·ft²: direct sun, and sky plus ground. `azimuth` from south, west positive; null is the roof. */
+export function irradiationParts(azimuth: number | null, m: Sky, hour: number, latitude: number): { beam: number; diffuse: number } {
   const lat = latitude * RAD;
   const h = (hour - 12) * 15 * RAD;
   const d = m.decl * RAD;
   const sinB = Math.cos(lat) * Math.cos(d) * Math.cos(h) + Math.sin(lat) * Math.sin(d);
-  if (sinB <= 0.02) return 0;
+  if (sinB <= 0.02) return { beam: 0, diffuse: 0 };
   const dn = m.a * Math.exp(-m.b / sinB);
-  if (face === 'roof') return dn * (sinB + m.c);
+  if (azimuth === null) return { beam: dn * sinB, diffuse: dn * m.c };
   const cosB = Math.sqrt(1 - sinB * sinB);
   const cosAz = Math.min(1, Math.max(-1, (sinB * Math.sin(lat) - Math.sin(d)) / (cosB * Math.cos(lat))));
   const az = Math.acos(cosAz) * (h < 0 ? -1 : 1);
-  const cosT = cosB * Math.cos(az - AZIMUTH[face] * RAD);
+  const cosT = cosB * Math.cos(az - azimuth * RAD);
   const y = cosT > -0.2 ? 0.55 + 0.437 * cosT + 0.313 * cosT * cosT : 0.45;
   const ground = (dn * (m.c + sinB) * 0.2) / 2;
-  return dn * Math.max(0, cosT) + m.c * y * dn + ground;
+  return { beam: dn * Math.max(0, cosT), diffuse: m.c * y * dn + ground };
+}
+/** Total clear-sky irradiation on a face at a solar hour, Btu/h·ft². */
+function irradiation(face: Face, m: Sky, hour: number, latitude: number): number {
+  const q = irradiationParts(face === 'roof' ? null : AZIMUTH[face], m, hour, latitude);
+  return q.beam + q.diffuse;
 }
 
 /**
@@ -97,14 +106,14 @@ export function peakSolar(areas: Partial<Record<Side, number>>, latitude = DEFAU
 }
 
 /** Share of the daily range below the design dry bulb at hours 1 to 24 (ASHRAE Fundamentals). */
-const RANGE_SHARE = [0.87, 0.92, 0.96, 0.99, 1, 0.98, 0.93, 0.84, 0.71, 0.56, 0.39, 0.23, 0.11, 0.03, 0, 0.03, 0.1, 0.21, 0.34, 0.47, 0.58, 0.68, 0.76, 0.82];
+export const RANGE_SHARE = [0.87, 0.92, 0.96, 0.99, 1, 0.98, 0.93, 0.84, 0.71, 0.56, 0.39, 0.23, 0.11, 0.03, 0, 0.03, 0.1, 0.21, 0.34, 0.47, 0.58, 0.68, 0.76, 0.82];
 export type Mass = 'light' | 'medium' | 'heavy';
 /** Decrement factor and time lag (h) of the wall and roof. Program values; heavy is set against the CLTD of roof 13 (ASHRAE 1997) in referenceProjects.test.ts. */
 const MASS: Record<Mass, { decrement: number; lag: number }> = { light: { decrement: 0.9, lag: 2 }, medium: { decrement: 0.6, lag: 5 }, heavy: { decrement: 0.35, lag: 6 } };
 /** Solar absorptance / outside film, h·ft²·°F/Btu: dark 0.30, light 0.15 (ASHRAE). */
-const FILM = { dark: 0.3, light: 0.15 };
+export const FILM = { dark: 0.3, light: 0.15 };
 /** Long-wave loss of a horizontal surface to the sky, °F (ASHRAE). */
-const SKY_LOSS = 7;
+export const SKY_LOSS = 7;
 const DEFAULT_RANGE_F = 20;
 
 /**
@@ -224,7 +233,7 @@ export function calculateZoneLoad(zone: Zone, project: ProjectMetadata): LoadRes
     walls[side] = gross * (1 - glazing);
     glassConduction += gross * glazing * uIp(b.uGlass, DEFAULT_U_VALUES.glass) * deltaT;
   }
-  const envelope = peakEnvelope({
+  const inputs: EnvelopeInputs = {
     glass,
     walls,
     roof: zone.roofExposed === false ? 0 : area,
@@ -236,8 +245,10 @@ export function calculateZoneLoad(zone: Zone, project: ProjectMetadata): LoadRes
     rangeF: b.dailyRange === undefined ? DEFAULT_RANGE_F : b.dailyRange * (metric ? 1.8 : 1),
     latitude: project.latitude ?? DEFAULT_LATITUDE,
     mass: b.mass ?? 'medium',
-    finish: b.finish ?? 'dark'
-  });
+    finish: b.finish ?? 'dark',
+    uGlass: uIp(b.uGlass, DEFAULT_U_VALUES.glass)
+  };
+  const envelope = peakEnvelope(inputs);
   const { solar, roof } = envelope;
   const wallConduction = envelope.walls + glassConduction;
 
@@ -313,6 +324,7 @@ export function calculateZoneLoad(zone: Zone, project: ProjectMetadata): LoadRes
       walls: manual ? 0 : envelope.walls * q, glass: manual ? 0 : glassConduction * q, solar: manual ? 0 : solar * q, roof: manual ? 0 : roof * q, people: manual ? 0 : people * q, lighting: manual ? 0 : lighting * q, equipment: manual ? 0 : equipment * q,
       infiltration: manual ? 0 : sens * infiltration * deltaT * q, oa: sens * voz * deltaT * q, peopleLatent: manual ? 0 : peopleLatent * q, infiltrationLatent: manual ? 0 : lat * infiltration * dW * q, oaLatent: Math.min(latent, lat * voz * dW) * q
     },
+    envelope: inputs,
     assumptions
   };
 }

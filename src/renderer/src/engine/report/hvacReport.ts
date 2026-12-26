@@ -8,6 +8,8 @@ import { airFactor, pressureAt } from '../psychro';
 import { GARAGE_BASES, STAIR_BASES, STAIR_DUCT_LEAK, designGarage, designStair } from '../smoke/smokeControl';
 import { BTUH_PER_W, flowForDisplay, flowUnit } from '../units';
 import { type ReviewLevel, reviewHvac, roomAir, summerC } from './hvacReview';
+import { type ChwSource, INSULATION_AIR, designChilledWater } from '../chilledWater/chwDesign';
+import { DEFAULT_OPERATION, blockLoad } from '../hourlyLoad';
 import { verification } from './verification';
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -16,6 +18,7 @@ const table = (head: string[], rows: Cell[][]): string =>
   `<table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td${typeof c === 'number' ? ' class="n"' : ''}>${esc(typeof c === 'number' ? c.toLocaleString('en-US') : c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 
 interface Room { level: string; z: Zone; load: LoadResult }
+const plantLevels = (levels: readonly ReviewLevel[]): ChwSource[] => levels.map((l, i) => ({ id: l.id ?? String(i), zones: l.zones, elevation: l.elevation ?? i * 3.5 }));
 const roomsOf = (p: ProjectMetadata, levels: readonly ReviewLevel[]): Room[] => levels.flatMap((l) => l.zones.map((z) => ({ level: l.name, z, load: calculateZoneLoad(z, p) })));
 const PARTS: [keyof LoadResult['parts'], string, string, 'sensible' | 'latent'][] = [
   ['walls', 'Outside walls', 'U × A × sol-air temperature difference', 'sensible'],
@@ -41,6 +44,10 @@ export function hvacCalcReport(p: ProjectMetadata, levels: readonly ReviewLevel[
   const review = reviewHvac(p, levels);
   const tr = (n: number): string => fx(n / (metric ? 3517 : 12000));
   const b = p.building ?? {};
+  const block = rooms.length ? blockLoad(rooms.map((r) => r.z), p) : null;
+  const op = p.operation ?? DEFAULT_OPERATION;
+  const kw = (btuh: number): number => btuh / BTUH_PER_W / 1000;
+  const chw = designChilledWater(plantLevels(levels), p);
   const val = (v: number | undefined, unit: string, fallback: string): string => (v === undefined ? `${fallback} (assumed)` : `${v} ${unit}`);
   const garages = (p.smoke?.garages ?? []).map((g) => ({ g, r: designGarage(g) }));
   const stairs = (p.smoke?.stairs ?? []).map((s) => ({ s, r: designStair(s, summerC(p)) }));
@@ -118,8 +125,24 @@ ${stairs.length ? `<h2>7. Stair pressurization</h2>${stairs.map(({ s, r }) => `<
     ['Relief damper', 'Lets out the open door air when the doors are closed', `${fx(r.reliefM2, 2)} m²`],
     ['Force to open a door', `Closer ${s.closerN} N and air pressure`, `${Math.round(r.forceN)} N`]
   ])}${table(['Result', 'Check', 'Detail', 'Reference'], r.checks.map((c) => [c.status, c.title, c.detail, c.ref]))}</section>`).join('')}` : ''}
-<h2>8. Program verification</h2>
-<p>The same functions that made this report, run on published worked examples. They cover moist air, altitude and stair pressurization. Room loads and duct sizes are not covered by this table.</p>
+${block ? `<h2>8. Peak of the building</h2>
+<p>Hour by hour load of all rooms together, ASHRAE radiant time series, June to September. People, lights and equipment are on from ${op.from}:00 to ${op.to}:00, ${op.togetherPct} % of them together${p.operation ? '' : ' (assumed)'}.</p>
+${table(['Item', 'Result'], [['Building peak', `${fx(kw(block.peak))} kW, ${fx(block.peak / 12000)} TR`], ['Month and solar hour', `${block.month}, ${block.hour}:00`], ['Room peaks added together', `${fx(kw(block.rooms))} kW`], ['Building peak / room peaks', `${Math.round(block.diversity * 100)} %`]])}
+${table(['Hour', ...block.day.map((_, h) => String(h)).slice(6, 21)], [['kW', ...block.day.map((v) => fx(kw(v))).slice(6, 21)]])}` : ''}
+${chw ? `<h2>9. Chilled water</h2>${table(['Item', 'Basis', 'Result'], [
+    ['Plant duty', `Peak of the rooms on chilled water + ${chw.settings.marginPct} %`, `${fx(chw.plantKw)} kW`],
+    ['Chillers', `${chw.settings.chillers} for the load${chw.settings.spareChiller ? ' and one spare' : ''}, air cooled`, `${chw.chillersTotal} × ${chw.chillerKw} kW`],
+    ['Flow of the plant', `Q ÷ (4.19 × ρ × ${fx(chw.settings.returnC - chw.settings.supplyC)} K)`, `${fx(chw.plantFlow, 2)} L/s`],
+    ['Pumps', `One for each chiller and one spare; efficiency 0.65, 15 % motor reserve`, `${chw.pumps.total} × ${fx(chw.pumps.flow, 2)} L/s at ${fx(chw.pumps.headM)} m, ${chw.pumps.motorKw} kW`],
+    ['Water in the system', 'Pipes, coils and chillers; coils and chillers typical', `${Math.round(chw.volumeL)} L`],
+    ['Buffer tank', '3.2 L per kW of one chiller; confirm with the maker', chw.bufferL ? `${chw.bufferL} L` : 'Not needed'],
+    ['Expansion tank', `Vs × (v2/v1 − 1 − 3αΔt) ÷ (1 − P1/P2), ${fx(chw.expansion.fillKpa, 0)} to ${fx(chw.expansion.maxKpa, 0)} kPa`, `${chw.expansion.tankL} L`],
+    ['Insulation', `Dry surface at ${INSULATION_AIR.c} °C and ${INSULATION_AIR.rh} % humidity, rubber 0.038 W/m·K`, `${chw.insulationMm} mm`]
+  ])}<h3>Pump head, circuit of ${esc(chw.index.name)}</h3>${table(['Part', 'kPa'], [...chw.losses.map((q): Cell[] => [q.item, fx(q.kpa)]), ['With 10 % reserve', fx(chw.headKpa)]])}
+<h3>Pipes</h3>${table(['Place', 'Flow L/s', 'Size', 'Velocity m/s', 'Friction Pa/m', 'Length m'], [['Main to the plant', chw.main], ...chw.risers.map((r) => [`Riser to ${levels[r.to].name}`, r.pipe] as const), ...chw.levels.flatMap((l, i) => l.pipes.map((q) => [levels[i].name, q] as const))].map(([name, q]) => { const x = q as typeof chw.main; return [name as string, fx(x.flow, 2), `DN ${x.dn}`, fx(x.velocity, 2), String(Math.round(x.paPerM)), fx(x.lengthM)]; }))}
+${table(['Result', 'Check', 'Detail'], chw.checks.map((c) => [c.status, c.title, c.detail]))}` : ''}
+<h2>10. Program verification</h2>
+<p>The same functions that made this report, run on published worked examples. They cover moist air, altitude, stair pressurization, the hourly room load and pipe friction. Duct sizes are not covered by this table.</p>
 ${table(['Example', 'Published', 'Program', 'Unit', 'Result', 'Source'], verification().map((v) => [v.item, String(v.published), v.program.toFixed(v.unit === 'm³/kg' ? 3 : 2), v.unit, v.ok ? 'Agrees' : 'Differs', v.source]))}
 </body></html>`;
 }
@@ -161,6 +184,13 @@ export function hvacWorkbook(p: ProjectMetadata, levels: readonly ReviewLevel[])
   if (g.length) out.push({ name: 'Garages', rows: [['Garage', 'Area m2', 'Height m', 'Smoke air changes', 'Daily m3/s', 'Smoke m3/s', 'Fan total m3/s', 'Fans', 'Each m3/s', 'Motor kW', 'Supply m3/s'], ...g.map((q, i) => { const r = designGarage(q); const n = i + 2; return [q.name, q.areaM2, q.heightM, q.smokeAch, r.dailyM3s, F(`B${n}*C${n}*D${n}/3600`), F(`MAX(E${n}:F${n})`), Math.max(1, Math.round(q.exhaustFans)), F(`G${n}/H${n}`), r.fanKw, r.supplyM3s] as BookCell[]; })] });
   const st = p.smoke?.stairs ?? [];
   if (st.length) out.push({ name: 'Stairs', rows: [['Stair', 'Storeys', 'Height m', 'Lowest Pa', 'Highest Pa', 'Limit Pa', 'Leakage m3/s', 'Open doors m3/s', 'Fan m3/s', 'Motor kW', 'Relief m2', 'Door force N'], ...st.map((q, i) => { const r = designStair(q, summerC(p)); const n = i + 2; return [q.name, q.storeys, r.heightM, r.minPa, r.maxPa, r.limitPa, r.leakM3s, r.openM3s, F(`(G${n}+H${n})*${STAIR_DUCT_LEAK}`), r.fanKw, r.reliefM2, r.forceN] as BookCell[]; })] });
+  const chw = designChilledWater(plantLevels(levels), p);
+  if (chw) {
+    const units = chw.levels.flatMap((l, i) => l.units.map((q) => ({ q, level: levels[i].name })));
+    out.push({ name: 'Chilled water', rows: [['Level', 'Room', 'Coil kW', 'Flow L/s', 'Loop loss kPa'], ...units.map(({ q, level }, i): BookCell[] => [level, q.name, Math.round(q.kw * 100) / 100, F(`C${i + 2}/(4.19*${(chw.settings.returnC - chw.settings.supplyC).toFixed(2)})`), Math.round(q.lossKpa * 10) / 10]), ['Total', '', F(`SUM(C2:C${units.length + 1})`), F(`SUM(D2:D${units.length + 1})`), '']] });
+    out.push({ name: 'Pump head', rows: [['Part', 'kPa'], ...chw.losses.map((q): BookCell[] => [q.item, Math.round(q.kpa * 100) / 100]), ['Total with 10 % reserve', F(`SUM(B2:B${chw.losses.length + 1})*1.1`)]] });
+  }
+  if (rooms.length) { const bl = blockLoad(rooms.map((r) => r.z), p); out.push({ name: 'Building peak', rows: [['Solar hour', 'kW'], ...bl.day.map((v, h): BookCell[] => [h, Math.round((v / BTUH_PER_W / 1000) * 100) / 100]), ['Largest', F('MAX(B2:B25)')], ['Room peaks added together', Math.round((bl.rooms / BTUH_PER_W / 1000) * 100) / 100]] }); }
   const review = reviewHvac(p, levels);
   out.push({ name: 'Review', rows: [['Result', 'Group', 'Item', 'Detail', 'Reference'], ...review.items.map((i) => [i.status, i.group, i.title, i.detail, i.ref ?? ''])] });
   return out;

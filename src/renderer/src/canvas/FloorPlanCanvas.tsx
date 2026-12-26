@@ -13,6 +13,7 @@ import { refitZone } from '../engine/hvacEdit/moveParts';
 import { useHvacMove } from './useHvacMove';
 import { CoverageLayer } from './CoverageLayer';
 import { CondensateLayer } from './CondensateLayer';
+import { PlantLayer } from './PlantLayer';
 import { MoveOverlay } from './MoveOverlay';
 import { CadLayerManagerModal } from '../components/CadLayerManagerModal';
 import Konva from 'konva';
@@ -567,6 +568,7 @@ export const FloorPlanCanvas: React.FC = () => {
           <CanvasLabels zones={labelZones} project={project} stageScale={stageScale} visibility={annotationVisibility} selectedZoneId={selectedZoneId} />
           <MoveOverlay move={move.moving} selected={move.selected} zones={zones} project={project} stageScale={stageScale} />
           {annotationVisibility.refrigerantPiping && <CondensateLayer stageScale={stageScale} canMove={lodTier >= 2 && drawMode === 'select' && !isSpacePressed} />}
+          {annotationVisibility.refrigerantPiping && <PlantLayer stageScale={stageScale} canMove={lodTier >= 2 && drawMode === 'select' && !isSpacePressed} />}
 
           {!activePreview && zones.filter((z) => z.id === selectedZoneId).map((z) => <CoverageLayer key={z.id} zone={z} project={project} />)}
 

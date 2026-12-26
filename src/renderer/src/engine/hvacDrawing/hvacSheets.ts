@@ -11,7 +11,9 @@ import { HVAC_SYMBOLS, M_LAYERS, layerName, renameLayers } from './hvacKit';
 import { GARAGE_BASES, STAIR_BASES, type Stair, type StairResult, designGarage, designStair } from '../smoke/smokeControl';
 import { fToC } from '../units';
 import { designCondensate } from '../hvacCondensate';
-import { type HvacDrawingInput, type HvacPlanLevel, type PlanModel, drawDuctPlan, drawEquipmentPlan, drawSettingOutPlan, pickHvacScale, planModel } from './hvacPlan';
+import { designChilledWater } from '../chilledWater/chwDesign';
+import { drawChilledWaterSheets } from './chwSheets';
+import { type HvacDrawingInput, type HvacPlanLevel, type PlanModel, drawDuctPlan, drawChilledWaterPlan, drawEquipmentPlan, drawSettingOutPlan, pickHvacScale, planModel } from './hvacPlan';
 import { outdoorUnitsOf, sizeText, terminalKey, terminalsOf, unitsOf } from './tags';
 
 export type { HvacDrawingInput } from './hvacPlan';
@@ -46,6 +48,8 @@ export function generateHvacDrawings(input: HvacSetInput | HvacDrawingInput, dat
   };
   drawFrontSheet(open('M-001', 'HVAC LEGEND, DESIGN CRITERIA & GENERAL NOTES', 10, 'NTS'), m);
   const condensate = designCondensate(levels.map((l, i) => ({ id: String(i), zones: l.zones })), input.project);
+  const elevation = (l: (typeof levels)[number], i: number): number => ('elevation' in l && typeof l.elevation === 'number' ? l.elevation : i * 3.5);
+  const chw = designChilledWater(levels.map((l, i) => ({ id: String(i), zones: l.zones, elevation: elevation(l, i) })), input.project);
   let sheetNo = 101;
   for (const level of levels) {
     const lm = planModel({ project: input.project, zones: level.zones, background: level.background }, m.zones);
@@ -57,12 +61,19 @@ export function generateHvacDrawings(input: HvacSetInput | HvacDrawingInput, dat
     if (level.zones.some((z) => z.ducts.length > 0 || terminalsOf(z).length > 0)) plan('DUCTWORK LAYOUT PLAN', drawDuctPlan);
     if (level.zones.some((z) => terminalsOf(z).length > 0 || z.systemType === 'cassette')) plan('AIR TERMINAL SETTING-OUT PLAN', drawSettingOutPlan);
     if (level.zones.some((z) => unitsOf(z).length > 0)) plan('EQUIPMENT & REFRIGERANT PIPING PLAN', drawEquipmentPlan);
+    const pipes = chw?.levels[levels.indexOf(level)];
+    if (chw && pipes?.units.length) {
+      const last = chw.settings.place === 'roof' ? chw.levels.reduce((a, l, i) => (l.units.length ? i : a), 0) : chw.levels.findIndex((l) => l.units.length);
+      lm.chilledWater = { design: chw, level: pipes, plantHere: levels.indexOf(level) === last };
+      plan('CHILLED WATER PIPING PLAN', drawChilledWaterPlan);
+    }
   }
   drawHvacDetails(open('M-501', 'HVAC INSTALLATION DETAILS', 10, '1:10'), m);
   if (m.zones.some((z) => z.ducts.length > 0)) drawFittingDetails(open('M-502', 'DUCT FITTING DETAILS', 10, '1:10'));
   let page = 1;
   drawSchedules(open('M-601', 'HVAC SCHEDULES', 10, 'NTS'), m, () => open(`M-601${String.fromCharCode(64 + page++)}`, `HVAC SCHEDULES (${page})`, 10, 'NTS'));
   drawSmokeSheets(open, input.project);
+  if (chw) drawChilledWaterSheets(open, chw, levels.map((l, i) => ({ name: l.name || 'FLOOR', elevation: elevation(l, i) })));
   return renameLayers(b.build(sheets));
 }
 

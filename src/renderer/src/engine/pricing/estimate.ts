@@ -1,4 +1,5 @@
 /** Price of the designed HVAC system: quantities x prices, then site overhead, safety margin, profit and VAT. */
+import type { PlantItem } from './plantRates';
 import type { ProjectMetadata, Zone } from '../../store/projectStore';
 import { DEFAULT_RATES, type RateKind } from './rates';
 import { MARKET_UNITS, type MarketType, type MarketUnit } from './marketUnits';
@@ -47,6 +48,8 @@ export interface CostLine {
 export interface Estimate {
   lines: CostLine[];
   offers: { group: UnitGroup; options: MarketUnit[]; chosen: MarketUnit | null }[];
+  /** Plant equipment that needs a quotation. */
+  plant: PlantItem[];
   direct: { low: number; mid: number; high: number };
   overhead: number;
   contingency: number;
@@ -100,7 +103,7 @@ type Percents = Pick<PricingSettings, 'wastePct' | 'overheadPct' | 'contingencyP
 const percentOf = (s: Percents) => (key: keyof Percents): number => Math.max(0, s[key] ?? PRICING_DEFAULTS[key]);
 
 /** Direct cost, overhead, safety margin, profit and VAT of priced lines. Adds a warning where the margin is thin. */
-export function sumUp(lines: readonly CostLine[], s: Percents, warnings: string[]): Omit<Estimate, 'lines' | 'offers' | 'warnings' | 'complete'> {
+export function sumUp(lines: readonly CostLine[], s: Percents, warnings: string[]): Omit<Estimate, 'lines' | 'offers' | 'plant' | 'warnings' | 'complete'> {
   const pct = percentOf(s);
   const vatPct = pct('vatPct');
   const sum = (f: (l: CostLine) => number): number => lines.reduce((a, l) => a + f(l) * l.qty, 0);
@@ -159,20 +162,25 @@ export function estimateSystem(zones: readonly Zone[], project: ProjectMetadata,
       warnings.push(`${group.model} (${group.qty} no.): no published price for this type and size. Enter a quotation. The total is without it.`);
     }
   }
-  if (q.units.some((g) => g.systemType === 'ahu' || g.systemType === 'fcu')) warnings.push('Chiller, pumps and chilled water piping are not designed by the program and are not in this price.');
+  for (const i of q.plant) {
+    const quote = s.quotes?.[i.key] ?? 0;
+    lines.push({ key: `unit|${i.key}`, section: 'Equipment', unit: 'no.', qty: i.qty, item: i.title, low: quote, rate: quote, high: quote, amount: quote * i.qty, kind: quote > 0 ? 'quote' : 'missing', basis: quote > 0 ? 'Your quotation' : i.basis });
+  }
+  const unpriced = q.plant.filter((i) => !((s.quotes?.[i.key] ?? 0) > 0)).length;
+  if (unpriced) warnings.push(`${unpriced} plant items (chilled water plant, garage and stair fans) have no published price. Enter the quotations below. The total is without them.`);
   if (q.units.some((g) => g.systemType === 'vrf')) warnings.push('VRF: branch kits, main pipe sizes and the central control are part of the supplier\'s quotation.');
 
-  for (const r of DEFAULT_RATES) {
-    const net = q.items[r.key] ?? 0;
+  for (const r of [...DEFAULT_RATES, ...q.chw.map((c) => c.rate)]) {
+    const net = q.items[r.key] ?? q.chw.find((c) => c.rate.key === r.key)?.qty ?? 0;
     if (net <= 0) continue;
-    const qty = WASTED.has(r.key) ? net * (1 + pct('wastePct') / 100) : net;
+    const water = r.key.startsWith('chw');
+    const qty = WASTED.has(r.key) || (water && r.unit === 'm') ? net * (1 + pct('wastePct') / 100) : net;
     const own = s.rates?.[r.key];
     const v = own !== undefined ? { low: own, rate: own, high: own } : { low: r.low, rate: r.mid, high: r.high };
-    lines.push({ key: r.key, section: SECTIONS[r.key] ?? (r.key.startsWith('copper') ? 'Refrigerant and drain piping' : 'Installation'), item: r.title, unit: r.unit, qty, ...v, amount: v.rate * qty, kind: own !== undefined ? 'quote' : r.kind, basis: own !== undefined ? 'Your rate' : r.basis });
+    lines.push({ key: r.key, section: water ? 'Chilled water' : SECTIONS[r.key] ?? (r.key.startsWith('copper') ? 'Refrigerant and drain piping' : 'Installation'), item: r.title, unit: r.unit, qty, ...v, amount: v.rate * qty, kind: own !== undefined ? 'quote' : r.kind, basis: own !== undefined ? 'Your rate' : r.basis });
   }
   if (q.pumpsUnknown.length) warnings.push('Drain pumps of ducted units are counted in the building model. A level is not in the model, so its pumps are not in this price.');
-  if (q.smokeSystems) warnings.push('Garage and stair fans, their ducts, dampers and controls are not in this price. Ask for a quotation.');
   if (q.open.length) warnings.push(`No system yet, not in the price: ${q.open.join(', ')}.`);
 
-  return { lines, offers, ...sumUp(lines, s, warnings), warnings, complete: q.open.length === 0 && !lines.some((l) => l.kind === 'missing') };
+  return { lines, offers, plant: q.plant, ...sumUp(lines, s, warnings), warnings, complete: q.open.length === 0 && !lines.some((l) => l.kind === 'missing') };
 }

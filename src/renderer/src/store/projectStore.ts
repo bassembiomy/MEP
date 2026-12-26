@@ -1,3 +1,5 @@
+import type { Operation } from '../engine/hourlyLoad';
+import type { ChwSettings } from '../engine/chilledWater/chwDesign';
 import type { SmokeProject } from '../engine/smoke/smokeControl';
 import { create } from 'zustand';
 import type { PricingSettings } from '../engine/pricing/estimate';
@@ -193,6 +195,10 @@ export interface ProjectMetadata {
   altitude?: number;
   /** Garage ventilation and stair pressurization. */
   smoke?: SmokeProject;
+  /** Hours of use, for the building peak; 8 to 18 when absent. */
+  operation?: Operation;
+  /** Chilled water plant; the defaults apply when absent. */
+  chilledWater?: Partial<ChwSettings>;
   /** Construction for the cooling load, project units (W/m²·K and K, or Btu/h·ft²·°F and °F). */
   building?: { uWall?: number; uRoof?: number; uGlass?: number; dailyRange?: number; mass?: 'light' | 'medium' | 'heavy'; finish?: 'dark' | 'light' };
   /** How return air comes back to ducted units; ducted when absent. */
@@ -227,7 +233,7 @@ interface ProjectState {
   } | null;
   selectedSystemTypes: string[];
   optimizationWeights: OptimizationWeights;
-  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost' | 'smoke' | 'review';
+  activeTab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost' | 'smoke' | 'chilled-water' | 'review';
   activePreview: DeploymentPreview | null;
   undoStack: WorkspaceSnapshot[];
   redoStack: WorkspaceSnapshot[];
@@ -273,7 +279,7 @@ interface ProjectState {
   setLoadedCatalogs: (catalogs: { decorative: { highWall: any[]; cassette: any[] } | null; ducted: any[] | null; errors?: string[] } | null) => void;
   setSelectedSystemTypes: (types: string[]) => void;
   setOptimizationWeights: (weights: Partial<OptimizationWeights>) => void;
-  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost' | 'smoke' | 'review') => void;
+  setActiveTab: (tab: 'comparison' | 'optimizer' | 'static-pressure' | 'schedule' | 'air-distribution' | 'drawings' | 'rooms' | 'cost' | 'smoke' | 'chilled-water' | 'review') => void;
   setPreview: (preview: DeploymentPreview | null) => void;
   applyCandidateTransaction: (candidate: SystemDesignCandidate) => { success: boolean; error?: string };
   /** Undo step back to `zones`, the rooms before a change that is already made. */

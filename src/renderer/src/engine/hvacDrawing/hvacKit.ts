@@ -27,6 +27,8 @@ export const M_LAYERS: LayerDef[] = [
   L(FINE, 8, 'CONTINUOUS', 0.13, 'Inner parts of units and air devices'),
   L('M-REFG-PIPE', 30, 'CONTINUOUS', 0.35, 'Refrigerant line set'),
   L('M-CNDS-PIPE', 5, 'DASHED', 0.25, 'Condensate drain'),
+  L('M-CHWS-PIPE', 4, 'CONTINUOUS', 0.35, 'Chilled water supply'),
+  L('M-CHWR-PIPE', 6, 'DASHED', 0.35, 'Chilled water return'),
   L('M-DETL', 7, 'CONTINUOUS', 0.35, 'Details'),
   L('FP-WALL-HTCH', 8, 'CONTINUOUS', 0.13, 'Hatch'),
   L('FP-DIMS', 7, 'CONTINUOUS', 0.18, 'Dimensions'),

@@ -5,11 +5,12 @@ import { catalogOf, requiredEsp, zoneLoads } from '../hvacDrawing/hvacData';
 import { unitsOf } from '../hvacDrawing/tags';
 import { roomStatus } from '../hvacProject/roomStatus';
 import { airFactor, pressureAt, rhOf, saturatedW } from '../psychro';
+import { designChilledWater } from '../chilledWater/chwDesign';
 import { type SmokeCheck, designGarage, designStair } from '../smoke/smokeControl';
 import { BTUH_PER_W, CFM_PER_LPS, fToC } from '../units';
 
-export interface ReviewLevel { name: string; zones: Zone[] }
-export interface ReviewItem { status: 'PASS' | 'WARN' | 'FAIL'; group: 'Project data' | 'Room data' | 'Rooms' | 'Garages' | 'Stairs'; title: string; detail: string; ref?: string }
+export interface ReviewLevel { id?: string; elevation?: number; name: string; zones: Zone[] }
+export interface ReviewItem { status: 'PASS' | 'WARN' | 'FAIL'; group: 'Project data' | 'Room data' | 'Rooms' | 'Garages' | 'Stairs' | 'Chilled water'; title: string; detail: string; ref?: string }
 export interface HvacReview { items: ReviewItem[]; /** Share of the calculation inputs that the user entered, 0 to 1. */ entered: number; missing: number }
 
 export const summerC = (p: ProjectMetadata): number => (p.units === 'metric' ? p.outdoorDb : fToC(p.outdoorDb));
@@ -90,5 +91,7 @@ export function reviewHvac(p: ProjectMetadata, levels: readonly ReviewLevel[]): 
   const from = (group: ReviewItem['group'], name: string, checks: SmokeCheck[]): void => { for (const c of checks) items.push({ status: c.status, group, title: `${name}: ${c.title}`, detail: c.detail, ref: c.ref }); };
   for (const g of p.smoke?.garages ?? []) from('Garages', g.name, designGarage(g).checks);
   for (const s of p.smoke?.stairs ?? []) from('Stairs', s.name, designStair(s, summerC(p)).checks);
+  const chw = designChilledWater(levels.map((l, i) => ({ id: l.id ?? String(i), zones: l.zones, elevation: l.elevation ?? i * 3.5 })), p);
+  for (const c of chw?.checks ?? []) items.push({ status: c.status, group: 'Chilled water', title: c.title, detail: c.detail });
   return { items, entered: total ? 1 - missing / total : 0, missing };
 }

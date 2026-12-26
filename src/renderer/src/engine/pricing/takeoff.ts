@@ -1,6 +1,8 @@
 /** Quantities for the price, taken from the same geometry as the drawings. */
 import type { ProjectMetadata, Zone } from '../../store/projectStore';
 import { SMACNA_GAUGE_TABLE } from '../knowledgeBase';
+import { designChilledWater } from '../chilledWater/chwDesign';
+import { type PlantItem, chwRates, plantItems } from './plantRates';
 import { designCondensate, drainsToRiser } from '../hvacCondensate';
 import { catalogOf } from '../hvacDrawing/hvacData';
 import { mmPerPixel, refrigerantRoute, zoneDuctGeometry } from '../hvacDrawing/components';
@@ -24,8 +26,10 @@ export interface Quantities {
   open: string[];
   /** Levels with ducted units that the building model did not count drain pumps for. */
   pumpsUnknown: string[];
-  /** Garages and stairs with fans, which have no price yet. */
-  smokeSystems: number;
+  /** Chilled water plant and fans, priced by quotation. */
+  plant: PlantItem[];
+  /** Chilled water pipes and valves. */
+  chw: ReturnType<typeof chwRates>;
 }
 
 /** Zinc coated sheet, kg/m². */
@@ -121,6 +125,7 @@ export function takeOff(zones: readonly Zone[], project: ProjectMetadata, levels
       add('insulation', m2);
     }
   }
+  const water = designChilledWater(levels, project);
   const drain = condensateLength(levels, project);
   if (drain) add('drain', drain);
   // the building model knows which ducted units cannot drain by fall; wall units always have a pump, cassettes bring their own
@@ -129,5 +134,5 @@ export function takeOff(zones: readonly Zone[], project: ProjectMetadata, levels
     add('drainPump', pumps[levelId] ?? drops.filter((q) => q.lift === 'drain pump').length);
     if (pumps[levelId] === undefined && drops.some((q) => q.lift === 'gravity')) pumpsUnknown.push(levelId);
   }
-  return { units: [...groups.values()], items, ductAreaM2, open, pumpsUnknown, smokeSystems: (project.smoke?.garages.length ?? 0) + (project.smoke?.stairs.length ?? 0) };
+  return { units: [...groups.values()], items, ductAreaM2, open, pumpsUnknown, plant: plantItems(project, water), chw: water ? chwRates(water) : [] };
 }

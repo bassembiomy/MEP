@@ -5,8 +5,8 @@ import { buildBimModel } from './buildModel';
 import { type Clash, findClashes, groupClashes } from './clash';
 import { elbowCentreToEnd, pipeIdOf } from './pipeFamilies';
 
-const MOVABLE: SystemId[] = ['REFRIGERANT', 'COLD-WATER', 'HOT-WATER', 'SPRINKLER', 'AGENT', 'STANDPIPE'];
-const PRIORITY: Partial<Record<SystemId, number>> = { REFRIGERANT: 0, 'HOT-WATER': 1, 'COLD-WATER': 1, AGENT: 2, SPRINKLER: 3, STANDPIPE: 4 };
+const MOVABLE: SystemId[] = ['REFRIGERANT', 'COLD-WATER', 'HOT-WATER', 'SPRINKLER', 'AGENT', 'STANDPIPE', 'CHILLED-WATER'];
+const PRIORITY: Partial<Record<SystemId, number>> = { REFRIGERANT: 0, 'HOT-WATER': 1, 'COLD-WATER': 1, AGENT: 2, SPRINKLER: 3, STANDPIPE: 4, 'CHILLED-WATER': 4 };
 const flat = (e: BimElement): boolean => e.cat === 'pipe' && e.parts[0].k === 'rod' && Math.abs(e.parts[0].a[2] - e.parts[0].b[2]) < 0.01;
 
 /** The two ways to pass the other part: under it and over it. */

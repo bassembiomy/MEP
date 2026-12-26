@@ -93,6 +93,14 @@ export const CostPanel: React.FC = () => {
               </label>
             </div>
           ))}
+          {e.plant.map((i) => (
+            <div key={i.key} data-testid="plant-item" className="flex flex-wrap items-center gap-2 text-xs text-neutral-300">
+              <span className="flex-1 min-w-64">{i.qty} x {i.title}<span className="block text-[11px] text-neutral-400">{i.basis}</span></span>
+              <label className="flex items-center gap-1.5 text-[11px] text-neutral-400">Your quotation per item, without VAT
+                <input type="number" min={0} value={pricing.quotes?.[i.key] ?? ''} onChange={(ev) => setKey('quotes', i.key, ev.target.value)} className={`${input} w-28`} />
+              </label>
+            </div>
+          ))}
         </div>
       </div>
 

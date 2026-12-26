@@ -2,6 +2,8 @@
  * Garage ventilation with smoke clearance, and stair pressurization. SI units.
  * Stair method: NIST Handbook 141, Design of Smoke Management Systems, equations 2.5a, 2.8 and section 4.5.
  */
+import type { ProjectMetadata } from '../../store/projectStore';
+import { mmPerPixel } from '../hvacDrawing/components';
 
 /** Orifice flow Q = KF·A·√ΔP, m³/s, m², Pa (Handbook 141 eq. 2.5a, C = 0.65). */
 const KF = 0.839;
@@ -27,12 +29,17 @@ export interface GarageZone {
   openingM2: number;
   exhaustFans: number;
   fanPa: number;
+  /** First fan on the plan, canvas units, and its level; automatic when absent. */
+  at?: { x: number; y: number };
+  levelId?: string;
 }
 export type StairBasis = 'ibc' | 'nfpa92' | 'scdf' | 'custom';
 export type Tightness = 'tight' | 'average' | 'loose';
 export interface Stair {
   id: string;
   name: string;
+  /** Fan and supply shaft on the plan, canvas units; automatic when absent. */
+  at?: { x: number; y: number };
   storeys: number;
   storeyM: number;
   doorsPerStorey: number;
@@ -84,7 +91,7 @@ export const newStair = (id: string, n: number, storeys: number, storeyM: number
   minPa: 25, maxPa: 87, openDoors: 3, openVelocity: 1, closerN: 45, knobM: 0.07, winterC: 8, indoorC, injections: Math.max(1, Math.ceil(storeys / 3)), fanPa: 350
 });
 
-const MOTORS = [0.37, 0.55, 0.75, 1.1, 1.5, 2.2, 3, 4, 5.5, 7.5, 11, 15, 18.5, 22, 30, 37, 45, 55, 75, 90, 110, 132, 160, 200];
+export const MOTORS = [0.37, 0.55, 0.75, 1.1, 1.5, 2.2, 3, 4, 5.5, 7.5, 11, 15, 18.5, 22, 30, 37, 45, 55, 75, 90, 110, 132, 160, 200];
 const FAN_EFFICIENCY = 0.6;
 /** Motor for a fan of `m3s` at `pa`, with 15 % reserve, next standard size, kW. */
 export const motorKw = (m3s: number, pa: number): number => {
@@ -217,4 +224,17 @@ export function designStair(s: Stair, summerC: number): StairResult {
         : { status: 'PASS', title: 'Air injection', detail: `${s.injections} points, every ${r(apart)} storeys`, ref: 'NIST Handbook 141, 4.1' }
   ];
   return { heightM, minPa: lim.min, maxPa: worst.endPa, limitPa: lim.max, leakM3s: worst.m3s, openM3s, fanM3s, fanKw: motorKw(fanM3s, s.fanPa), reliefM2, forceN, injectionM3s: fanM3s / Math.max(1, s.injections), season, checks };
+}
+
+/** Places of the fans, canvas units: as set by the user, else garage fans inside the first corner and stair fans outside the last. */
+export function fanPlaces(p: ProjectMetadata, levels: readonly { zones: readonly { points: number[] }[] }[]): { garages: { x: number; y: number }[]; stairs: { x: number; y: number }[] } {
+  const k = mmPerPixel(p) / 1000;
+  const pts = levels.flatMap((l) => l.zones.flatMap((z) => z.points));
+  const xs = pts.filter((_, i) => i % 2 === 0);
+  const ys = pts.filter((_, i) => i % 2 === 1);
+  const [x0, x1, y0] = xs.length ? [Math.min(...xs), Math.max(...xs), Math.min(...ys)] : [0, 0, 0];
+  return {
+    garages: (p.smoke?.garages ?? []).map((g, i) => g.at ?? { x: x0 + (1.2 + i * 6) / k, y: y0 + 1 / k }),
+    stairs: (p.smoke?.stairs ?? []).map((q, i) => q.at ?? { x: x1 + (1.8 + i * 2.5) / k, y: y0 + 1.2 / k })
+  };
 }
