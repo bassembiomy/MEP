@@ -5,7 +5,8 @@ import { levelsFromProjects, type BimSettings, type BimSources } from '../bim/bi
 import type { BimElement } from '../bim/bimTypes';
 import { buildBimModel, placer } from '../bim/buildModel';
 import { findClashes, type Clash } from '../bim/clash';
-import { standpipesMoved, withStandpipeMoved } from '../bim/moveHeads';
+import { allowedAbove, blockedBy } from '../bim/spray';
+import { standpipesMoved, stepsAside, withStandpipeMoved } from '../bim/moveHeads';
 import { continuityOf } from '../bim/continuity';
 import { headJob, headsMoved, withHeadsMoved } from '../bim/moveHeads';
 import { clearRods } from '../bim/unitHangers';
@@ -154,6 +155,17 @@ for (const standpipe of [true, false]) {
   const src = sources([], moved);
   check('the sprinklers stay joined to it', !continuityOf(buildBimModel(src, settings(src))).dry.length);
   check('one standpipe is counted', standpipesMoved(fire, moved) === 1 && standpipesMoved(fire, fire) === 0);
+}
+
+// NFPA 13 distances between a deflector and a duct that hangs lower, and what a sprinkler may push aside
+{
+  check('beam rule', allowedAbove(0.2) === 0 && allowedAbove(0.3) === 0.065 && allowedAbove(0.95) === 0.24 && allowedAbove(1.25) === 0.35);
+  const duct = (z0: number): BimElement => ({ id: 'd', disc: 'HVAC', system: 'SUPPLY', cat: 'duct', family: '', type: '', levelId: 'g', parts: [{ k: 'prism', pts: [[0, 0], [4, 0], [4, 0.4], [0, 0.4]], z0, z1: z0 + 0.25 }], nets: [], ref: '' });
+  const blocked = (y: number, z0: number): boolean => blockedBy([2, y], 2.6, 0, [duct(z0)]) !== null;
+  check('a duct lower than the deflector blocks it nearby and not farther away', blocked(0.6, 2.36) && blocked(1.2, 2.36) && !blocked(1.35, 2.36));
+  check('a duct over the deflector does not', !blocked(0.2, 2.65));
+  const pipe = (system: BimElement['system']): BimElement => ({ ...duct(2), cat: 'pipe', system });
+  check('water pipes step aside for a sprinkler, drains do not', stepsAside(pipe('COLD-WATER')) && !stepsAside(pipe('DRAINAGE')) && !stepsAside(duct(2)));
 }
 
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }

@@ -3,6 +3,7 @@ import { isPointInPolygon } from '../geometry';
 import { standpipeAnchor } from '../fireProtection/riser/riserPlanOverlay';
 import type { BimSources } from './bimLevels';
 import type { BimElement, V2 } from './bimTypes';
+import { blockedBy, deflectorOf, sprayBlocks } from './spray';
 import type { Clash } from './clash';
 import { PlacedParts } from './clash';
 import { rod } from './bimTypes';
@@ -43,10 +44,12 @@ export const settled = (p: FireProject): FireProject => (p.status === 'finished'
 /** Number of sprinklers that stand elsewhere than before. */
 export const headsMoved = (a: FireProject, b: FireProject): number => { const was = new Map(a.levels.flatMap((l) => l.rooms.flatMap((r) => r.sprinklers.map((h) => [`${l.id}/${h.id}`, h] as const)))); return b.levels.reduce((n, l) => n + l.rooms.reduce((m, r) => m + r.sprinklers.filter((h) => { const q = was.get(`${l.id}/${h.id}`); return q && (q.x !== h.x || q.y !== h.y); }).length, 0), 0); };
 
-export interface HeadJob { levelId: string; roomId: string; key: string; /** Nearest first. */ tries: { d: number; to: Map<string, { x: number; y: number }> }[] }
+export interface HeadJob { levelId: string; roomId: string; key: string; /** Those with a free spray and no pipe in the way first, then the nearest. */ tries: { d: number; /** Pipes stand there that can step aside. */ pipes: boolean; dry: boolean; to: Map<string, { x: number; y: number }> }[] }
 
+/** Water pipes under pressure find a way round a sprinkler; ducts and drains do not. */
+export const stepsAside = (e: BimElement): boolean => ['pipe', 'pipe-fitting'].includes(e.cat) && ['COLD-WATER', 'HOT-WATER', 'CHILLED-WATER'].includes(e.system);
 /** What can move for a clash of a sprinkler, its drop or its branch line; null when nothing of it can. */
-export function headJob(p: Fire, c: Clash, elements: readonly BimElement[], levels: readonly { id: string; fire: string | null }[], place: (id: string) => ToWorld, /** Branch lines move too. */ lines: boolean): HeadJob | null {
+export function headJob(p: Fire, c: Clash, elements: readonly BimElement[], levels: readonly { id: string; fire: string | null; elev?: number }[], place: (id: string) => ToWorld, /** Branch lines move too. */ lines: boolean): HeadJob | null {
   const e = c.a.disc === 'FIRE' ? c.a : c.b;
   const o = e === c.a ? c.b : c.a;
   if (e.disc !== 'FIRE' || o.disc === 'FIRE' || e.system !== 'SPRINKLER' || !['sprinkler', 'pipe', 'pipe-fitting'].includes(e.cat)) return null;
@@ -84,13 +87,20 @@ export function headJob(p: Fire, c: Clash, elements: readonly BimElement[], leve
   const moved = (list: typeof row, v: V2, d: number): Map<string, { x: number; y: number }> => new Map(list.map((s) => [s.id, { x: s.x + (v[0] * d) / mpu, y: s.y + (v[1] * d) / mpu }]));
   const z = Math.max(...elements.filter((s) => s.system === 'SPRINKLER' && s.levelId === e.levelId && s.cat === 'pipe').map((s) => (s.parts[0].k === 'rod' ? s.parts[0].a[2] : -Infinity)), q.a[2]);
   const low = Math.min(...elements.filter((s) => s.cat === 'sprinkler' && s.levelId === e.levelId).flatMap((s) => (s.parts[0].k === 'rod' ? [s.parts[0].b[2] - 0.05] : [])), z - 0.1);
-  const others = new PlacedParts(elements.filter((s) => s.disc !== 'FIRE' && s.cat !== 'wall' && s.cat !== 'slab'), 0.04);
+  const bodies = elements.filter((s) => s.disc !== 'FIRE' && s.cat !== 'wall' && s.cat !== 'slab');
+  const others = new PlacedParts(bodies.filter((s) => !stepsAside(s)), 0.04);
+  const water = new PlacedParts(bodies.filter(stepsAside), 0.04);
+  const blocks = sprayBlocks(elements.filter((s) => s.levelId === e.levelId));
+  const deflectors = elements.filter((s) => s.cat === 'sprinkler' && s.levelId === e.levelId).map(deflectorOf);
+  const deflector = deflectors.length ? Math.min(...deflectors) : low;
+  const floor = levels.find((v) => v.id === e.levelId)?.elev ?? -Infinity;
   const tries: HeadJob['tries'] = [];
   for (let i = 1; i <= 12; i++) for (const s of [1, -1]) for (const [list, v] of [...(flat ? [] : [[[h], along]]), [row, across]] as [typeof row, V2][]) {
     const to = moved(list, v, (s * i) / 10);
     const column = [...to.values()].map((n, k): BimElement => { const w = at(n.x, n.y); return { ...e, id: `t${k}`, nets: [], parts: [rod([...w, z], [...w, low], 0.035)] }; });
-    if (!others.count(column, false, 1)) tries.push({ d: i, to });
+    if (!others.count(column, false, 1)) tries.push({ d: i, pipes: !!water.count(column, false, 1), dry: [...to.values()].some((n) => blockedBy(at(n.x, n.y), deflector, floor, blocks)), to });
   }
+  tries.sort((p, q) => Number(p.dry) - Number(q.dry) || Number(p.pipes) - Number(q.pipes) || p.d - q.d);
   return tries.length ? { levelId: l.id, roomId: r.id, key: `${l.id}/${r.id}/${flat ? 'line' : ''}${h.id}`, tries } : null;
 }
 

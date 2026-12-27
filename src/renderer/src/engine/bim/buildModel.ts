@@ -18,6 +18,7 @@ import { PlacedParts } from './clash';
 import { fireDepth, fireElements } from './fromFire';
 import { drainDepth, plumbingElements, waterDepth } from './fromPlumbing';
 import { layoutClashes } from '../hvacEdit/moveParts';
+import { sprayNotes } from './spray';
 import { continuityNotes } from './continuity';
 import { crossAt } from './geom2';
 import { clearRods } from './unitHangers';
@@ -243,7 +244,7 @@ function build(s: BimSources, set: BimSettings, quick: boolean): BimModel {
     const [b, h] = [boundsOf(pump.filter((e) => e.cat === 'pump' || e.cat === 'equipment' || e.cat === 'tank').flatMap((e) => e.parts), 0.3), under ? boundsOf(under.parts) : null];
     if (!h || b[0] < h[0] || b[1] < h[1] || b[3] > h[3] || b[4] > h[4]) list.push({ id: 'B-pump-room-slab', disc: 'BUILDING', system: 'SLAB', cat: 'slab', family: 'Floor slab', type: '200 mm', levelId: pl.id, parts: [{ k: 'prism', pts: [[b[0], b[1]], [b[3], b[1]], [b[3], b[4]], [b[0], b[4]]], z0: pl.elev - 0.2, z1: pl.elev }], nets: ['B'], ref: 'Pump room layout; confirm with the structural drawings' });
   }
-  if (!quick) notes.push(...continuityNotes({ elements: list, levels, rooms }, set.supports));
+  if (!quick) notes.push(...continuityNotes({ elements: list, levels, rooms }, set.supports), ...sprayNotes({ elements: list, levels, rooms }));
   // ids are the keys of reviews, offsets and IFC objects
   const ids = new Set<string>();
   for (const e of list) { let id = e.id; for (let k = 2; ids.has(id); k++) id = `${e.id}#${k}`; e.id = id; ids.add(id); }

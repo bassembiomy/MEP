@@ -2,7 +2,7 @@
 import type { BimSettings, BimSources } from './bimLevels';
 import { type BimElement, type BimModel, type Part, type V2, boundsOf } from './bimTypes';
 import { buildBimModel, placer } from './buildModel';
-import { type HeadJob, headJob, settled, withHeadsMoved, withStandpipeMoved } from './moveHeads';
+import { type HeadJob, headJob, settled, stepsAside, withHeadsMoved, withStandpipeMoved } from './moveHeads';
 import { type Clash, PlacedParts, findClashes } from './clash';
 import { inside } from './routeTree';
 import { mmPerPixel } from '../hvacDrawing/components';
@@ -13,6 +13,7 @@ import { designChilledWater } from '../chilledWater/chwDesign';
 import { designPlumbing } from '../plumbing/design';
 import type { Zone } from '../../store/projectStore';
 import { type HvacPart, beginMove, partPosition } from '../hvacEdit/moveParts';
+import { blockedHeads } from './spray';
 import type { Point } from '../plumbing/plTypes';
 
 export interface OutdoorPlace { levelId: string; zoneId: string; index: number; x: number; y: number }
@@ -264,7 +265,33 @@ export function betterPlaces(src: BimSources, set: BimSettings, /** The pipes ha
       const q: Places = { ...places, fire: project };
       const s = withPlaces(src, q);
       const m = look(s);
-      if (m.s < at.s) { places = q; now = s; at = m; break; }
+      // a water pipe at the new place goes round it when the pipes look for their ways again
+      const count = (l: readonly Clash[]): number => (late && t.pipes ? score(l.filter((c) => !((c.a.disc === 'FIRE' && stepsAside(c.b)) || (c.b.disc === 'FIRE' && stepsAside(c.a))))) : score(l));
+      if (count(m.clashes) < count(at.clashes)) { places = q; now = s; at = m; break; }
+      if (!--left) break;
+    }
+  }
+  // then those with a duct in their spray
+  let blocked = big ? [] : blockedHeads(at.model);
+  const seen = new Set<string>();
+  for (let turn = 0; turn < 8 && blocked.length; turn++) {
+    const place = placer(now, set.shift);
+    let job: HeadJob | null = null;
+    for (const q of blocked) {
+      const j = headJob(now.fire, { a: q.head, b: q.by } as Clash, at.model.elements, at.model.levels, (id) => place.fire(id).at, late);
+      if (j && !seen.has(j.key)) { job = j; break; }
+    }
+    if (!job) break;
+    seen.add(job.key);
+    let left = 2;
+    for (const t of job.tries.filter((q) => !q.dry && !q.pipes)) {
+      const project = withHeadsMoved(now.fire, job.levelId, job.roomId, t.to);
+      if (!project) continue;
+      const q: Places = { ...places, fire: project };
+      const s = withPlaces(src, q);
+      const m = look(s);
+      const rest = blockedHeads(m.model);
+      if (rest.length < blocked.length && m.s <= at.s) { places = q; now = s; at = m; blocked = rest; break; }
       if (!--left) break;
     }
   }
