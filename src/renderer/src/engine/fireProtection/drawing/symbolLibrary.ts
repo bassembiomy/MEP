@@ -759,6 +759,11 @@ export const SYMBOLS: SymbolDef[] = [...HEADS, ...VALVES, ...DEVICES, ...FITTING
 const BY_NAME = new Map(SYMBOLS.map((s) => [s.name, s]));
 
 /** Block definition by name; throws on an unknown block. */
+/** Adds the blocks of another discipline (HVAC) so that the shared drawing engine can draw them. */
+export function registerSymbols(defs: readonly SymbolDef[]): void {
+  for (const d of defs) BY_NAME.set(d.name, d);
+}
+
 export function symbolDef(name: string): SymbolDef {
   const d = BY_NAME.get(name);
   if (!d) throw new Error(`Unknown symbol block "${name}"`);
@@ -775,8 +780,9 @@ export function attribPlacement(
   const r = (e.rotationDeg * Math.PI) / 180;
   const c = Math.cos(r);
   const s = Math.sin(r);
-  const x = e.x + (a.x * c - a.y * s) * e.scale;
-  const y = e.y + (a.x * s + a.y * c) * e.scale;
+  const [dx, dy] = e.textShift ?? [0, 0];
+  const x = e.x + (a.x * c - a.y * s) * e.scale + dx;
+  const y = e.y + (a.x * s + a.y * c) * e.scale + dy;
   let rot = ((e.rotationDeg % 360) + 360) % 360;
   let align: 'left' | 'center' | 'right' = a.align ?? 'left';
   if (rot > 90 + 1e-9 && rot <= 270 + 1e-9) {

@@ -1,4 +1,8 @@
-import { AirDistributionDesignResult } from '../airDistributionEngine';
+import type { AirDistributionDesignResult } from '../airDistributionEngine';
+import { zoneRequiredEsp } from '../validation/pressureValidator';
+
+const RANK = ['PASS', 'WARNING', 'FAIL'];
+const worst = (a: string, b: string): string => (RANK.indexOf(a) >= RANK.indexOf(b) ? a : b);
 
 export interface AirDistributionScheduleRow {
   roomName: string;
@@ -81,12 +85,12 @@ export function generateMasterSchedules(design: AirDistributionDesignResult): Ma
     {
       roomName: design.roomName,
       designLoadBtu: totalLoad,
-      requiredCfm: design.selectedOption.totalDeliveredCfm,
+      requiredCfm: design.requiredCfm,
       deliveredCfm: totalDeliveredCfm,
       diffuserCount: supplyTerminals.length,
       cfmPerDiffuser: avgCfmPerDiffuser,
       returnCfm: totalReturnCfm,
-      status: design.validationReport.points[0].status
+      status: worst(design.validationReport.points[0].status, design.validationReport.points[1].status)
     }
   ];
 
@@ -127,7 +131,7 @@ export function generateMasterSchedules(design: AirDistributionDesignResult): Ma
     returnCfm: z.returnCfm,
     espInWg: z.espInWg,
     controlMode: z.designControlMode,
-    status: 'PASS'
+    status: z.actualCapacityBtu < z.totalLoadBtu * 0.95 || zoneRequiredEsp(z, allDucts, design.standardsProfile) > z.espInWg ? 'WARNING' : 'PASS'
   }));
 
   // 5. Outdoor Air Schedule
@@ -136,11 +140,11 @@ export function generateMasterSchedules(design: AirDistributionDesignResult): Ma
     oaSystemId: oa.id,
     unitTag: z.unitTag,
     requiredOaCfm: z.outdoorAirCfm,
-    deliveredOaCfm: z.outdoorAirCfm,
+    deliveredOaCfm: z.outdoorAirConnectionApproved ? z.outdoorAirCfm : 0,
     louverModel: oa.louver.model,
     freeAreaSqFt: oa.louver.freeAreaSqFt,
     faceVelocityFpm: oa.louver.freeAreaVelocityFpm,
-    status: oa.louver.freeAreaVelocityFpm <= oa.louver.maxAllowableFreeAreaVelocityFpm ? 'PASS' : 'WARNING'
+    status: z.outdoorAirConnectionApproved && oa.louver.freeAreaVelocityFpm <= oa.louver.maxAllowableFreeAreaVelocityFpm ? 'PASS' : 'WARNING'
   }));
 
   return {

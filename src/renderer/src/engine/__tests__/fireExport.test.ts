@@ -22,6 +22,12 @@ import { levelModelDrawing } from '../fireProtection/export/levelModelDxf';
 import { writeIfc } from '../fireProtection/export/ifcWriter';
 import { makeZip } from '../fireProtection/export/zipWriter';
 import { buildExportPackage } from '../fireProtection/export/exportPackage';
+import { projectAgentDesigns } from '../fireProtection/agent/agentDesign';
+import { sprinklerPlanData } from '../fireProtection/drawing/sheetSprinklerPlan';
+import { systemRiserSheetData } from '../fireProtection/drawing/sheetSystemRiser';
+import { generateFireDrawings } from '../fireProtection/drawing/sheets';
+import { entitiesBBox } from '../fireProtection/drawing/drawingBuilder';
+import { textCollisions } from './textCollisions';
 import { assert, buildFixture } from './fireProjectFixture';
 
 registerFloorFinishedHook(floorFinishedHook);
@@ -158,12 +164,26 @@ assert(!!fp && fp.systems.length > 0, 'L1 has floor piping');
   assert(lv.length === p.levels.length, `one DXF per level (${lv.length})`);
   assert(lv[0].startsWith('levels/01_B1'), `ascending elevation (${lv[0]})`);
   assert(names.includes('model/FX-01.ifc') && names.includes('README.txt'), 'IFC and README');
+  assert(names.includes('plot/MEP-MONO.ctb'), 'plot style file');
   assert(names.every((n) => /^[A-Za-z0-9_./-]+$/.test(n)), 'clean names');
-  const readme = files.find((f) => f.name === 'README.txt')!.data;
+  const readme = files.find((f) => f.name === 'README.txt')!.data as string;
   assert(/XREF/.test(readme) && /Link CAD/.test(readme) && /Link IFC/.test(readme) && /origin/i.test(readme), 'README explains XREF / Revit');
   const zip = makeZip(files);
   assert(zip.byteLength > files.reduce((a, f) => a + f.data.length, 0), 'package zips');
   console.log(`✓ package: ${names.length} files`);
+}
+
+// 5. The whole sheet set: every sheet complete inside its frame, no text on another text, no zero-size block
+{
+  const d = generateFireDrawings(result, { sprinklerPlans: sprinklerPlanData(p), systemRiser: systemRiserSheetData(p), agentSchedule: projectAgentDesigns(p) });
+  const hits = textCollisions(d);
+  assert(hits.length === 0, `texts do not collide (${hits.slice(0, 3).join('; ')})`);
+  assert(d.entities.every((e) => e.kind !== 'insert' || e.scale > 0), 'every block has a size');
+  for (const e of d.entities) {
+    const b = entitiesBBox([e]);
+    assert(d.sheets.some((s) => b.minX >= s.originX - 1 && b.maxX <= s.originX + s.paperWidthMm * s.scale + 1 && b.minY >= s.originY - 1 && b.maxY <= s.originY + s.paperHeightMm * s.scale + 1), `inside a sheet: ${JSON.stringify(e).slice(0, 160)}`);
+  }
+  console.log(`✓ sheet set: ${d.sheets.length} sheets`);
 }
 
 console.log('fireExport: all assertions passed');

@@ -5,7 +5,7 @@ export const Field: React.FC<{ label: string; children: React.ReactNode }> = ({
   label,
   children
 }) => (
-  <label className="flex flex-col gap-1 text-[10px] font-bold text-neutral-500 uppercase">
+  <label className="flex flex-col gap-1 text-[11px] font-semibold text-neutral-500">
     {label}
     {children}
   </label>

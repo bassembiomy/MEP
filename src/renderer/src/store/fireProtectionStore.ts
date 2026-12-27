@@ -7,7 +7,7 @@ import { generateFireDrawings } from '../engine/fireProtection/drawing/sheets'
 import type { Drawing } from '../engine/fireProtection/drawing/drawingTypes'
 import type { DrawingExtras } from '../engine/fireProtection/drawing/sheets'
 
-export type Discipline = 'hvac' | 'fire'
+export type Discipline = 'hvac' | 'fire' | 'plumbing' | 'bim'
 export type FireView =
   | 'project'
   | 'learning'
@@ -22,6 +22,7 @@ export type FireView =
   | 'agents'
   | 'room'
   | 'checks'
+  | 'cost'
   | 'report'
 
 interface Computed {

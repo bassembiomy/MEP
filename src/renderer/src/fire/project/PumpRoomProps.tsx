@@ -21,7 +21,7 @@ const r3 = (v: number): number => Math.round(v * 1000) / 1000
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <div className="flex flex-col gap-2 border-t border-neutral-850 pt-2">
-    <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider">{title}</span>
+    <span className="text-[11px] font-semibold text-neutral-500">{title}</span>
     {children}
   </div>
 )
@@ -111,7 +111,7 @@ export const PumpRoomProps: React.FC = () => {
   return (
     <div className="flex flex-col gap-3" data-testid="props-pumproom-editor">
       {disabled && (
-        <div className="flex items-start gap-1.5 text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
+        <div className="flex items-start gap-1.5 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
           <Lock size={11} className="shrink-0 mt-0.5" /> Project finished: untick Project finished
           to edit.
         </div>
@@ -239,7 +239,7 @@ export const PumpRoomProps: React.FC = () => {
             ? `Aligned: rotation ${r3(rot)} deg, offset (${r3(t0[0])}, ${r3(t0[1])}), scale ${r3(scale)}.`
             : 'Not aligned: both drawings use the same coordinates.'}
         </div>
-        <div className="text-[10px] text-neutral-500">
+        <div className="text-[11px] text-neutral-500">
           Use the Align to level tool (2 points here, then the same 2 points on the level), or enter
           the offset and rotation.
         </div>
@@ -318,17 +318,17 @@ export const PumpRoomProps: React.FC = () => {
                     onClick={() => loc && showPumpRoomAt(loc.x, loc.y)}
                     className="w-full text-left flex gap-2 items-start rounded-lg border border-red-500/30 bg-red-500/5 px-2 py-1.5 cursor-pointer hover:bg-red-500/10"
                   >
-                    <span className="shrink-0 w-5 h-5 rounded-full border-2 border-red-500 text-[10px] font-bold text-red-300 flex items-center justify-center">
+                    <span className="shrink-0 w-5 h-5 rounded-full border-2 border-red-500 text-[11px] font-semibold text-red-300 flex items-center justify-center">
                       {v.n}
                     </span>
                     <span className="flex flex-col gap-0.5 min-w-0">
                       <span className="text-[11px] font-semibold text-neutral-200">
                         {v.check.title}
                       </span>
-                      <span className="text-[9px] text-orange-400/80 font-mono">
+                      <span className="text-[11px] text-orange-400/80">
                         {v.check.reference}
                       </span>
-                      <span className="text-[10px] text-neutral-400 leading-snug">
+                      <span className="text-[11px] text-neutral-400 leading-snug">
                         {v.check.detail}
                       </span>
                     </span>
@@ -361,7 +361,7 @@ export const PumpRoomProps: React.FC = () => {
             Re-fit
           </button>
         </div>
-        <div className="text-[10px] text-neutral-500">
+        <div className="text-[11px] text-neutral-500">
           Drag equipment on the canvas; R rotates; Ctrl+Z undoes ({undoable} step
           {undoable === 1 ? '' : 's'}).
         </div>

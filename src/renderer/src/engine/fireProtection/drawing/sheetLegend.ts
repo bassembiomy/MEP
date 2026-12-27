@@ -6,7 +6,7 @@
  */
 import { FP_LAYERS, entitiesBBox } from './drawingBuilder';
 import type { SymbolCategory } from './drawingTypes';
-import { type Ctx, CW, FRAME, PX, PY, TBLK, drawNotes, drawTable, measureTable, sheetTitle, sortBlocks, wrapText } from './sheetKit';
+import { type Ctx, CW, FRAME, PX, PY, TBLK, drawNotes, drawTable, legendScale, measureTable, sheetTitle, sortBlocks, wrapText } from './sheetKit';
 import { symbolDef } from './symbolLibrary';
 
 const CATEGORY_TITLE: Record<SymbolCategory, string> = {
@@ -76,11 +76,7 @@ export function drawLegendSheet(c: Ctx, blocks: string[], layers: string[]): voi
   const X = (v: number): number => PX(c, v);
   const Y = (v: number): number => PY(c, v);
   sheetTitle(c, 32, 572, 'LEGEND, SYMBOLS, ABBREVIATIONS & GENERAL NOTES', 'NOT TO SCALE');
-  // left-aligned text as centred text whose symmetric box stays inside the frame (the sheet containment rule)
-  const ltext = (x: number, y: number, h: number, str: string): void => {
-    const cx = Math.max(x + (CW * h * str.length) / 2, FRAME.x0 + 2 + 0.6 * h * str.length);
-    b.text('FP-ANNO', X(cx), Y(y), h, str, { align: 'center', vAlign: 'middle' });
-  };
+  const ltext = (x: number, y: number, h: number, str: string): void => b.text('FP-ANNO', X(x), Y(y), h, str, { vAlign: 'middle' });
 
   // ── symbols by category, flowing over columns ──────────────────────────────────────────────
   const names = sortBlocks(blocks);
@@ -112,12 +108,13 @@ export function drawLegendSheet(c: Ctx, blocks: string[], layers: string[]): voi
       y -= hdrH;
       lastCat = d.category;
     }
-    const bb = entitiesBBox([{ kind: 'insert', layer: 'FP-VALV', block: n, x: 0, y: 0, rotationDeg: 0, scale: 1, attrs: {} }]);
+    const fitScale = legendScale(n, 1, 20, 16);
+    const bb = entitiesBBox([{ kind: 'insert', layer: 'FP-VALV', block: n, x: 0, y: 0, rotationDeg: 0, scale: fitScale, attrs: {} }]);
     const rh = Math.max(rowH, bb.maxY - bb.minY + 4, 2 * Math.max(Math.abs(bb.minY), Math.abs(bb.maxY)) + 3);
     ensure(rh);
     const xr = x0 + col * colW;
     const yc = y - rh / 2;
-    b.insert(n, X(xr + 12), Y(yc), 0, { TAG: '', SIZE: '', MODEL: '', REMARKS: '' }, s);
+    b.insert(n, X(xr + 12), Y(yc), 0, { TAG: '', SIZE: '', MODEL: '', REMARKS: '' }, s * fitScale);
     const label = wrapText(d.label, maxChars).slice(0, 2);
     const ref = wrapText(d.reference, Math.floor((colW - 30) / (CW * 1.8))).slice(0, 1);
     const lines = [...label.map((t) => ({ t, h: th })), ...ref.map((t) => ({ t, h: 1.8 }))];

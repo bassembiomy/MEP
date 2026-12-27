@@ -1,3 +1,4 @@
+import { drawPipes } from '../../engine/pipes/pipeGeometry'
 /** Overlay colours / widths and the pure grouping of overlay primitives (shared by the level and pump room canvases). */
 import { expandInsert } from '../../engine/fireProtection/drawing/symbolLibrary'
 import type { DrawEntity } from '../../engine/fireProtection/drawing/drawingTypes'
@@ -64,7 +65,14 @@ export function groupOverlay(
   unitsPerM: number
 ): [string, OverlayGroup][] {
   const m = new Map<string, OverlayGroup>()
-  for (const p of overlay) {
+  // sprinkler pipes get their fittings, at their real diameter from about 1:50 on
+  const isPipe = (p: OverlayPrimitive): boolean => p.kind === 'line' && !!p.odMm && !!p.points && unitsPerM > 0
+  const mm = 1000 / unitsPerM
+  const runs = overlay.filter(isPipe).map((p) => ({ a: [p.points![0] * mm, p.points![1] * mm] as [number, number], b: [p.points![2] * mm, p.points![3] * mm] as [number, number], odMm: p.odMm!, tag: p.layer }))
+  const network = drawPipes(runs, 25)
+  const levelId = overlay[0]?.levelId ?? ''
+  const pipes = [...network.lines, ...network.joints].map((l): OverlayPrimitive => ({ kind: 'polyline', levelId, layer: l.tag as OverlayLayer, points: l.points.flatMap(([x, y]) => [x / mm, y / mm]) }))
+  for (const p of [...pipes, ...overlay.filter((q) => !isPipe(q))]) {
     if (p.kind === 'text') continue
     const key = `${p.layer}|${p.dashed ? 1 : 0}`
     let g = m.get(key)

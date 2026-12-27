@@ -2,6 +2,7 @@
  * Acceptance tests — format-neutral drawing kernel, AC1015 DXF writer and SVG renderer.
  * The DXF is parsed back group-by-group to prove structural validity (AC1015).
  */
+import { explodeEntity } from '../fireProtection/drawing/explode';
 import { DrawingBuilder, FP_LAYERS } from '../fireProtection/drawing/drawingBuilder';
 import { writeDxf } from '../fireProtection/drawing/dxfWriter';
 import { renderSvg } from '../fireProtection/drawing/svgRenderer';
@@ -89,7 +90,7 @@ const drawing = b.build([sheet]);
   for (const e of drawing.entities) assert(layerNames.has(e.layer), `entity layer ${e.layer} defined`);
   const txt = drawing.entities.find((e) => e.kind === 'text' && e.text.includes('PUMP'));
   assert(!!txt && txt.kind === 'text' && Math.abs(txt.height - 125) < 1e-6, 'text paper height × scale (2.5 × 50 = 125)');
-  const dimTexts = drawing.entities.filter((e) => e.kind === 'text' && e.layer === 'FP-DIMS');
+  const dimTexts = drawing.entities.filter((e) => e.kind === 'dimension').flatMap(explodeEntity);
   assert(dimTexts.some((e) => e.kind === 'text' && e.text === '5000'), 'dimLinear writes measured value 5000');
   assert(drawing.entities.some((e) => e.kind === 'solid' && e.layer === 'FP-ANNO'), 'leader arrowhead is a SOLID');
   assert(drawing.entities.some((e) => e.kind === 'text' && e.text.includes('+1.250')), 'level mark text +1.250');
@@ -97,7 +98,7 @@ const drawing = b.build([sheet]);
   assert(drawing.entities.filter((e) => e.layer === 'FP-CNTR').length >= 2, 'pipe centre-line segments');
   const pipeLines = drawing.entities.filter((e) => e.layer === 'FP-PIPE-SUCT');
   assert(pipeLines.length >= 4, 'double-line pipe draws 2 lines per segment');
-  const hatch = drawing.entities.filter((e) => e.layer === 'FP-WALL-HTCH');
+  const hatch = drawing.entities.filter((e) => e.kind === 'hatch').flatMap(explodeEntity);
   assert(hatch.length > 10, 'hatch lines generated');
   for (const h of hatch) {
     if (h.kind !== 'line') continue;

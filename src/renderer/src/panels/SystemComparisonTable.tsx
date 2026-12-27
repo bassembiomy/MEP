@@ -1,6 +1,6 @@
 import React from 'react';
-import { useProjectStore } from '../store/projectStore';
-import { calculateZoneLoad } from '../engine/loadCalc';
+import { useCalmProject } from '../store/calmStore';
+import { loadOfZone } from '../store/zoneCache';
 import { recommendSystemsForZone } from '../engine/systemDesigner';
 import { Award, DollarSign, Zap, Database, Upload, CheckCircle2, Sliders } from 'lucide-react';
 
@@ -13,7 +13,7 @@ export const SystemComparisonTable: React.FC = () => {
     setLoadedCatalogs,
     selectedSystemTypes,
     setSelectedSystemTypes
-  } = useProjectStore();
+  } = useCalmProject();
 
   const selectedZone = zones.find((z) => z.id === selectedZoneId);
 
@@ -64,23 +64,23 @@ export const SystemComparisonTable: React.FC = () => {
 
   // If no zone is selected, summarize the main zones load
   const totalArea = zones.reduce((sum, z) => {
-    const load = calculateZoneLoad(z, project);
+    const load = loadOfZone(z, project);
     return sum + load.area;
   }, 0);
 
   const totalLoad = zones.reduce((sum, z) => {
-    const load = calculateZoneLoad(z, project);
+    const load = loadOfZone(z, project);
     return sum + load.totalLoad;
   }, 0);
 
   const totalCfm = zones.reduce((sum, z) => {
-    const load = calculateZoneLoad(z, project);
+    const load = loadOfZone(z, project);
     return sum + load.supplyCfm;
   }, 0);
 
   if (zones.length === 0) {
     return (
-      <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-2xl text-center text-neutral-500 text-xs shadow-xl">
+      <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-2xl text-center text-neutral-500 text-xs">
         <Sliders size={24} className="text-neutral-700 mx-auto mb-3 animate-pulse" />
         Draw a zone on the floor plan to compare suitable HVAC systems.
       </div>
@@ -88,9 +88,9 @@ export const SystemComparisonTable: React.FC = () => {
   }
 
   const isImperial = project.units === 'imperial';
-  const displayArea = selectedZone ? calculateZoneLoad(selectedZone, project).area : totalArea;
-  const displayLoad = selectedZone ? calculateZoneLoad(selectedZone, project).totalLoad : totalLoad;
-  const displayCfm = selectedZone ? calculateZoneLoad(selectedZone, project).supplyCfm : totalCfm;
+  const displayArea = selectedZone ? loadOfZone(selectedZone, project).area : totalArea;
+  const displayLoad = selectedZone ? loadOfZone(selectedZone, project).totalLoad : totalLoad;
+  const displayCfm = selectedZone ? loadOfZone(selectedZone, project).supplyCfm : totalCfm;
   const spaceTypeId = selectedZone ? selectedZone.spaceTypeId : 'office';
 
   // Run the recommendation sizer
@@ -144,11 +144,11 @@ export const SystemComparisonTable: React.FC = () => {
   }
 
   return (
-    <div className="flex flex-col gap-5 bg-neutral-900 border border-neutral-800 p-5 rounded-2xl backdrop-blur-md shadow-2xl">
+    <div className="flex flex-col gap-5 bg-neutral-900 border border-neutral-800 p-5 rounded-2xl">
       {/* Panel Header */}
       <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
         <div>
-          <h2 className="text-sm font-bold text-neutral-200 uppercase tracking-wider flex items-center gap-1.5">
+          <h2 className="text-sm font-semibold text-neutral-200 flex items-center gap-1.5">
             <Award size={16} className="text-amber-500" />
             HVAC System Comparison & Recommendations
           </h2>
@@ -160,7 +160,7 @@ export const SystemComparisonTable: React.FC = () => {
         </div>
 
         {/* Catalog Status Bar & Dynamic Loaders */}
-        <div className="flex items-center flex-wrap gap-2 text-[10px]">
+        <div className="flex items-center flex-wrap gap-2 text-[11px]">
           <span className={`flex items-center gap-1 px-2.5 py-1 rounded-full border ${catalogStatusColor} font-semibold`}>
             <Database size={10} />
             {catalogStatusLabel}
@@ -186,7 +186,7 @@ export const SystemComparisonTable: React.FC = () => {
 
       {/* System Selection Toggles (Multiselect checklist) */}
       <div className="flex flex-col gap-1.5 bg-neutral-950 border border-neutral-850/60 p-3 rounded-xl">
-        <span className="text-[9px] font-bold text-neutral-500 uppercase tracking-wider">Select Systems to Compare</span>
+        <span className="text-[11px] font-semibold text-neutral-500">Select Systems to Compare</span>
         <div className="flex flex-wrap gap-2">
           {systemTypes.map((sys) => {
             const isSelected = selectedSystemTypes.includes(sys.id);
@@ -197,7 +197,7 @@ export const SystemComparisonTable: React.FC = () => {
               <button
                 key={sys.id}
                 onClick={() => toggleSystemType(sys.id)}
-                className={`text-[10px] px-3 py-1 rounded-lg border transition-all cursor-pointer flex items-center gap-1.5 ${activeClass}`}
+                className={`text-[11px] px-3 py-1 rounded-lg border cursor-pointer flex items-center gap-1.5 ${activeClass}`}
               >
                 {isSelected && <CheckCircle2 size={10} className="text-blue-400" />}
                 {sys.name}
@@ -209,7 +209,7 @@ export const SystemComparisonTable: React.FC = () => {
 
       {/* Grid of Recommendations */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {filteredRecs.map((rec) => {
+        {filteredRecs.map((rec, idx) => {
           // Color coding based on recommendation score
           const scoreColor =
             rec.score >= 80
@@ -220,49 +220,49 @@ export const SystemComparisonTable: React.FC = () => {
 
           return (
             <div
-              key={rec.type}
-              className="flex flex-col justify-between bg-neutral-950 border border-neutral-850 hover:border-neutral-750 p-4 rounded-xl transition-all duration-300 group shadow-md"
+              key={`${rec.type}-${idx}`}
+              className="flex flex-col justify-between bg-neutral-950 border border-neutral-850 hover:border-neutral-750 p-4 rounded-xl group"
             >
               <div>
                 {/* Header */}
                 <div className="flex justify-between items-start gap-2">
-                  <h3 className="text-xs font-bold text-neutral-200">{rec.name}</h3>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${scoreColor}`}>
+                  <h3 className="text-xs font-semibold text-neutral-200">{rec.name}</h3>
+                  <span className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${scoreColor}`}>
                     Score: {rec.score}
                   </span>
                 </div>
 
                 {/* Sizing description */}
-                <p className="text-[10px] text-neutral-400 mt-1.5 leading-normal">{rec.reason}</p>
+                <p className="text-[11px] text-neutral-400 mt-1.5 leading-normal">{rec.reason}</p>
 
                 {/* Catalog Selection Reference Panel */}
                 {rec.reference && (
-                  <div className="mt-3.5 bg-neutral-900/60 p-3 rounded-lg border border-neutral-850/80 text-[10px] text-neutral-400 flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between border-b border-neutral-850 pb-1 mb-1 text-[9px] font-bold text-teal-400 tracking-wider">
+                  <div className="mt-3.5 bg-neutral-900/60 p-3 rounded-lg border border-neutral-850/80 text-[11px] text-neutral-400 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between border-b border-neutral-850 pb-1 mb-1 text-[11px] font-semibold text-teal-400">
                       <span>CATALOG REFERENCE MATCH</span>
                       <span className="text-neutral-500 capitalize">{rec.type} unit</span>
                     </div>
                     {rec.modelLabel && (
                       <div className="flex justify-between">
                         <span>Selected Model:</span>
-                        <strong className="text-neutral-200 font-mono font-bold">{rec.modelLabel}</strong>
+                        <strong className="text-neutral-200 font-semibold">{rec.modelLabel}</strong>
                       </div>
                     )}
                     {rec.esp && (
                       <div className="flex justify-between">
                         <span>External Static Press. (ESP):</span>
-                        <strong className="text-neutral-200 font-mono">{rec.esp}</strong>
+                        <strong className="text-neutral-200">{rec.esp}</strong>
                       </div>
                     )}
                     {rec.cfm && (
                       <div className="flex justify-between">
                         <span>Total Catalog Flowrate:</span>
-                        <strong className="text-neutral-200 font-mono">{rec.cfm.toLocaleString()} CFM</strong>
+                        <strong className="text-neutral-200">{rec.cfm.toLocaleString()} CFM</strong>
                       </div>
                     )}
-                    <div className="flex justify-between border-t border-neutral-850 pt-1 mt-1 text-[9px] text-neutral-500">
+                    <div className="flex justify-between border-t border-neutral-850 pt-1 mt-1 text-[11px] text-neutral-500">
                       <span>Source:</span>
-                      <span className="truncate max-w-[170px] text-neutral-400 font-mono" title={rec.reference}>
+                      <span className="truncate max-w-[170px] text-neutral-400" title={rec.reference}>
                         {rec.reference}
                       </span>
                     </div>
@@ -271,8 +271,8 @@ export const SystemComparisonTable: React.FC = () => {
 
                 {/* Pros list */}
                 <div className="mt-3.5">
-                  <span className="text-[9px] font-bold text-neutral-500 block uppercase tracking-wider">Key Advantages</span>
-                  <ul className="flex flex-col gap-1 mt-1 text-[10px] text-neutral-400 list-disc list-inside">
+                  <span className="text-[11px] font-semibold text-neutral-500 block">Key Advantages</span>
+                  <ul className="flex flex-col gap-1 mt-1 text-[11px] text-neutral-400 list-disc list-inside">
                     {rec.pros.slice(0, 2).map((pro, i) => (
                       <li key={i} className="leading-snug">{pro}</li>
                     ))}
@@ -281,7 +281,7 @@ export const SystemComparisonTable: React.FC = () => {
               </div>
 
               {/* Cost, Efficiency, and Capacity info */}
-              <div className="mt-4 pt-3 border-t border-neutral-900 flex justify-between items-center text-[10px]">
+              <div className="mt-4 pt-3 border-t border-neutral-900 flex justify-between items-center text-[11px]">
                 <div className="flex gap-3 text-neutral-500">
                   <span className="flex items-center gap-0.5">
                     <DollarSign size={10} className="text-emerald-500" />
@@ -293,8 +293,8 @@ export const SystemComparisonTable: React.FC = () => {
                   </span>
                 </div>
 
-                <span className="text-neutral-400 font-semibold font-mono bg-neutral-900 border border-neutral-850 px-2 py-0.5 rounded">
-                  {rec.estUnits} Unit{rec.estUnits > 1 ? 's' : ''} × {(rec.unitCapacity / (isImperial ? 12000 : 3517)).toFixed(1)} Tons
+                <span className="text-neutral-400 font-semibold bg-neutral-900 border border-neutral-850 px-2 py-0.5 rounded">
+                  {rec.estUnits} Unit{rec.estUnits > 1 ? 's' : ''} × {(rec.unitCapacity / 12000).toFixed(1)} Tons
                 </span>
               </div>
             </div>

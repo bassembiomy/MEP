@@ -1,7 +1,7 @@
 /**
  * Floor Piping result tab (sub-project 3): the generated sprinkler piping of a finished level — demand at the
  * floor valve against the target, the Elite-style node table and the remote-area heads — and the floor checks
- * grouped by level for the Checks tab. NFPA 13-2019 §28.2 (hydraulic calculation), §19.3.3 (density / area).
+ * grouped by level for the Checks tab. NFPA 13-2019 §27.2 (hydraulic calculation), §19.3.3 (density / area).
  */
 import React, { useMemo, useState } from 'react'
 import { useFireProjectStore } from '../store/fireProjectStore'
@@ -30,9 +30,9 @@ const Tile: React.FC<{
     className="flex flex-col min-w-0 bg-neutral-950 border border-neutral-850 rounded-xl px-3 py-2"
     data-testid={testId}
   >
-    <span className="text-[9px] font-bold text-neutral-500 uppercase">{label}</span>
-    <span className="text-sm font-bold text-neutral-100 font-mono">{value}</span>
-    {sub && <span className="text-[10px] text-neutral-500 font-mono">{sub}</span>}
+    <span className="text-[11px] font-semibold text-neutral-500">{label}</span>
+    <span className="text-sm font-semibold text-neutral-100">{value}</span>
+    {sub && <span className="text-[11px] text-neutral-500">{sub}</span>}
   </div>
 )
 
@@ -172,7 +172,7 @@ const SystemResult: React.FC<{ level: Level; sys: FloorSystemPiping }> = ({ leve
             <StatusChip status={k.status} />
             <span>
               <strong className="text-neutral-200">{k.title}.</strong> {k.detail}{' '}
-              <span className="text-orange-400/80 font-mono">{k.reference}</span>
+              <span className="text-orange-400/80">{k.reference}</span>
             </span>
           </div>
         ))}
@@ -187,7 +187,7 @@ const SystemResult: React.FC<{ level: Level; sys: FloorSystemPiping }> = ({ leve
           {labels.map((l) => (
             <span
               key={l}
-              className="px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[10px] font-mono text-neutral-300"
+              className="px-2 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[11px] text-neutral-300"
             >
               {l}
             </span>
@@ -245,7 +245,7 @@ export const FloorChecksSection: React.FC = () => {
             key: `${level.id}-stale`,
             id: 'floor-piping-stale',
             title: 'Floor piping is stale',
-            reference: 'NFPA 13-2019 §28.2',
+            reference: 'NFPA 13-2019 §27.2',
             status: 'warn',
             detail:
               'The level was reopened after Floor finished. Finish the floor again to regenerate the piping.'
@@ -276,7 +276,7 @@ export const FloorChecksSection: React.FC = () => {
             className="flex flex-col gap-1"
             data-testid={`floor-checks-${g.level.id}`}
           >
-            <div className="text-[11px] font-bold text-neutral-300 uppercase tracking-wide">
+            <div className="text-[11px] font-semibold text-neutral-300">
               {g.level.name}
             </div>
             <div className="flex flex-col divide-y divide-neutral-850">
@@ -287,7 +287,7 @@ export const FloorChecksSection: React.FC = () => {
                   </div>
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
-                    <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
+                    <div className="text-[11px] text-orange-400/80">{c.reference}</div>
                     <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
                   </div>
                 </div>

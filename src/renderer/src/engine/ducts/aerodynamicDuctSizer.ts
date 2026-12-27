@@ -27,23 +27,18 @@ export function sizeDuctNetwork(
       (sz) => sz.heightIn <= maxAvailableCeilingDepthIn && sz.aspectRatio <= profile.ductSizing.maxAspectRatio
     );
 
-    // Find the smallest size where actual velocity <= allowableVelocity
-    let bestSize = candidateSizes[0];
-    let minAreaDiff = Infinity;
+    // Smallest size within both the velocity limit and the friction limit; the largest size when none is
+    let bestSize: (typeof candidateSizes)[number] | undefined;
 
     for (const sz of candidateSizes) {
       const actualV = cfm / sz.areaSqFt;
-      if (actualV <= allowableVelocity + 30) {
-        const areaDiff = sz.areaSqFt - cfm / allowableVelocity;
-        if (areaDiff >= 0 && areaDiff < minAreaDiff) {
-          minAreaDiff = areaDiff;
-          bestSize = sz;
-        }
+      if (actualV <= allowableVelocity && calculateFrictionRatePer100Ft(cfm, sz.equivalentDiameterIn) <= profile.ductSizing.maxFrictionLossPer100Ft) {
+        if (!bestSize || sz.areaSqFt < bestSize.areaSqFt) bestSize = sz;
       }
     }
 
     if (!bestSize) {
-      bestSize = candidateSizes[candidateSizes.length - 1];
+      bestSize = candidateSizes.reduce((a, b) => (b.areaSqFt > a.areaSqFt ? b : a));
     }
 
     const actualVelocity = Math.round(cfm / bestSize.areaSqFt);

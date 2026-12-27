@@ -2,6 +2,7 @@
  * Fire-protection CAD symbols (valves, fittings, plan equipment, sheet furniture).
  * Valve/fitting symbols are drawn at (x, y), flow along +u rotated by angleDeg, sized from the pipe OD.
  */
+import { fitTextHeight } from './textMetrics';
 import type { DrawingBuilder } from './drawingBuilder';
 import type { SheetInfo } from './drawingTypes';
 import { UNIT_LEN } from './symbolLibrary';
@@ -341,7 +342,7 @@ export function titleBlock(b: DrawingBuilder, sheet: SheetInfo, fields: TitleBlo
   const Y = (py: number): number => sheet.originY + py * s;
   const rectP = (px: number, py: number, pw: number, ph: number): void => b.rect(layer, X(px), Y(py), pw * s, ph * s);
   const lineP = (x1: number, y1: number, x2: number, y2: number): void => b.line(layer, X(x1), Y(y1), X(x2), Y(y2));
-  const fit = (str: string, hP: number, widthP: number): number => Math.max(1.2, Math.min(hP, (widthP - 2) / (0.6 * Math.max(1, str.length))));
+  const fit = (str: string, hP: number, widthP: number): number => fitTextHeight(str, hP, widthP - 2.4);
 
   rectP(0, 0, W, H); // trim edge
   rectP(20, 10, W - 30, H - 20); // drawing frame
@@ -369,7 +370,7 @@ export function titleBlock(b: DrawingBuilder, sheet: SheetInfo, fields: TitleBlo
   const cell = (px: number, py: number, pw: number, ph: number, label: string, value: string, vh: number): void => {
     rectP(px, py, pw, ph);
     b.text(layer, X(px + 1), Y(py + ph - 1), 1.6, label, { vAlign: 'top' });
-    b.text(layer, X(px + 1.2), Y(py + 1.5), fit(value, vh, pw), value, { vAlign: 'baseline' });
+    if (value) b.text(layer, X(px + 1.2), Y(py + 1.5), fit(value, vh, pw), value, { vAlign: 'baseline' });
   };
   cell(bx, by + 31, 130, 9, 'PROJECT', fields.project, 3.5);
   cell(bx + 130, by + 31, 50, 9, 'PROJECT NO.', fields.projectNumber, 3.5);

@@ -7,6 +7,7 @@
  * same behaviour; the Konva layers are display-only.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type Konva from 'konva'
 import { Circle, Layer, Line, Shape, Stage, Text } from 'react-konva'
 import { useShallow } from 'zustand/react/shallow'
 import { pumpRoomLevelId, useFireProjectStore } from '../../store/fireProjectStore'
@@ -44,9 +45,18 @@ import type {
   NoGoArea
 } from '../../engine/fireProtection/project/fireProjectTypes'
 import { useLevelEditState } from './levelEditState'
+import { headText, useFireMove, useLivePiping } from './useFireMove'
+import type { FirePart } from '../../engine/fireProtection/project/moveParts'
 import { ConfirmDialog, ValueDialog } from './Dialogs'
 
 const SNAP_PX = 8
+const ORIGIN: Vec = { x: 0, y: 0 }
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, 1],
+  ArrowDown: [0, -1]
+}
 const RISER_COLOR = '#e879f9'
 /** Smallest overlay text height: 150 mm in drawing units (× 1 / metresPerUnit). */
 const MIN_TEXT_M = 0.15
@@ -138,14 +148,11 @@ function tracePath(
 }
 
 type Drag = { target: 'room' | 'stair'; id: Id; index: number; poly: number[]; moved: boolean }
-type HeadDrag = { roomId: Id; headId: Id; pt: Vec; moved: boolean }
-type RiserDrag = { pt: Vec; moved: boolean }
-/** Drag of an agent cylinder, an agent nozzle (grid point index) or an extinguisher unit. */
+/** An agent cylinder, an agent nozzle (grid point index) or an extinguisher unit. */
 type ItemRef =
   | { kind: 'cyl'; roomId: Id }
   | { kind: 'noz'; roomId: Id; index: number; nozzleId: Id }
   | { kind: 'fe'; id: Id }
-type ItemDrag = { item: ItemRef; pt: Vec; moved: boolean }
 
 export const FireLevelCanvas: React.FC<{
   levelId: Id
@@ -175,22 +182,21 @@ export const FireLevelCanvas: React.FC<{
     removePumpRoom,
     removeTank,
     addHead,
-    moveHead,
     removeHead,
-    setRiserPoint,
     assignAgent,
     addAgentEnclosure,
-    setAgentCylinder,
-    moveAgentNozzle,
     addExtinguisher,
-    moveExtinguisher,
     deleteExtinguisher,
     alignDraft,
     setAlignDraft,
     setPumpRoomAlignment,
     levelFocus,
     prLevelChoice,
-    project
+    project: stored,
+    undo,
+    redo,
+    canUndo,
+    canRedo
   } = useFireProjectStore(
     useShallow((s) => ({
       tool: s.tool,
@@ -212,26 +218,33 @@ export const FireLevelCanvas: React.FC<{
       removePumpRoom: s.removePumpRoom,
       removeTank: s.removeTank,
       addHead: s.addHead,
-      moveHead: s.moveHead,
       removeHead: s.removeHead,
-      setRiserPoint: s.setRiserPoint,
       assignAgent: s.assignAgent,
       addAgentEnclosure: s.addAgentEnclosure,
-      setAgentCylinder: s.setAgentCylinder,
-      moveAgentNozzle: s.moveAgentNozzle,
       addExtinguisher: s.addExtinguisher,
-      moveExtinguisher: s.moveExtinguisher,
       deleteExtinguisher: s.deleteExtinguisher,
       alignDraft: s.alignDraft,
       setAlignDraft: s.setAlignDraft,
       setPumpRoomAlignment: s.setPumpRoomAlignment,
       levelFocus: s.levelFocus,
       prLevelChoice: s.prLevelChoice,
-      project: s.project
+      project: s.project,
+      undo: s.undo,
+      redo: s.redo,
+      canUndo: s.past.length > 0,
+      canRedo: s.future.length > 0
     }))
   )
   const fireResult = useFireProtectionStore((s) => s.result)
-  const edit = useLevelEditState(levelId)
+  const units = useMemo(
+    () => stored.levels.find((l) => l.id === levelId),
+    [stored, levelId]
+  )
+  const move = useFireMove(levelId, units?.drawing?.metresPerUnit ?? 0.001)
+  /** The project on the screen: during a drag the one with the part at its new place. */
+  const project = move.state?.live ?? stored
+  const piped = useLivePiping(project, levelId)
+  const edit = useLevelEditState(levelId, project)
   const resolved = edit.resolved
   const drawing = resolved?.drawing ?? null
   const rooms = useMemo(() => resolved?.rooms ?? [], [resolved])
@@ -274,14 +287,14 @@ export const FireLevelCanvas: React.FC<{
       }
     }
     return [
-      ...safe(() => floorPipingOverlay(project, levelId)),
+      ...safe(() => floorPipingOverlay(piped, levelId)),
       ...safe(() => riserPlanOverlay(project, levelId)),
       ...safe(() => agentOverlay(project, levelId)),
       ...safe(() => extinguisherOverlay(project, levelId)),
       ...safe(() => feedMainOverlay(project, levelId)),
       ...safe(() => obstacleOverlay(project, levelId))
     ]
-  }, [project, levelId])
+  }, [project, piped, levelId])
   const overlay = useMemo(
     (): OverlayPrimitive[] => [
       ...pumpOverlay,
@@ -374,14 +387,19 @@ export const FireLevelCanvas: React.FC<{
     rect: RectPlacement
   } | null>(null)
   const [selectedHead, setSelectedHead] = useState<{ roomId: Id; headId: Id } | null>(null)
-  const [headDrag, setHeadDrag] = useState<HeadDrag | null>(null)
-  const headDragRef = useRef<HeadDrag | null>(null)
-  const [riserDrag, setRiserDrag] = useState<RiserDrag | null>(null)
-  const riserDragRef = useRef<RiserDrag | null>(null)
-  const [itemDrag, setItemDrag] = useState<ItemDrag | null>(null)
-  const itemDragRef = useRef<ItemDrag | null>(null)
   const [spaceDown, setSpaceDown] = useState(false)
   const panRef = useRef<{ sx: number; sy: number; view: View } | null>(null)
+  const stageRef = useRef<Konva.Stage>(null)
+  /** A pan moves the stage itself; the view takes the place at the release, so nothing is made again on the way. */
+  const endPan = (): void => {
+    const d = panRef.current
+    panRef.current = null
+    const stage = stageRef.current
+    if (!d || !stage) return
+    const [dx, dy] = [stage.x(), stage.y()]
+    stage.position({ x: 0, y: 0 })
+    if (dx || dy) setView({ ...d.view, x: d.view.x + dx, y: d.view.y + dy })
+  }
   const [panning, setPanning] = useState(false)
 
   // ------------------------------------------------------------------ sizing / view
@@ -420,9 +438,6 @@ export const FireLevelCanvas: React.FC<{
   useLayoutEffect(() => {
     viewRef.current = view
     dragRef.current = drag
-    headDragRef.current = headDrag
-    riserDragRef.current = riserDrag
-    itemDragRef.current = itemDrag
     boundsRef.current = bounds
   })
 
@@ -477,9 +492,6 @@ export const FireLevelCanvas: React.FC<{
     setCalPts([])
     setRectPts([])
     setDrag(null)
-    setHeadDrag(null)
-    setRiserDrag(null)
-    setItemDrag(null)
     setSelectedHead(null)
     setCursor(null)
   }
@@ -703,6 +715,76 @@ export const FireLevelCanvas: React.FC<{
     ]
   )
 
+  // ------------------------------------------------------------------ moving parts
+  const moving = move.state?.part ?? null
+  const [note, setNote] = useState('')
+  const beginHead = (h: { roomId: Id; headId: Id; x: number; y: number }, w: Vec): void =>
+    move.begin(
+      { kind: 'head', roomId: h.roomId, headId: h.headId },
+      w,
+      { x: h.x, y: h.y },
+      rooms
+        .filter((r) => r.protection === 'sprinkler')
+        .flatMap((r) => r.sprinklers)
+        .filter((q) => q.id !== h.headId)
+    )
+  const itemPart = (it: ItemRef): { part: FirePart; at: Vec } | null => {
+    if (it.kind === 'fe') {
+      const u = feUnits.find((q) => q.id === it.id)
+      return u ? { part: it, at: { x: u.x, y: u.y } } : null
+    }
+    const a = agentHandles.find((q) => q.roomId === it.roomId)
+    if (!a) return null
+    if (it.kind === 'cyl') return { part: it, at: a.cyl }
+    const n = a.nozzles.find((q) => q.index === it.index)
+    return n
+      ? {
+          part: { kind: 'noz', roomId: it.roomId, index: it.index },
+          at: { x: n.x, y: n.y }
+        }
+      : null
+  }
+  const beginItem = (it: ItemRef, w: Vec): void => {
+    const q = itemPart(it)
+    if (q) move.begin(q.part, w, q.at)
+  }
+  /** The part that the arrow keys move. */
+  const selectedPart = (): { part: FirePart; at: Vec } | null => {
+    if (selectedHead && canEdit) {
+      const h = rooms
+        .find((r) => r.id === selectedHead.roomId)
+        ?.sprinklers.find((q) => q.id === selectedHead.headId)
+      if (h) return { part: { kind: 'head', ...selectedHead }, at: h }
+    }
+    if (selection.levelId !== levelId) return null
+    if (canEdit && selection.kind === 'extinguisher' && selection.id)
+      return itemPart({ kind: 'fe', id: selection.id })
+    if (canPlace && selection.kind === 'pumpRoomRect')
+      return { part: { kind: 'pumpRoom' }, at: ORIGIN }
+    if (canPlace && selection.kind === 'tank') return { part: { kind: 'tank' }, at: ORIGIN }
+    return null
+  }
+  // Ctrl+Z / Ctrl+Y for every change of the project
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      )
+        return
+      const k = e.key.toLowerCase()
+      if (k !== 'z' && k !== 'y') return
+      e.preventDefault()
+      move.cancel()
+      if (k === 'y' || e.shiftKey) redo()
+      else undo()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [undo, redo, move])
+
   // ------------------------------------------------------------------ pointer events
   const local = (e: { clientX: number; clientY: number }): Vec => {
     const r = containerRef.current?.getBoundingClientRect()
@@ -718,6 +800,7 @@ export const FireLevelCanvas: React.FC<{
       const r = el.getBoundingClientRect()
       const sx = e.clientX - r.left
       const sy = e.clientY - r.top
+      if (panRef.current) return
       const v = viewRef.current
       const factor = Math.exp(-e.deltaY * 0.0015)
       const zoom = Math.min(Math.max(v.zoom * factor, 1e-6), 1e6)
@@ -736,6 +819,7 @@ export const FireLevelCanvas: React.FC<{
   }
 
   const onMouseDown = (e: React.MouseEvent): void => {
+    setNote('')
     containerRef.current?.focus()
     const p = local(e)
     if (e.button === 1 || (e.button === 0 && (spaceDown || tool === 'pan'))) {
@@ -769,7 +853,7 @@ export const FireLevelCanvas: React.FC<{
       const it = findItem(p)
       if (it && it.kind !== 'fe') {
         selectItem(it)
-        setItemDrag({ item: it, pt: w, moved: false })
+        beginItem(it, w)
         return
       }
       const room = roomAt(w)
@@ -832,19 +916,14 @@ export const FireLevelCanvas: React.FC<{
     if (tool === 'sprinkler') {
       if (!canEdit) return
       if (nearRiser(p) && riserPt) {
-        setRiserDrag({ pt: { x: riserPt.x, y: riserPt.y }, moved: false })
+        move.begin({ kind: 'riser' }, w, riserPt)
         return
       }
       const hh = findHead(p)
       if (hh) {
         select({ kind: 'room', levelId, id: hh.roomId })
         setSelectedHead({ roomId: hh.roomId, headId: hh.headId })
-        setHeadDrag({
-          roomId: hh.roomId,
-          headId: hh.headId,
-          pt: { x: hh.x, y: hh.y },
-          moved: false
-        })
+        beginHead(hh, w)
         return
       }
       const selRoom =
@@ -873,7 +952,7 @@ export const FireLevelCanvas: React.FC<{
       const it = findItem(p)
       if (it && it.kind === 'fe') {
         selectItem(it)
-        setItemDrag({ item: it, pt: w, moved: false })
+        beginItem(it, w)
         return
       }
       const id = addExtinguisher(levelId, w)
@@ -899,17 +978,34 @@ export const FireLevelCanvas: React.FC<{
 
     // select tool
     if (canEdit && nearRiser(p) && riserPt) {
-      setRiserDrag({ pt: { x: riserPt.x, y: riserPt.y }, moved: false })
+      move.begin({ kind: 'riser' }, w, riserPt)
       return
     }
     if (canEdit) {
       const it = findItem(p)
       if (it) {
         selectItem(it)
-        setItemDrag({ item: it, pt: w, moved: false })
+        beginItem(it, w)
         return
       }
     }
+    if (canEdit) {
+      const hh = findHead(p)
+      if (hh) {
+        select({ kind: 'room', levelId, id: hh.roomId })
+        setSelectedHead({ roomId: hh.roomId, headId: hh.headId })
+        beginHead(hh, w)
+        return
+      }
+    }
+    if (canPlace && manualFdc) {
+      const s = toScreen(manualFdc.x, manualFdc.y)
+      if (Math.hypot(s.x - p.x, s.y - p.y) <= SNAP_PX + 3) {
+        move.begin({ kind: 'fdc' }, w, manualFdc)
+        return
+      }
+    }
+    setSelectedHead(null)
     if (canEdit && selectedPoly) {
       const verts = selectedPoly.poly
       for (let i = 0; i + 1 < verts.length; i += 2) {
@@ -929,31 +1025,21 @@ export const FireLevelCanvas: React.FC<{
     const hit = hitTest(w)
     if (hit) select({ kind: hit.kind, levelId, id: hit.id })
     else select({ kind: 'level', levelId })
+    // the pump room and the tank move as a whole
+    if (canPlace && hit?.kind === 'pumpRoomRect') move.begin({ kind: 'pumpRoom' }, w, ORIGIN)
+    if (canPlace && hit?.kind === 'tank') move.begin({ kind: 'tank' }, w, ORIGIN)
   }
 
   const onMouseMove = (e: React.MouseEvent): void => {
     const p = local(e)
     if (panRef.current) {
       const d = panRef.current
-      setView({ ...d.view, x: d.view.x + (p.x - d.sx), y: d.view.y + (p.y - d.sy) })
+      stageRef.current?.position({ x: p.x - d.sx, y: p.y - d.sy })
+      stageRef.current?.batchDraw()
       return
     }
     const w = toWorld(p.x, p.y)
-    const hd = headDragRef.current
-    if (hd) {
-      setHeadDrag({ ...hd, pt: w, moved: true })
-      return
-    }
-    const rd = riserDragRef.current
-    if (rd) {
-      setRiserDrag({ pt: w, moved: true })
-      return
-    }
-    const idg = itemDragRef.current
-    if (idg) {
-      setItemDrag({ ...idg, pt: w, moved: true })
-      return
-    }
+    if (move.move(w, SNAP_PX / viewRef.current.zoom, e.altKey)) return
     const dg = dragRef.current
     if (dg) {
       const others = otherPolys().filter((q) => q !== selectedPoly?.poly)
@@ -977,29 +1063,10 @@ export const FireLevelCanvas: React.FC<{
 
   const endPointer = (): void => {
     if (panRef.current) {
-      panRef.current = null
+      endPan()
       setPanning(false)
     }
-    const hd = headDragRef.current
-    if (hd) {
-      setHeadDrag(null)
-      if (hd.moved) moveHead(levelId, hd.roomId, hd.headId, hd.pt)
-    }
-    const idg = itemDragRef.current
-    if (idg) {
-      setItemDrag(null)
-      if (idg.moved) {
-        const it = idg.item
-        if (it.kind === 'cyl') setAgentCylinder(levelId, it.roomId, idg.pt)
-        else if (it.kind === 'noz') moveAgentNozzle(levelId, it.roomId, it.index, idg.pt)
-        else moveExtinguisher(levelId, it.id, idg.pt)
-      }
-    }
-    const rd = riserDragRef.current
-    if (rd) {
-      setRiserDrag(null)
-      if (rd.moved) setRiserPoint(levelId, rd.pt)
-    }
+    move.end()
     const dg = dragRef.current
     if (dg) {
       setDrag(null)
@@ -1027,14 +1094,25 @@ export const FireLevelCanvas: React.FC<{
       }
       return
     }
+    const arrow = ARROWS[e.key]
+    if (arrow && !(e.ctrlKey || e.metaKey)) {
+      const sel = selectedPart()
+      if (sel) {
+        e.preventDefault()
+        const d = (e.shiftKey ? 0.5 : 0.05) / mpu
+        setNote(move.nudge(sel.part, sel.at, { x: arrow[0] * d, y: arrow[1] * d }) ?? '')
+      }
+      return
+    }
     if (e.key === 'Escape') {
       setDraft([])
       setCalPts([])
       setRectPts([])
       setDrag(null)
-      setHeadDrag(null)
-      setRiserDrag(null)
-      setItemDrag(null)
+      if (move.state) {
+        move.cancel()
+        return
+      }
       if (tool === 'align') setAlignDraft(null)
       if (tool !== 'select') setTool('select')
       return
@@ -1256,7 +1334,7 @@ export const FireLevelCanvas: React.FC<{
                   : tool === 'sprinkler'
                     ? 'Select a sprinkler room, then click inside it to add a head; drag a head to move it; Delete removes the selected head. Drag the magenta riser handle inside a stair to place the floor valve.'
                     : tool === 'select'
-                      ? 'Click a room, stair, the pump room or the tank to select it; drag its vertices (or an agent cylinder / nozzle, or an extinguisher); Delete removes it. Wheel zooms, middle-mouse / Space drags.'
+                      ? 'Drag any part to move it: heads, the riser, extinguishers, cylinders, nozzles, the FDC, the pump room and the tank. The pipes follow. Arrow keys: 50 mm, with Shift 500 mm. Esc cancels, Ctrl+Z undoes. Drag the corners of a selected room or stair to change its shape.'
                       : 'Drag to pan, wheel to zoom.'
 
   return (
@@ -1318,7 +1396,7 @@ export const FireLevelCanvas: React.FC<{
         className="relative w-full h-[58vh] min-h-[360px] bg-[#0c0c0c] border border-neutral-800 rounded-2xl overflow-hidden outline-none focus:border-neutral-600"
       >
         {ready && (
-          <Stage width={size.width} height={size.height} listening={false}>
+          <Stage ref={stageRef} width={size.width} height={size.height} listening={false}>
             <Layer listening={false} x={view.x} y={view.y} scaleX={view.zoom} scaleY={-view.zoom}>
               <DrawingShapes
                 drawing={drawing}
@@ -1396,8 +1474,8 @@ export const FireLevelCanvas: React.FC<{
                   )
                 })}
               {agentHandles.map((a) => {
-                const dc = itemDrag?.item.kind === 'cyl' && itemDrag.item.roomId === a.roomId
-                const c = toScreen(dc ? itemDrag.pt.x : a.cyl.x, dc ? itemDrag.pt.y : a.cyl.y)
+                const dc = moving?.kind === 'cyl' && moving.roomId === a.roomId
+                const c = toScreen(a.cyl.x, a.cyl.y)
                 return (
                   <React.Fragment key={`ah-${a.roomId}`}>
                     <Circle
@@ -1411,8 +1489,11 @@ export const FireLevelCanvas: React.FC<{
                       listening={false}
                     />
                     {a.nozzles.map((n) => {
-                      const dn = itemDrag?.item.kind === 'noz' && itemDrag.item.nozzleId === n.id
-                      const q = toScreen(dn ? itemDrag.pt.x : n.x, dn ? itemDrag.pt.y : n.y)
+                      const dn =
+                        moving?.kind === 'noz' &&
+                        moving.roomId === a.roomId &&
+                        moving.index === n.index
+                      const q = toScreen(n.x, n.y)
                       return (
                         <Circle
                           key={n.id}
@@ -1431,10 +1512,10 @@ export const FireLevelCanvas: React.FC<{
                 )
               })}
               {feUnits.map((u) => {
-                const dg = itemDrag?.item.kind === 'fe' && itemDrag.item.id === u.id
+                const dg = moving?.kind === 'fe' && moving.id === u.id
                 const sel = selection.kind === 'extinguisher' && selection.id === u.id
                 if (!dg && !sel) return null
-                const q = toScreen(dg ? itemDrag.pt.x : u.x, dg ? itemDrag.pt.y : u.y)
+                const q = toScreen(u.x, u.y)
                 return (
                   <Circle
                     key={`fe-${u.id}`}
@@ -1461,9 +1542,8 @@ export const FireLevelCanvas: React.FC<{
                       .find((r) => r.id === selectedHead.roomId)
                       ?.sprinklers.find((h) => h.id === selectedHead.headId)
                   : undefined
-                const pos = headDrag ? headDrag.pt : sh
-                if (!pos) return null
-                const s = toScreen(pos.x, pos.y)
+                if (!sh) return null
+                const s = toScreen(sh.x, sh.y)
                 return (
                   <Circle
                     key="sel-head"
@@ -1472,7 +1552,7 @@ export const FireLevelCanvas: React.FC<{
                     radius={8}
                     stroke="#22d3ee"
                     strokeWidth={2}
-                    fill={headDrag ? '#fb923caa' : undefined}
+                    fill={moving?.kind === 'head' ? '#fb923caa' : undefined}
                     listening={false}
                   />
                 )
@@ -1505,10 +1585,37 @@ export const FireLevelCanvas: React.FC<{
                     </React.Fragment>
                   )
                 })()}
+              {move.state?.guides.x !== undefined && (
+                <Line
+                  points={[
+                    toScreen(move.state.guides.x, 0).x,
+                    0,
+                    toScreen(move.state.guides.x, 0).x,
+                    size.height
+                  ]}
+                  stroke="#22c55e"
+                  strokeWidth={1}
+                  dash={[6, 4]}
+                  listening={false}
+                />
+              )}
+              {move.state?.guides.y !== undefined && (
+                <Line
+                  points={[
+                    0,
+                    toScreen(0, move.state.guides.y).y,
+                    size.width,
+                    toScreen(0, move.state.guides.y).y
+                  ]}
+                  stroke="#22c55e"
+                  strokeWidth={1}
+                  dash={[6, 4]}
+                  listening={false}
+                />
+              )}
               {riserPt &&
                 (() => {
-                  const pt = riserDrag ? riserDrag.pt : riserPt
-                  const s = toScreen(pt.x, pt.y)
+                  const s = toScreen(riserPt.x, riserPt.y)
                   return (
                     <React.Fragment key="riser">
                       <Circle
@@ -1524,7 +1631,7 @@ export const FireLevelCanvas: React.FC<{
                         listening={false}
                         x={s.x + 10}
                         y={s.y - 6}
-                        text={riserPt.manual || riserDrag ? 'RISER (manual)' : 'RISER'}
+                        text={riserPt.manual ? 'RISER (manual)' : 'RISER'}
                         fontSize={10}
                         fill={RISER_COLOR}
                         shadowColor="#000"
@@ -1722,8 +1829,40 @@ export const FireLevelCanvas: React.FC<{
           </div>
         )}
       </div>
-      <div className="text-[10px] text-neutral-500 px-1" data-testid="canvas-hint">
-        {hint}
+      <div className="text-[11px] text-neutral-500 px-1" data-testid="canvas-hint">
+        <span className="inline-flex gap-1 mr-2 align-middle">
+          <button
+            type="button"
+            data-testid="fire-undo"
+            title="Undo (Ctrl+Z)"
+            disabled={!canUndo}
+            onClick={undo}
+            className="px-1.5 py-0.5 rounded border border-neutral-700 text-neutral-300 disabled:opacity-30"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            data-testid="fire-redo"
+            title="Redo (Ctrl+Y)"
+            disabled={!canRedo}
+            onClick={redo}
+            className="px-1.5 py-0.5 rounded border border-neutral-700 text-neutral-300 disabled:opacity-30"
+          >
+            Redo
+          </button>
+        </span>
+        {move.state ? (
+          <span className={move.state.problem ? 'text-amber-400' : 'text-neutral-300'}>
+            {headText(project, levelId, move.state.part)}
+            {move.state.problem ??
+              'Release to place. Esc cancels. Alt: no snap.'}
+          </span>
+        ) : note ? (
+          <span className="text-amber-400">{note}</span>
+        ) : (
+          hint
+        )}
       </div>
       {pendingRect && (
         <ConfirmDialog

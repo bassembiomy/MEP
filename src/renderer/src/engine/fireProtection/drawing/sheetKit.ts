@@ -5,6 +5,7 @@
 import { type DrawingBuilder, entitiesBBox } from './drawingBuilder';
 import type { SheetInfo, SymbolCategory, TextAlign, TextVAlign } from './drawingTypes';
 import { symbolDef } from './symbolLibrary';
+import { measureText } from './textMetrics';
 import type { FireDesignResult } from '../fpTypes';
 
 
@@ -17,9 +18,13 @@ export interface Box {
   y1: number;
 }
 
-export interface Ctx {
+export interface SheetCtx {
   b: DrawingBuilder;
   sheet: SheetInfo;
+}
+
+/** Sheet of the fire set: with the design it documents. */
+export interface Ctx extends SheetCtx {
   r: FireDesignResult;
 }
 
@@ -28,13 +33,13 @@ export const FRAME = { x0: 20, y0: 10, x1: 831, y1: 584 };
 export const TBLK = { x0: 651, y0: 10, x1: 831, y1: 70 };
 
 /** Paper → model conversion for one sheet. */
-export const PX = (c: Ctx, v: number): number => c.sheet.originX + v * c.sheet.scale;
-export const PY = (c: Ctx, v: number): number => c.sheet.originY + v * c.sheet.scale;
+export const PX = (c: SheetCtx, v: number): number => c.sheet.originX + v * c.sheet.scale;
+export const PY = (c: SheetCtx, v: number): number => c.sheet.originY + v * c.sheet.scale;
 
 /** Approximate text width, identical to the estimate used by the bounding-box tests. */
 /** Layout width estimate (upper-case CAD text renders ~0.8 h per character in the SVG preview). */
 export const CW = 0.78;
-export const textWidth = (h: number, s: string): number => h * CW * s.length;
+export const textWidth = measureText;
 
 export function textBox(x: number, y: number, h: number, s: string, align: TextAlign, vAlign: TextVAlign, rot = 0): Box {
   const w = textWidth(h, s);
@@ -55,13 +60,28 @@ export function textBox(x: number, y: number, h: number, s: string, align: TextA
 const contains = (a: Box, p: Pt): boolean => p[0] >= a.x0 && p[0] <= a.x1 && p[1] >= a.y0 && p[1] <= a.y1;
 const overlap = (a: Box, b: Box, pad = 0): boolean => a.x0 < b.x1 + pad && a.x1 > b.x0 - pad && a.y0 < b.y1 + pad && a.y1 > b.y0 - pad;
 
+/** Clip a line to a box (Liang-Barsky). */
+export function clipLine(p: Pt, q: Pt, b: Box): [Pt, Pt] | null {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = q[0] - p[0];
+  const dy = q[1] - p[1];
+  for (const [d, r] of [[-dx, p[0] - b.x0], [dx, b.x1 - p[0]], [-dy, p[1] - b.y0], [dy, b.y1 - p[1]]]) {
+    if (d === 0) {
+      if (r < 0) return null;
+    } else if (d < 0) t0 = Math.max(t0, r / d);
+    else t1 = Math.min(t1, r / d);
+  }
+  return t1 > t0 ? [[p[0] + t0 * dx, p[1] + t0 * dy], [p[0] + t1 * dx, p[1] + t1 * dy]] : null;
+}
+
 /** Collision registry: hard obstacles (equipment, text, tags) and soft ones (pipes, which leaders may cross). */
 export class Placer {
   readonly hard: Box[] = [];
   readonly soft: Box[] = [];
   readonly fallbacks: string[] = [];
   constructor(
-    private readonly c: Ctx,
+    private readonly c: SheetCtx,
     private bounds: Box
   ) {}
 
@@ -307,13 +327,17 @@ export function splitInterval(a: number, b: number, holes: [number, number][]): 
 }
 
 /** Greedy wrap into lines of at most `maxChars` characters. */
-export function wrapText(s: string, maxChars: number): string[] {
+export const wrapText = (s: string, maxChars: number): string[] => wrapWords(s, (t) => t.length <= maxChars);
+/** Lines not wider than `width` at text height th, and never longer than is comfortable to read (a DXF text holds 250 characters). */
+export const wrapToWidth = (s: string, width: number, th: number): string[] => wrapWords(s, (t) => t.length <= 160 && textWidth(th, t) <= width);
+
+function wrapWords(s: string, fits: (line: string) => boolean): string[] {
   const words = s.split(/\s+/);
   const out: string[] = [];
   let cur = '';
   for (const w of words) {
     if (!cur) cur = w;
-    else if ((cur + ' ' + w).length <= maxChars) cur += ' ' + w;
+    else if (fits(cur + ' ' + w)) cur += ' ' + w;
     else {
       out.push(cur);
       cur = w;
@@ -340,8 +364,8 @@ export function autoCols(rows: string[][], th: number, minCols: number[] = []): 
   const cols: number[] = [];
   for (let i = 0; i < n; i++) {
     let m = 0;
-    for (const r of rows) for (const ln of (r[i] ?? '').split('\n')) m = Math.max(m, ln.length);
-    cols.push(Math.max(minCols[i] ?? 0, m * CW * th + 3.2));
+    for (const r of rows) for (const ln of (r[i] ?? '').split('\n')) m = Math.max(m, textWidth(th, ln));
+    cols.push(Math.max(minCols[i] ?? 0, m + 3.2));
   }
   return cols;
 }
@@ -359,7 +383,7 @@ export function measureTable(cols: number[], rows: string[][], o: TableOpts = {}
  * Table at paper position (xP, yTopP) with multi-line cells. Returns the paper size.
  * Layer FP-TABL, text height `th` paper mm (≥ 2.0).
  */
-export function drawTable(c: Ctx, xP: number, yTopP: number, cols: number[], rows: string[][], o: TableOpts = {}): { w: number; h: number } {
+export function drawTable(c: SheetCtx, xP: number, yTopP: number, cols: number[], rows: string[][], o: TableOpts = {}): { w: number; h: number } {
   const { b, sheet } = c;
   const s = sheet.scale;
   const th = o.th ?? 2.5;
@@ -410,25 +434,61 @@ export function drawTable(c: Ctx, xP: number, yTopP: number, cols: number[], row
   return { w: totalW, h: totalH };
 }
 
-/** Longest line (characters) that keeps the symmetric text box inside the drawing frame for a given anchor. */
-export function maxCharsAt(xAnchor: number, th: number): number {
-  const left = Math.floor((xAnchor - (FRAME.x0 + 1.5)) / (0.6 * th));
-  const right = Math.floor(((FRAME.x1 - 1.5) - xAnchor) / (0.6 * th));
-  return Math.max(8, Math.min(left, right));
+export interface Tbl {
+  title: string;
+  cols: number[];
+  rows: string[][];
+  th: number;
+  align?: boolean[];
+}
+
+/** Does a block (paper mm, x left, top edge) stay in the frame and clear of the title block? */
+export const fitsSheet = (x: number, top: number, w: number, h: number): boolean =>
+  x + w <= FRAME.x1 - 2 && top - h >= 14 && (x + w <= TBLK.x0 - 3 || top - h >= TBLK.y1 + 3);
+
+/** Draws tables in shelves, tallest first; `nextPage` starts a continuation sheet. Returns the last sheet and the free height on it. */
+export function packTables<C extends SheetCtx>(c: C, tables: Tbl[], nextPage: () => C, top = 574): { page: C; y: number } {
+  const X0 = 28;
+  const TOP = 574;
+  const gap = 6;
+  let page = c;
+  let y = top;
+  let remaining = tables.map((t) => ({ t, m: measureTable(t.cols, t.rows, { title: t.title, th: t.th }) })).sort((p, q) => q.m.h - p.m.h);
+  while (remaining.length) {
+    let x = X0;
+    let shelfH = 0;
+    const put = (q: (typeof remaining)[number]): void => {
+      drawTable(page, x, y, q.t.cols, q.t.rows, { title: q.t.title, th: q.t.th, alignRight: q.t.align });
+      shelfH = Math.max(shelfH, q.m.h);
+      x += q.m.w + gap;
+      remaining = remaining.filter((o) => o !== q);
+    };
+    for (;;) {
+      const q = remaining.find((o) => fitsSheet(x, y, o.m.w, o.m.h));
+      if (!q) break;
+      put(q);
+    }
+    if (shelfH > 0) y -= shelfH + gap;
+    else if (y < TOP) {
+      page = nextPage();
+      y = TOP;
+    } else put(remaining[0]); // larger than a whole sheet
+  }
+  return { page, y };
 }
 
 /** Numbered, wrapped notes block (paper coordinates). Returns paper height. */
-export function drawNotes(c: Ctx, xP: number, yTopP: number, widthP: number, title: string, notes: string[], th = 2.5, startNo = 0): number {
+export function drawNotes(c: SheetCtx, xP: number, yTopP: number, widthP: number, title: string, notes: string[], th = 2.5, startNo = 0): number {
   const { b } = c;
-  const maxChars = Math.min(Math.floor((widthP - 8) / (CW * th)), maxCharsAt(xP + 7, th));
+  const wrap = (n: string): string[] => wrapToWidth(n, Math.min(widthP, FRAME.x1 - 1.5 - xP) - 8, th);
   const X = (v: number): number => PX(c, v);
   const Y = (v: number): number => PY(c, v);
   b.text('FP-ANNO', X(xP), Y(yTopP - th), th * 1.35, title, { vAlign: 'middle' });
-  b.line('FP-ANNO', X(xP), Y(yTopP - th * 2), X(xP + Math.min(widthP, title.length * th * 1.35 * CW + 6)), Y(yTopP - th * 2));
+  b.line('FP-ANNO', X(xP), Y(yTopP - th * 2), X(xP + Math.min(widthP, textWidth(th * 1.35, title) + 4)), Y(yTopP - th * 2));
   let y = yTopP - th * 3.2;
   const lh = th * 1.45;
   notes.forEach((n, i) => {
-    const lines = wrapText(n, maxChars);
+    const lines = wrap(n);
     b.text('FP-ANNO', X(xP), Y(y), th, `${startNo + i + 1}.`, { vAlign: 'middle' });
     lines.forEach((ln, li) => {
       b.text('FP-ANNO', X(xP + 7), Y(y - li * lh), th, ln, { vAlign: 'middle' });
@@ -438,51 +498,32 @@ export function drawNotes(c: Ctx, xP: number, yTopP: number, widthP: number, tit
   return yTopP - y;
 }
 
-/**
- * Sheet / view title with a sub-title and an underline. Both strings are placed as close to `xLeft` as the
- * symmetric text-box rule allows (centre-aligned so that the box stays inside the drawing frame).
- */
-export function sheetTitle(c: Ctx, xLeft: number, yP: number, title: string, sub: string): void {
+/** Sheet / view title with a sub-title and an underline, left aligned at xLeft. */
+export function sheetTitle(c: SheetCtx, xLeft: number, yP: number, title: string, sub: string): void {
   const { b } = c;
   const hT = 7;
   const hS = 3.5;
-  const centre = (str: string, h: number): number => {
-    const wAct = CW * h * str.length;
-    const wBox = 0.6 * h * str.length;
-    return Math.max(xLeft + wAct / 2, FRAME.x0 + 2 + wBox, 0);
-  };
-  const cT = centre(title, hT);
-  const cS = centre(sub, hS);
-  b.text('FP-ANNO', PX(c, cT), PY(c, yP), hT, title, { align: 'center', vAlign: 'middle' });
-  b.text('FP-ANNO', PX(c, cS), PY(c, yP - 9), hS, sub, { align: 'center', vAlign: 'middle' });
-  const x0 = Math.min(cT - (CW * hT * title.length) / 2, cS - (CW * hS * sub.length) / 2);
-  const x1 = Math.max(cT + (CW * hT * title.length) / 2, cS + (CW * hS * sub.length) / 2);
-  b.line('FP-ANNO', PX(c, x0), PY(c, yP - 4.5), PX(c, x1), PY(c, yP - 4.5));
+  const x = Math.max(xLeft, FRAME.x0 + 4);
+  b.text('FP-ANNO', PX(c, x), PY(c, yP), hT, title, { vAlign: 'middle' });
+  b.text('FP-ANNO', PX(c, x), PY(c, yP - 9), hS, sub, { vAlign: 'middle' });
+  b.line('FP-ANNO', PX(c, x), PY(c, yP - 5), PX(c, x + Math.max(textWidth(hT, title), textWidth(hS, sub))), PY(c, yP - 5));
 }
 
 /** Predicted height of drawNotes (paper mm). */
 export function notesHeight(xP: number, widthP: number, notes: string[], th = 2.5): number {
-  const maxChars = Math.min(Math.floor((widthP - 8) / (CW * th)), maxCharsAt(xP + 7, th));
+  const wrap = (n: string): string[] => wrapToWidth(n, Math.min(widthP, FRAME.x1 - 1.5 - xP) - 8, th);
   const lh = th * 1.45;
   let y = th * 3.2;
-  for (const n of notes) y += wrapText(n, maxChars).length * lh + 0.6 * th;
+  for (const n of notes) y += wrap(n).length * lh + 0.6 * th;
   return y;
 }
 
-/** Smallest table x (paper mm) at which every left-aligned cell keeps its symmetric text box inside the frame. */
-export function tableMinX(cols: number[], rows: string[][], th: number): number {
-  let xMin = FRAME.x0 + 1.5;
-  let off = 0;
-  cols.forEach((w, ci) => {
-    for (const r of rows) {
-      for (const ln of (r[ci] ?? '').split('\n')) {
-        // left-aligned anchor = x0 + off + 1.4
-        xMin = Math.max(xMin, FRAME.x0 + 1.5 + 0.6 * th * ln.length - off - 1.4);
-      }
-    }
-    off += w;
-  });
-  return xMin;
+/** Scale at which a block fits a legend cell: true sheet size, or smaller for large equipment symbols. */
+export function legendScale(block: string, sheetScale: number, maxW = 18, maxH = 9): number {
+  const bb = entitiesBBox([{ kind: 'insert', layer: 'FP-ANNO', block, x: 0, y: 0, rotationDeg: 0, scale: 1, attrs: {} }]);
+  // HVAC and plumbing blocks are drawn about 1 mm wide and inserted at their real width: in a legend they fill the box
+  if (/^[MP]-/.test(block)) return sheetScale * 0.75 * Math.min(maxW / (bb.maxX - bb.minX), maxH / (bb.maxY - bb.minY));
+  return sheetScale * Math.min(1, maxW / Math.max(bb.maxX - bb.minX, 1e-6), maxH / Math.max(bb.maxY - bb.minY, 1e-6));
 }
 
 const LEGEND_ORDER: SymbolCategory[] = ['head', 'valve', 'device', 'fitting', 'equipment'];
@@ -490,7 +531,7 @@ const LEGEND_ORDER: SymbolCategory[] = ['head', 'valve', 'device', 'fitting', 'e
 const LEGEND_ALWAYS = ['FP-FIT-RED-ECC', 'FP-FIT-RED-CON'];
 
 /** Non-annotation library blocks inserted on a sheet so far, in legend order (category, then name). */
-export function sheetBlocks(c: Ctx): string[] {
+export function sheetBlocks(c: SheetCtx): string[] {
   const sh = c.sheet;
   const x1 = sh.originX + sh.paperWidthMm * sh.scale;
   const y1 = sh.originY + sh.paperHeightMm * sh.scale;
@@ -540,7 +581,7 @@ const PUMP_LEGEND_LINES: [string, string][] = [
  * Symbol legend in a framed box: the library blocks the sheet itself uses (drawn as inserts, label from the library),
  * then its line types. Call it after the sheet's symbols are drawn. Returns paper size.
  */
-export function drawSymbolLegend(c: Ctx, xP: number, yTopP: number, colW = 100, o: LegendOpts = {}): { w: number; h: number } {
+export function drawSymbolLegend(c: SheetCtx, xP: number, yTopP: number, colW = 100, o: LegendOpts = {}): { w: number; h: number } {
   const { b, sheet } = c;
   const s = sheet.scale;
   const X = (v: number): number => PX(c, v);
@@ -551,7 +592,13 @@ export function drawSymbolLegend(c: Ctx, xP: number, yTopP: number, colW = 100, 
   const maxChars = Math.max(12, Math.floor((colW - 22) / (CW * th)));
   type Row = { label: string[]; draw: (x: number, y: number) => void };
   const all: Row[] = [];
-  for (const blk of blocks) all.push({ label: legendLabel(blk, maxChars), draw: (x, y) => b.insert(blk, x, y, 0, { TAG: '', SIZE: '', MODEL: '', REMARKS: '' }, s) });
+  for (const blk of blocks) all.push({ label: legendLabel(blk, maxChars), draw: (x, y) => {
+    // centred on its row whatever its insertion point
+    const attrs = { TAG: '', SIZE: '', MODEL: '', REMARKS: '' };
+    const scale = legendScale(blk, s, 18, 7.5);
+    const bb = entitiesBBox([{ kind: 'insert', layer: 'FP-VALV', block: blk, x: 0, y: 0, rotationDeg: 0, scale, attrs }]);
+    b.insert(blk, x - (bb.minX + bb.maxX) / 2, y - (bb.minY + bb.maxY) / 2, 0, attrs, scale);
+  } });
   for (const x of o.extra ?? []) all.push({ label: wrapText(x.label, maxChars), draw: x.draw });
   for (const [layer, label] of lines) {
     all.push({

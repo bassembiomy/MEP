@@ -1,11 +1,11 @@
 /**
  * Routed floor tree (sub-project 7, spec §3): FV (in the stair) → feed → cross mains in the corridors → branch lines
- * (rows of heads) → drops, sized from the NFPA 13-2019 pipe schedule (§28.5; see pipeSchedule.ts). Pure; does not
+ * (rows of heads) → drops, sized from the NFPA 13-2019 pipe schedule (§27.5; see pipeSchedule.ts). Pure; does not
  * mutate its inputs. Computed in metres internally; output in drawing units.
  *
  * Rows of heads are laid per room (rows run toward the nearest corridor, or toward the floor valve when the level has
  * none). The rows are connected in order of distance from FV: each row's tee point (the head end nearest the tree, or
- * the gap between the middle heads when more than 8 heads would hang on one side, NFPA 13 §28.5) is routed with the
+ * the gap between the middle heads when more than 8 heads would hang on one side, NFPA 13 §27.5) is routed with the
  * orthogonal router (routing/orthoRouter.ts) to the tree built so far. The path becomes pipe with a junction node at
  * every bend (elbow-90) and at the tie-in (tee-branch). Rows the router cannot reach stay out of the network and are
  * reported by the check floor-route. Rooms that are themselves a hard obstacle (electrical, shaft, lift) are not piped

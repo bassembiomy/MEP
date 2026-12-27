@@ -1,7 +1,7 @@
 /**
  * Node-by-node floor calculation with junction balancing, governing remote area and auto-sizing.
- * NFPA 13-2019 §28.2 (hydraulic calculation, Hazen-Williams §28.2.2.1, balancing §28.2.4.2),
- * §19.3.3 (density / area), §8.3.2 / §28.2.4.8 (7 psi minimum head pressure from the listed minimum).
+ * NFPA 13-2019 §27.2 (hydraulic calculation, Hazen-Williams §27.2.2.1, balancing §27.2.4.2),
+ * §19.3.3 (density / area), §8.3.2 / §27.2.4.8 (7 psi minimum head pressure from the listed minimum).
  * Pure: autoSize works on a deep copy and never mutates its input.
  */
 import type { HydraulicNodeRow } from '../fpTypes';

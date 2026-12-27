@@ -656,6 +656,14 @@ export function addStairArea(p: P, levelId: Id, spec: { polygon: number[]; tag?:
   return { project: mapLevel(p, levelId, (x) => ({ ...x, stairAreas: [...x.stairAreas, stair] })), id: stair.id };
 }
 
+/** Rooms and stairs read from the drawing. */
+export function addFoundRooms(p: P, levelId: Id, rooms: readonly { polygon: number[]; name: string; roomTypeId?: string }[], stairs: readonly number[][]): P {
+  let q = p;
+  for (const r of rooms) q = addRoom(q, levelId, r).project;
+  for (const polygon of stairs) q = addStairArea(q, levelId, { polygon }).project;
+  return q;
+}
+
 export function updateStairArea(p: P, levelId: Id, stairId: Id, patch: Partial<Pick<StairArea, 'tag' | 'polygon' | 'servesRoof'>>): P {
   const l = guardEdit(p, levelId);
   if (!l.stairAreas.some((s) => s.id === stairId)) throw new FireProjectError(`Unknown stair area "${stairId}" on level "${l.name}".`);

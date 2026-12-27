@@ -1,7 +1,8 @@
+import { outsideDiameterMm } from '../standards/pipeData';
 /**
  * Level-canvas overlay of the sprinkler layout and the generated floor piping (sub-project 3), in drawing units.
  * Heads of every sprinkler room are always drawn; the pipes, floor valve, remote area and size tags only while
- * the owner level holds fresh piping. NFPA 13-2019 §10.2 (heads), §28.2 (hydraulic calculation).
+ * the owner level holds fresh piping. NFPA 13-2019 §10.2 (heads), §27.2 (hydraulic calculation).
  */
 import { resolveLevel } from '../project/fireProjectModel';
 import type { FireProject, Id, OverlayPrimitive, SprinklerSystemKind } from '../project/fireProjectTypes';
@@ -90,7 +91,7 @@ export function floorPipingOverlay(p: FireProject, levelId: Id): OverlayPrimitiv
       if (!a || !b) continue;
       const main = seg.role === 'feed' || seg.role === 'cross-main';
       const layer = main ? 'FP-PIPE-MAIN' : 'FP-PIPE-BRANCH';
-      out.push({ kind: 'line', levelId, layer, points: [b.x, b.y, a.x, a.y] });
+      out.push({ kind: 'line', levelId, layer, points: [a.x, a.y, b.x, b.y], odMm: outsideDiameterMm(seg.nominalIn) });
       if (Math.hypot(a.x - b.x, a.y - b.y) * mpu >= MIN_TAG_RUN_M) {
         out.push({
           kind: 'text',

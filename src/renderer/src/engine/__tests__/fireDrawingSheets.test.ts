@@ -2,6 +2,7 @@
  * Acceptance tests — 5-sheet fire pump room / tank drawing set (FP-101 … FP-105).
  * Verifies sheet framing, containment, layer usage, mandatory annotations and DXF export.
  */
+import { dimensionText } from '../fireProtection/drawing/explode';
 import { designFireProtectionSystem } from '../fireProtection/fireProtectionEngine';
 import { DEFAULT_FIRE_INPUT } from '../fireProtection/defaults';
 import { generateFireDrawings } from '../fireProtection/drawing/sheets';
@@ -20,11 +21,7 @@ function entityPoints(e: DrawEntity): [number, number][] {
     case 'line': return [[e.x1, e.y1], [e.x2, e.y2]];
     case 'polyline': case 'solid': return e.points;
     case 'circle': case 'arc': return [[e.cx - e.r, e.cy - e.r], [e.cx + e.r, e.cy + e.r]];
-    case 'text': {
-      const w = e.height * 0.6 * e.text.length;
-      return [[e.x - w, e.y - e.height], [e.x + w, e.y + e.height]];
-    }
-    case 'insert': {
+    case 'text': case 'insert': case 'dimension': case 'hatch': {
       const bb = entitiesBBox([e]);
       return [[bb.minX, bb.minY], [bb.maxX, bb.maxY]];
     }
@@ -100,7 +97,7 @@ const drawing = generateFireDrawings(result);
   for (const s of drawing.sheets) assert(texts.includes(s.number), `title block number ${s.number}`);
   assert(texts.some((t) => t === 'NTS'), 'schematic marked NTS');
   // Dimensions carry the designed numbers
-  const dims = drawing.entities.filter((e) => e.kind === 'text' && e.layer === 'FP-DIMS').map((e) => (e.kind === 'text' ? e.text : ''));
+  const dims = drawing.entities.flatMap((e) => (e.kind === 'dimension' ? [dimensionText(e)] : []));
   assert(dims.includes(String(result.room.lengthMm)), `room internal length ${result.room.lengthMm} dimensioned`);
   assert(dims.includes(String(result.room.widthMm)), `room internal width ${result.room.widthMm} dimensioned`);
   assert(dims.includes(String(Math.round(result.tank.internalWidthM * 1000))), 'tank internal width dimensioned');

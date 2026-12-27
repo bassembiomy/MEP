@@ -710,11 +710,11 @@ export function generateSelectionAlgorithmTrace(
   });
 
   // STEP 5: Aerodynamic Duct Sizing & Critical Path ESP
-  const espReq = criticalPath?.espRequiredInWg || (equip.capabilities.supportsDuctNetwork ? 0.32 : 0.0);
-  const totalDuctLoss = criticalPath?.totalSupplyDeltaPInWg || 0.18;
-  const diffuserLoss = criticalPath?.diffuserDeltaPInWg || 0.04;
-  const accessoriesLoss = criticalPath?.accessoriesDeltaPInWg || 0.06;
-  const step5Passed = equip.capabilities.supportsDuctNetwork ? (equip.maxRatedEspInWg >= espReq) : true;
+  const espReq = criticalPath?.espRequiredInWg ?? 0;
+  const totalDuctLoss = criticalPath?.totalSupplyDeltaPInWg ?? 0;
+  const diffuserLoss = criticalPath?.diffuserDeltaPInWg ?? 0;
+  const accessoriesLoss = criticalPath?.accessoriesDeltaPInWg ?? 0;
+  const step5Passed = equip.capabilities.supportsDuctNetwork ? espReq > 0 && equip.maxRatedEspInWg >= espReq : true;
   steps.push({
     stepNumber: 5,
     stepName: 'Aerodynamic Duct Friction & Critical Path ESP Summation',

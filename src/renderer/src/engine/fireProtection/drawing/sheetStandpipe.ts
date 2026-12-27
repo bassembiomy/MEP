@@ -6,6 +6,7 @@
  * (combined systems), drain riser, automatic air release, roof outlet, cross connection, supply main
  * to the pump room and the fire department connection.
  */
+import { debugOn } from './debug';
 import type { FloorLevel, StandpipeOutlet, StandpipeRiserDesign } from '../fpTypes';
 import { formatPipeSize } from '../standards/pipeData';
 import { ballValve, checkValve, gateValve, gateValveTS, hoseValve } from './symbols';
@@ -410,7 +411,7 @@ export function drawStandpipeRiserSheet(c: Ctx): void {
   P.addHard({ x0: X(BL + 4), y0: Zr(roofF.elevationM + 0.6) - 1 * S, x1: X(BL + 4) + textWidth(2 * S, 'ROOF'), y1: Zr(roofF.elevationM + 0.6) + 1 * S });
 
   tagJobs.forEach((j) => j());
-  if (process.env.FIRE_DEBUG && P.fallbacks.length) console.warn('FP-106 tag fallbacks:', P.fallbacks);
+  if (debugOn() && P.fallbacks.length) console.warn('FP-106 tag fallbacks:', P.fallbacks);
 
   // ───────────────────────── title, data table, legend, notes ─────────────────────────
   sheetTitle(c, 30, 568, 'STANDPIPE RISER DIAGRAM - ELEVATION', `VERTICAL SCALE 1:${S} (TRUE FLOOR LEVELS) - HORIZONTAL SCHEMATIC`);

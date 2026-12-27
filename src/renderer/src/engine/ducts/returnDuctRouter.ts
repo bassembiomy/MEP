@@ -10,14 +10,20 @@ export function routeReturnDucts(
   const eqPos = zone.equipmentPosition;
   const returnCfm = zone.returnCfm || Math.round(zone.supplyCfm * 0.88);
 
-  // In ceiling plenum / ducted return systems, route orthogonal return connection stub
+  // Return air comes through the ceiling void. The unit has a 3 ft return collar at right angles to the supply side,
+  // on the side of the return grilles, so that it never lies on the supply duct.
+  const alongX = eqPos.wallSide === 'north' || eqPos.wallSide === 'south';
+  const k = alongX ? 'x' : 'y';
+  const mean = returnTerminals.length ? returnTerminals.reduce((a, t) => a + t.position[k], 0) / returnTerminals.length : eqPos[k] - 1;
+  const off = mean > eqPos[k] ? 3 : -3;
+  const start = { x: eqPos.x + (alongX ? off : 0), y: eqPos.y + (alongX ? 0 : off) };
   ducts.push({
     id: `RDS-${zone.unitTag}-1`,
     unitId: zone.id,
     designControlMode: 'ai',
     systemType: 'return',
     role: 'main-trunk',
-    startPoint: { x: parseFloat((eqPos.x - 3).toFixed(2)), y: parseFloat(eqPos.y.toFixed(2)) },
+    startPoint: { x: parseFloat(start.x.toFixed(2)), y: parseFloat(start.y.toFixed(2)) },
     endPoint: { x: parseFloat(eqPos.x.toFixed(2)), y: parseFloat(eqPos.y.toFixed(2)) },
     airflowCfm: returnCfm,
     shape: 'rectangular',

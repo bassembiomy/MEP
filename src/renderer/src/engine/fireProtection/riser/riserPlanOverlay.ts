@@ -34,8 +34,8 @@ function centroid(poly: number[]): { x: number; y: number } {
 export function standpipeAnchor(owner: Level, st: StairArea): { x: number; y: number } {
   const fp = owner.generated.floorPiping && !owner.generated.stale ? owner.generated.floorPiping : null;
   const mpu = owner.drawing?.metresPerUnit ?? 0.001;
-  if (fp && fp.riser.stairId === st.id) return { x: fp.riser.x + POINT_OFFSET_M / mpu, y: fp.riser.y };
-  return centroid(st.polygon);
+  const at = fp && fp.riser.stairId === st.id ? { x: fp.riser.x + POINT_OFFSET_M / mpu, y: fp.riser.y } : centroid(st.polygon);
+  return st.pipeShift ? { x: at.x + st.pipeShift.x / mpu, y: at.y + st.pipeShift.y / mpu } : at;
 }
 
 export function riserPlanOverlay(p: FireProject, levelId: Id): OverlayPrimitive[] {

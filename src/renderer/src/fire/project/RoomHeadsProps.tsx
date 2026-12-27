@@ -77,11 +77,11 @@ export const RoomHeadsProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
       className="border-t border-neutral-850 pt-3 flex flex-col gap-3"
       data-testid="props-room-heads"
     >
-      <div className="text-[10px] font-bold text-neutral-500 uppercase">Sprinkler heads</div>
+      <div className="text-[11px] font-semibold text-neutral-500">Sprinkler heads</div>
       {room.headsStale && (
         <div
           data-testid="heads-stale-banner"
-          className="flex items-start gap-1.5 text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1"
+          className="flex items-start gap-1.5 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1"
         >
           <AlertTriangle size={11} className="shrink-0 mt-0.5" /> The room or its rules changed
           while it had manual heads. Regenerate the heads to apply them.
@@ -89,7 +89,7 @@ export const RoomHeadsProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
       )}
       <div className="text-[11px] text-neutral-400">
         Heads:{' '}
-        <strong className="font-mono text-neutral-200" data-testid="prop-head-count">
+        <strong className=" text-neutral-200" data-testid="prop-head-count">
           {room.sprinklers.length}
         </strong>
         {manual > 0 && <span className="text-neutral-500"> ({manual} manual)</span>}
@@ -167,7 +167,7 @@ export const RoomHeadsProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
           />
         </Field>
       </div>
-      <div className="text-[10px] text-neutral-500">
+      <div className="text-[11px] text-neutral-500">
         Coverage and spacing can only be lowered below the NFPA 13-2019 §10.2.4 maximum.
       </div>
       <button
@@ -180,7 +180,7 @@ export const RoomHeadsProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
         <RefreshCw size={12} /> Regenerate heads
       </button>
       <div className="flex flex-col gap-1" data-testid="head-violations">
-        <div className="text-[10px] font-bold text-neutral-500 uppercase">
+        <div className="text-[11px] font-semibold text-neutral-500">
           Head checks ({violations.length})
         </div>
         {violations.length === 0 ? (
@@ -190,11 +190,11 @@ export const RoomHeadsProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
             <div
               key={`${v.code}-${i}`}
               data-testid={`head-violation-${v.code}`}
-              className="text-[10px] text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-2 py-1"
+              className="text-[11px] text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-2 py-1"
             >
-              <div className="font-bold font-mono">{v.code}</div>
+              <div className="font-semibold">{v.code}</div>
               <div>{v.detail}</div>
-              <div className="text-orange-400/80 font-mono">{v.reference}</div>
+              <div className="text-orange-400/80">{v.reference}</div>
             </div>
           ))
         )}

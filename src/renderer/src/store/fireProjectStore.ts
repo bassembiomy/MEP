@@ -6,6 +6,7 @@ import { create } from 'zustand'
 import type { DxfEntity, DxfLayerInfo } from './projectStore'
 import { useFireProtectionStore } from './fireProtectionStore'
 import type { FireDesignInput } from '../engine/fireProtection/fpTypes'
+import type { ServicePricing } from '../engine/pricing/servicePricing'
 import type {
   BuildingInfo,
   DrawingAlignment,
@@ -136,6 +137,13 @@ interface FireProjectState {
   setEquipmentOverride: (tag: string, o: EquipmentOverride | null) => void
   resetEquipmentOverrides: () => void
   undoOverride: () => void
+  /** Earlier and later projects (every edit of the tree or a drawing). */
+  past: FireProject[]
+  future: FireProject[]
+  undo: () => void
+  redo: () => void
+  /** Stores a project made by a drag on the canvas. */
+  commitProject: (project: FireProject) => void
   /** Rotate the selected equipment 90 degrees about its centre. */
   rotatePrSelected: () => void
   /** Drop the override of the selected equipment. */
@@ -152,6 +160,8 @@ interface FireProjectState {
 
   newProject: () => void
   updateInfo: (patch: Partial<FireProject['info']>) => void
+  /** Prices do not change the design and are not part of the undo history. */
+  setPricing: (pricing: ServicePricing) => void
   updateBuilding: (patch: Partial<BuildingInfo>) => void
 
   addLevel: (spec: {
@@ -166,6 +176,8 @@ interface FireProjectState {
   removeFromTypical: (levelId: Id) => void
 
   importDrawing: (levelId: Id, file: File) => Promise<void>
+  /** Plan taken from another discipline, mm, y up. */
+  setPlan: (levelId: Id, plan: { fileName: string; entities: DxfEntity[]; blocks?: DxfEntity[]; sure: boolean }) => void
   calibrate: (
     levelId: Id,
     a: { x: number; y: number },
@@ -178,6 +190,8 @@ interface FireProjectState {
     levelId: Id,
     spec: { polygon: number[]; name?: string; roomTypeId?: string }
   ) => Id | null
+  /** Rooms and stairs read from the drawing, in one step. */
+  addFoundRooms: (levelId: Id, rooms: { polygon: number[]; name: string; roomTypeId?: string }[], stairs: number[][]) => void
   updateRoom: (levelId: Id, roomId: Id, patch: M.RoomPatch) => void
   removeRoom: (levelId: Id, roomId: Id) => void
   addStairArea: (
@@ -237,6 +251,8 @@ interface FireProjectState {
 
   saveProject: (saveAs?: boolean) => Promise<void>
   openProject: () => Promise<void>
+  /** Open the text of a project file. Throws when it cannot be read. */
+  loadJson: (json: string, path: string | null) => void
 }
 
 function errMsg(e: unknown): string {
@@ -316,11 +332,35 @@ import.meta.hot?.dispose(() => {
 })
 
 export const useFireProjectStore = create<FireProjectState>((set, get) => {
+  const remember = (
+    before: FireProject,
+    next: FireProject
+  ): Partial<Pick<FireProjectState, 'past' | 'future'>> =>
+    next === before ? {} : { past: [...get().past, before].slice(-60), future: [] }
+  /** Go to an earlier or later project; the project form and the engine settings are not part of the history. */
+  const travel = (from: 'past' | 'future', to: 'past' | 'future'): void => {
+    const s = get()
+    const target = s[from][s[from].length - 1]
+    if (!target) return
+    const cur = s.project
+    const project = { ...target, info: cur.info, building: cur.building, settings: cur.settings, pricing: cur.pricing }
+    const movedBack = target.pumpRoom.overrides !== cur.pumpRoom.overrides
+    set({
+      project,
+      [from]: s[from].slice(0, -1),
+      [to]: [...s[to], cur],
+      overrideHistory: movedBack ? s.overrideHistory.slice(0, -1) : s.overrideHistory,
+      dirty: true,
+      lastError: null
+    } as Partial<FireProjectState>)
+    syncResolver(project)
+  }
   /** Run a model operation; on success commit the new project, on failure show the error. */
   const apply = (fn: (p: FireProject) => FireProject): boolean => {
     try {
-      const next = fn(get().project)
-      set({ project: next, dirty: true, lastError: null })
+      const before = get().project
+      const next = fn(before)
+      set({ project: next, dirty: true, lastError: null, ...remember(before, next) })
       syncResolver(next)
       return true
     } catch (e) {
@@ -349,8 +389,9 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
   /** Same, for operations that also return an id. */
   const applyWithId = (fn: (p: FireProject) => { project: FireProject; id: Id }): Id | null => {
     try {
-      const r = fn(get().project)
-      set({ project: r.project, dirty: true, lastError: null })
+      const before = get().project
+      const r = fn(before)
+      set({ project: r.project, dirty: true, lastError: null, ...remember(before, r.project) })
       syncResolver(r.project)
       return r.id
     } catch (e) {
@@ -371,6 +412,8 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
     prLevelChoice: null,
     alignDraft: null,
     overrideHistory: [],
+    past: [],
+    future: [],
     pumpFocus: null,
     levelFocus: null,
 
@@ -443,6 +486,11 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       if (apply((p) => M.resetEquipmentOverrides(p)))
         set((s) => ({ overrideHistory: [...s.overrideHistory, before].slice(-100) }))
     },
+    undo: () => travel('past', 'future'),
+    redo: () => travel('future', 'past'),
+    commitProject: (project) => {
+      apply(() => project)
+    },
     undoOverride: () => {
       const hist = get().overrideHistory
       if (hist.length === 0) return
@@ -495,12 +543,15 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
         prSelected: null,
         prLevelChoice: null,
         alignDraft: null,
-        overrideHistory: []
+        overrideHistory: [],
+        past: [],
+        future: []
       })
       syncResolver(project)
       set({ dirty: false })
     },
 
+    setPricing: (pricing) => set({ project: { ...get().project, pricing }, dirty: true }),
     updateInfo: (patch) => {
       const project = get().project
       const next = { ...project, info: { ...project.info, ...patch } }
@@ -554,6 +605,7 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
             fileName: file.name,
             sourceFormat: isDwg ? 'dwg' : 'dxf',
             entities: parsed.entities,
+            blocks: parsed.blocks,
             layers: buildLayers(parsed.entities),
             insUnits: parsed.insUnits ?? null
           })
@@ -561,6 +613,12 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
       } catch (e) {
         set({ lastError: `Could not import the drawing: ${errMsg(e)}` })
       }
+    },
+    setPlan: (levelId, plan) => {
+      apply((p) => M.setDrawing(p, levelId, {
+        fileName: plan.fileName, sourceFormat: plan.fileName.toLowerCase().endsWith('.dwg') ? 'dwg' : 'dxf',
+        entities: plan.entities, blocks: plan.blocks, layers: buildLayers(plan.entities), insUnits: plan.sure ? 4 : null
+      }))
     },
     calibrate: (levelId, a, b, realLengthM) => {
       apply((p) => M.calibrateLevel(p, levelId, a, b, realLengthM))
@@ -580,6 +638,9 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
     removeRoom: (levelId, roomId) => {
       if (apply((p) => M.removeRoom(p, levelId, roomId)))
         set({ selection: { kind: 'level', levelId } })
+    },
+    addFoundRooms: (levelId, rooms, stairs) => {
+      apply((p) => M.addFoundRooms(p, levelId, rooms, stairs))
     },
     addStairArea: (levelId, spec) => {
       const id = applyWithId((p) => M.addStairArea(p, levelId, spec))
@@ -807,6 +868,33 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
         set({ lastError: `Could not save the project: ${errMsg(e)}` })
       }
     },
+    loadJson: (json, path) => {
+      // Files saved by an older app: rebuild generated data whose shape has changed
+      const project = upgradeGeneratedData(parseFireProjectFile(json))
+      const settings: FireDesignInput = {
+        ...project.settings,
+        projectName: project.info.name,
+        projectNumber: project.info.number,
+        designer: project.info.designer
+      }
+      set({
+        project,
+        selection: { kind: 'project' },
+        tool: 'select',
+        filePath: path,
+        lastError: null,
+        prTool: 'select',
+        prSelected: null,
+        prLevelChoice: null,
+        alignDraft: null,
+        overrideHistory: [],
+        past: [],
+        future: []
+      })
+      syncResolver(project)
+      useFireProtectionStore.getState().replaceProjectSettings(settings)
+      set({ dirty: false })
+    },
     openProject: async () => {
       try {
         const res = await openProjectFile()
@@ -815,29 +903,7 @@ export const useFireProjectStore = create<FireProjectState>((set, get) => {
             set({ lastError: `Could not open the project: ${res.error ?? 'unknown error'}` })
           return
         }
-        // Files saved by an older app: rebuild generated data whose shape has changed
-        const project = upgradeGeneratedData(parseFireProjectFile(res.json ?? ''))
-        const settings: FireDesignInput = {
-          ...project.settings,
-          projectName: project.info.name,
-          projectNumber: project.info.number,
-          designer: project.info.designer
-        }
-        set({
-          project,
-          selection: { kind: 'project' },
-          tool: 'select',
-          filePath: res.path ?? null,
-          lastError: null,
-          prTool: 'select',
-          prSelected: null,
-          prLevelChoice: null,
-          alignDraft: null,
-          overrideHistory: []
-        })
-        syncResolver(project)
-        useFireProtectionStore.getState().replaceProjectSettings(settings)
-        set({ dirty: false })
+        get().loadJson(res.json ?? '', res.path ?? null)
       } catch (e) {
         set({ lastError: errMsg(e) })
       }

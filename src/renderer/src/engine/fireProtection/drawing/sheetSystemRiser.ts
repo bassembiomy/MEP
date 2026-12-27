@@ -12,7 +12,7 @@ import type { SystemRiser } from '../riser/riserTypes';
 import { levelTag } from '../floor/valveTrim';
 import { zoneValveAssembly } from '../floor/zoneAssembly';
 import { fractionTag } from '../riser/systemRiser';
-import { type Ctx, FRAME, PX, PY, drawNotes, drawTable, notesHeight, sheetTitle } from './sheetKit';
+import { type Ctx, FRAME, PX, PY, drawNotes, autoCols, drawTable, notesHeight, sheetTitle } from './sheetKit';
 
 /** Everything the sheet needs: the fresh riser plus the project levels (name, FFL) bottom-up. */
 export interface SystemRiserSheetData {
@@ -295,7 +295,7 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
 
   // ── per-level table (top level first) ────────────────────────────────────────────────────────────
   const tth = L > 45 ? 1.7 : L > 30 ? 2.0 : 2.3;
-  const rows: string[][] = [['LEVEL', 'FFL M', 'ZONE', 'HOSE OUTLET STATIC PSI', 'FLOOR VALVE STATIC / DEMAND PSI', 'PRV']];
+  const rows: string[][] = [['LEVEL', 'FFL M', 'ZONE', 'HOSE OUTLET\nSTATIC PSI', 'FLOOR VALVE\nSTATIC / DEMAND PSI', 'PRV']];
   for (let i = L - 1; i >= 0; i--) {
     const l = levels[i];
     const zi = zoneOfLevel.get(l.id) ?? 0;
@@ -314,7 +314,7 @@ export function drawSystemRiserSheet(c: Ctx, data: SystemRiserSheetData): void {
       prv.length ? prv.join(', ') : '-'
     ]);
   }
-  const cols = [30, 14, 22, 26, 36, 22].map((w) => w * (tth / 2.3));
+  const cols = autoCols(rows, tth);
   const yTop = 574;
   const tbl = drawTable(c, TABLE_X, yTop, cols.map((w) => Math.max(w, 12)), rows, { title: 'PRESSURES PER LEVEL', th: tth });
 

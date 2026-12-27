@@ -65,7 +65,7 @@ export const RoomAgentProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
       className="border-t border-neutral-850 pt-3 flex flex-col gap-3"
       data-testid="prop-agent-section"
     >
-      <div className="text-[10px] font-bold text-neutral-500 uppercase">Agent design</div>
+      <div className="text-[11px] font-semibold text-neutral-500">Agent design</div>
       <label className="flex items-center gap-2 text-[11px] text-neutral-300">
         <input
           type="checkbox"
@@ -139,11 +139,11 @@ export const RoomAgentProps: React.FC<{ levelId: Id; roomId: Id; locked: boolean
         {design ? (
           <>
             Agent{' '}
-            <strong className="font-mono text-neutral-200">
+            <strong className=" text-neutral-200">
               {design.agentMassKg.toFixed(1)} kg
             </strong>
             , {design.cylinders.count} cylinder{design.cylinders.count === 1 ? '' : 's'}, design{' '}
-            <strong className="font-mono text-neutral-200">
+            <strong className=" text-neutral-200">
               {design.designConcentrationPct.toFixed(2)} %
             </strong>
           </>

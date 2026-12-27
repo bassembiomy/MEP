@@ -97,7 +97,7 @@ export function drawAgentPlansSheet(c: Ctx, designs: AgentRoomDesign[]): void {
         REMARKS: d.agent === 'fm200' ? 'FM-200 NOZZLE' : 'CO2 NOZZLE',
         TIER: g.tiers.join(','),
         ELEV: g.elevs.map((e) => e.toFixed(2)).join(' / ')
-      }, 0, 'FP-AGENT');
+      }, undefined, 'FP-AGENT');
     }
     // cylinder bank
     const cp = T(d.cylinderAt.x, d.cylinderAt.y);
@@ -106,7 +106,7 @@ export function drawAgentPlansSheet(c: Ctx, designs: AgentRoomDesign[]): void {
       AGENT: d.agent === 'fm200' ? 'FM-200' : 'CO2',
       SIZE: d.agent === 'fm200' ? `${d.cylinders.sizeL} L` : `${d.cylinders.fillKgEach} KG`,
       REMARKS: d.cylinders.label
-    }, 0, 'FP-AGENT');
+    }, undefined, 'FP-AGENT');
     // scale + summary + status
     const st = status(d);
     const sp = P(x0 + cw - 3, yTop - 5);

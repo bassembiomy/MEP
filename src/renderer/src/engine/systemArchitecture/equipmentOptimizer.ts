@@ -59,9 +59,9 @@ export function optimizeMultiUnitCandidates(input: OptimizationInput): Optimizat
   } = input;
 
   const candidates: MultiUnitCandidate[] = [];
-  const testUnitCounts = [1, 2, 3, 4];
-
-  for (const n of testUnitCounts) {
+  for (let n = 1; n <= 12; n++) {
+    // more than 4 units only when 4 cannot carry the load
+    if (n > 4 && candidates.some((c) => c.totalDeliveredCapacityBtu >= totalLoadBtu)) break;
     const targetCfmPerUnit = requiredCfm / n;
     const targetBtuPerUnit = totalLoadBtu / n;
 
@@ -111,8 +111,12 @@ export function optimizeMultiUnitCandidates(input: OptimizationInput): Optimizat
     // 8. Unit count penalty (0 to -15 pts for complexity/cost)
     const unitPenalty = (n - 1) * 3.5;
 
+    // Capacity comes first: outside 0.95 to 1.25 of the load no other quality can make up for it. An oversized unit
+    // short-cycles and does not dry the air; an undersized one does not hold the temperature.
+    const misfit = capRatio > 1.25 ? 25 + (capRatio - 1.25) * 40 : capRatio < 0.95 ? 25 + (0.95 - capRatio) * 200 : 0;
+
     const totalScore = parseFloat(
-      (capScore + distScore + acousticScore + espScore + ductScore + ceilingScore + redundancyScore - unitPenalty).toFixed(1)
+      (capScore + distScore + acousticScore + espScore + ductScore + ceilingScore + redundancyScore - unitPenalty - misfit).toFixed(1)
     );
 
     const rationale = `${n} × ${selection.model} (${selection.nominalTons} TR, ${selection.supplyCfm} CFM each) -> Total ${deliveredCfm} CFM, Score: ${totalScore}`;

@@ -3,6 +3,7 @@
  * Implements ASHRAE duct-design and noise-control guidance (ASHRAE Fundamentals & HVAC Applications).
  */
 
+import { equivalentDiameter, frictionRate as ductFriction } from './ducts/ductPressureCalculator';
 import {
   DuctLocationCategory,
   DuctSectionCategory,
@@ -167,7 +168,8 @@ export function sizeDuctAcoustically(
     shape = 'rectangular',
     fixedHeightIn = 10,
     maxAspectRatio = 3.5,
-    enhancedPerformance = false
+    enhancedPerformance = false,
+    frictionRateTarget = 0.1
   } = options;
 
   const allowableVelocity = calculateAllowableAcousticVelocity(
@@ -212,13 +214,13 @@ export function sizeDuctAcoustically(
     let actualVelocityFpm = Math.round(cfm / areaSqFt);
 
     // Verify velocity limit
-    while (actualVelocityFpm > allowableVelocity && diameterIn < 60) {
+    while ((actualVelocityFpm > allowableVelocity || ductFriction(cfm, diameterIn) > frictionRateTarget) && diameterIn < 60) {
       diameterIn += 2;
       areaSqFt = (Math.PI * Math.pow(diameterIn / 2, 2)) / 144;
       actualVelocityFpm = Math.round(cfm / areaSqFt);
     }
 
-    const frictionRate = Math.pow(0.63 / diameterIn, 5) * Math.pow(cfm, 1.85);
+    const frictionRate = ductFriction(cfm, diameterIn);
     const gaugeInfo = SMACNA_GAUGE_TABLE.find((g) => diameterIn <= g.maxDimension) || SMACNA_GAUGE_TABLE[SMACNA_GAUGE_TABLE.length - 1];
 
     return {
@@ -241,30 +243,24 @@ export function sizeDuctAcoustically(
 
   // 2. Rectangular duct sizing
   let H = fixedHeightIn;
-  // Calculate initial width in 2-inch increments
-  let W = Math.max(6, Math.ceil(reqAreaSqIn / H / 2) * 2);
-
-  // Adjust for aspect ratio limit
-  let ar = Math.max(W, H) / Math.min(W, H);
-  while (ar > maxAspectRatio && H < 36) {
+  // Width in 2-inch steps that meets both the acoustic velocity and the friction target
+  const widthFor = (h: number): number => {
+    let w = Math.max(6, Math.ceil(reqAreaSqIn / h / 2) * 2);
+    while (w < 200 && (Math.round((cfm * 144) / (w * h)) > allowableVelocity || ductFriction(cfm, equivalentDiameter(w, h)) > frictionRateTarget)) w += 2;
+    return w;
+  };
+  let W = widthFor(H);
+  while (Math.max(W, H) / Math.min(W, H) > maxAspectRatio && H < 36) {
     H += 2;
-    W = Math.max(6, Math.ceil(reqAreaSqIn / H / 2) * 2);
-    ar = Math.max(W, H) / Math.min(W, H);
+    W = widthFor(H);
   }
-
-  // Ensure actual velocity satisfies acoustic limit
-  let actualAreaSqFt = (W * H) / 144;
-  let actualVelocityFpm = Math.round(cfm / actualAreaSqFt);
-
-  while (actualVelocityFpm > allowableVelocity && W < 200) {
-    W += 2;
-    actualAreaSqFt = (W * H) / 144;
-    actualVelocityFpm = Math.round(cfm / actualAreaSqFt);
-  }
+  const ar = Math.max(W, H) / Math.min(W, H);
+  const actualAreaSqFt = (W * H) / 144;
+  const actualVelocityFpm = Math.round(cfm / actualAreaSqFt);
 
   // Back-calculate equivalent round diameter (Huebscher)
-  const De = 1.30 * Math.pow(W * H, 0.625) / Math.pow(W + H, 0.25);
-  const frictionRate = Math.pow(0.63 / De, 5) * Math.pow(cfm, 1.85);
+  const De = equivalentDiameter(W, H);
+  const frictionRate = ductFriction(cfm, De);
 
   const maxDim = Math.max(W, H);
   const gaugeInfo = SMACNA_GAUGE_TABLE.find((g) => maxDim <= g.maxDimension) || SMACNA_GAUGE_TABLE[SMACNA_GAUGE_TABLE.length - 1];
@@ -359,7 +355,7 @@ export function verifyDuctSectionAcoustics(
   // Step 9: Pressure loss calculation
   let de = shape === 'round' && diameterIn ? diameterIn : (1.30 * Math.pow(widthIn * heightIn, 0.625)) / Math.pow(widthIn + heightIn, 0.25);
   de = Math.max(4, de);
-  const frictionRate100Ft = Math.pow(0.63 / de, 5) * Math.pow(cfm, 1.85);
+  const frictionRate100Ft = ductFriction(cfm, de);
   // Estimate average section length 12 ft
   const estimatedDeltaP = (frictionRate100Ft * 12) / 100;
 

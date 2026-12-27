@@ -1,7 +1,7 @@
 import { EquipmentServiceZone } from '../zoning/zonePartitioner';
 import { CoordinatedAirTerminal } from './terminalPlacer';
 import { selectBestDiffuserFromCatalog } from './diffuserSelector';
-import { getPolygonScanlineSpan, clampPointInsidePolygon } from '../geometry';
+import { isPointInPolygon, getPolygonScanlineSpan, clampPointInsidePolygon } from '../geometry';
 
 function getPolygonBoundingBox(points: number[]) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -105,6 +105,36 @@ export function placeReturnGrillesForZone(
         deltaPInWg: 0.025,
         status: 'pass'
       });
+    }
+  }
+
+  return clearReturns(returns, supplyTerminals, zone.equipmentPosition, zone.serviceAreaPolygon);
+}
+
+/** A grille cannot sit where the unit hangs or on a supply diffuser: move it to the closest free place that is as far from the supply air. */
+export function clearReturns(returns: CoordinatedAirTerminal[], supplyTerminals: readonly CoordinatedAirTerminal[], unit: { x: number; y: number } | undefined, room: number[]): CoordinatedAirTerminal[] {
+  const CLEAR_FT = 3.5;
+  const REACH_FT = 14;
+  const SUPPLY_FT = 6;
+  {
+    const nearest = (p: { x: number; y: number }, list: readonly CoordinatedAirTerminal[]): number => Math.min(...list.map((t) => Math.hypot(t.position.x - p.x, t.position.y - p.y)), Infinity);
+    const onUnit = (p: { x: number; y: number }): boolean => !!unit && Math.abs(p.x - unit.x) < CLEAR_FT && Math.abs(p.y - unit.y) < CLEAR_FT;
+    const inRoom = (p: { x: number; y: number }): boolean => [-1, 1].every((a) => [-1, 1].every((b) => isPointInPolygon(p.x + a, p.y + b, room)));
+    for (const r of returns) {
+      const short = nearest(r.position, supplyTerminals) < 3;
+      if (!onUnit(r.position) && !short) continue;
+      const from = r.position;
+      const others = returns.filter((t) => t !== r);
+      const places: { x: number; y: number; air: number; move: number }[] = [];
+      for (let x = -REACH_FT; x <= REACH_FT; x += 0.5) {
+        for (let y = -REACH_FT; y <= REACH_FT; y += 0.5) {
+          const p = { x: from.x + x, y: from.y + y };
+          if (!onUnit(p) && inRoom(p) && nearest(p, others) >= 4) places.push({ ...p, air: nearest(p, supplyTerminals), move: Math.hypot(x, y) });
+        }
+      }
+      const air = Math.min(short ? SUPPLY_FT : nearest(from, supplyTerminals), Math.max(...places.map((p) => p.air)));
+      const best = places.filter((p) => p.air >= air).sort((p, q) => p.move - q.move)[0];
+      if (best) r.position = { x: parseFloat(best.x.toFixed(2)), y: parseFloat(best.y.toFixed(2)) };
     }
   }
 

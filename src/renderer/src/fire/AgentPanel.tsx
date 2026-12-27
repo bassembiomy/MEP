@@ -85,7 +85,7 @@ export const AgentPanel: React.FC = () => {
                 key="b"
                 type="button"
                 data-testid={`agent-toggle-${i}`}
-                className="text-[10px] font-bold text-orange-400 cursor-pointer"
+                className="text-[11px] font-semibold text-orange-400 cursor-pointer"
                 onClick={() => setOpen(open === i ? null : i)}
               >
                 {open === i ? 'Hide checks' : 'Checks'}
@@ -104,7 +104,7 @@ export const AgentPanel: React.FC = () => {
                 </div>
                 <div className="flex flex-col gap-0.5 min-w-0">
                   <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
-                  <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
+                  <div className="text-[11px] text-orange-400/80">{c.reference}</div>
                   <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
                 </div>
               </div>

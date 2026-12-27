@@ -12,7 +12,7 @@ import { assert, buildFixture } from './fireProjectFixture';
 
 const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
 const FT = 3.28084;
-/** Independent Hazen-Williams, psi/ft (NFPA 13 §28.2.2.1). */
+/** Independent Hazen-Williams, psi/ft (NFPA 13 §27.2.2.1). */
 const hw = (q: number, nominal: number, c = 120) => (4.52 * Math.pow(q, 1.85)) / (Math.pow(c, 1.85) * Math.pow(internalDiameterIn(nominal, 'sch40'), 4.87));
 
 const head = (id: string, elevM = 3, cov = 130, k = 5.6): PipeNode => ({ id, label: id, kind: 'head', x: 0, y: 0, elevM, roomId: 'R', k, hazard: 'light', coverageFt2: cov });

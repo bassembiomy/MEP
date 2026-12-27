@@ -30,11 +30,11 @@ export const RowTable: React.FC<{
   rows: { key: string; testId?: string; cells: React.ReactNode[] }[]
 }> = ({ head, rows }) => (
   <div className="overflow-x-auto">
-    <table className="w-full text-left text-[10px]">
+    <table className="w-full text-left text-[11px]">
       <thead>
-        <tr className="border-b border-neutral-800 text-neutral-500 uppercase text-[9px] tracking-wide">
+        <tr className="border-b border-neutral-800 text-neutral-500 text-[11px]">
           {head.map((h) => (
-            <th key={h} className="py-1.5 px-2 font-bold whitespace-nowrap">
+            <th key={h} className="py-1.5 px-2 font-semibold whitespace-nowrap">
               {h}
             </th>
           ))}
@@ -48,7 +48,7 @@ export const RowTable: React.FC<{
             className="border-b border-neutral-850 hover:bg-neutral-850/60"
           >
             {r.cells.map((c, j) => (
-              <td key={j} className="py-1.5 px-2 font-mono text-neutral-300 whitespace-nowrap">
+              <td key={j} className="py-1.5 px-2 text-neutral-300 whitespace-nowrap">
                 {c}
               </td>
             ))}
@@ -113,7 +113,7 @@ const RiserResult: React.FC<{ project: FireProject; riser: SystemRiser; stale: b
       <Card title="Pressure strategy">
         <div className="flex items-center gap-3">
           <span
-            className="px-3 py-1 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-bold text-neutral-100 font-mono"
+            className="px-3 py-1 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-semibold text-neutral-100"
             data-testid="syscheck-strategy"
           >
             {STRATEGY_LABEL[riser.strategy]} ({riser.strategy})
@@ -127,7 +127,7 @@ const RiserResult: React.FC<{ project: FireProject; riser: SystemRiser; stale: b
           {riser.steps.map((s) => (
             <div key={s.step} className="flex items-start gap-2 text-[11px] text-neutral-400">
               <span
-                className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold uppercase shrink-0 ${OUTCOME_CLS[s.outcome] ?? ''}`}
+                className={`px-2 py-0.5 rounded-lg border text-[11px] font-semibold shrink-0 ${OUTCOME_CLS[s.outcome] ?? ''}`}
               >
                 {s.outcome}
               </span>
@@ -237,7 +237,7 @@ const RiserResult: React.FC<{ project: FireProject; riser: SystemRiser; stale: b
               </div>
               <div className="flex flex-col gap-0.5 min-w-0">
                 <div className="text-xs font-semibold text-neutral-200">{c.title}</div>
-                <div className="text-[10px] text-orange-400/80 font-mono">{c.reference}</div>
+                <div className="text-[11px] text-orange-400/80">{c.reference}</div>
                 <div className="text-[11px] text-neutral-400 leading-relaxed">{c.detail}</div>
               </div>
             </div>

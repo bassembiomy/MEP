@@ -1,13 +1,15 @@
 import { StandardsProfile, getStandardsProfile } from './standards/designStandards';
 import { optimizeMultiUnitCandidates, MultiUnitCandidate } from './systemArchitecture/equipmentOptimizer';
 import { generateDesignDecisionLog } from './systemArchitecture/designDecisionLogger';
+import { clampPointInsidePolygon, isPointInPolygon } from './geometry';
 import { partitionRoomIntoServiceZones, EquipmentServiceZone } from './zoning/zonePartitioner';
 import { placeSupplyDiffusersForZone, CoordinatedAirTerminal } from './terminals/terminalPlacer';
-import { placeReturnGrillesForZone } from './terminals/returnPlacer';
+import { clearReturns, placeReturnGrillesForZone } from './terminals/returnPlacer';
 import { routeSteppedSupplyDucts, SteppedDuctSection } from './ducts/steppedDuctRouter';
 import { routeReturnDucts } from './ducts/returnDuctRouter';
 import { sizeDuctNetwork } from './ducts/aerodynamicDuctSizer';
 import { routeFreshAirDucts, OutdoorAirSystem } from './outdoorAir/freshAirRouter';
+import { calculateRoomOutdoorAir } from './outdoorAir/outdoorAirCalculator';
 import { executeMasterHvacValidation, MasterValidationReport } from './validation/hvacValidator';
 
 export interface AirDistributionDesignInput {
@@ -17,6 +19,9 @@ export interface AirDistributionDesignInput {
   sensibleLoadBtu: number;
   totalLoadBtu: number;
   requiredCfm: number;
+  /** Zone outdoor air intake Voz. Without it, it is calculated from the space category, people and area. */
+  requiredOaCfm?: number;
+  spaceCategory?: string;
   occupancyCount?: number;
   systemType?: string;
   standardsProfileType?: 'ashrae' | 'smacna' | 'project-custom';
@@ -28,6 +33,7 @@ export interface AirDistributionDesignInput {
 
 export interface AirDistributionDesignResult {
   roomName: string;
+  requiredCfm: number;
   standardsProfile: StandardsProfile;
   selectedOption: MultiUnitCandidate;
   allOptimizationCandidates: MultiUnitCandidate[];
@@ -42,6 +48,19 @@ export interface AirDistributionDesignResult {
   timestamp: string;
 }
 
+/** Diffusers of two rows that nearly face each other share one tap on the main duct: two taps a few centimetres apart cannot be made. */
+function alignPairs(list: CoordinatedAirTerminal[], room: number[]): CoordinatedAirTerminal[] {
+  const out = list.map((t) => ({ ...t, position: { ...t.position } }));
+  for (const [k, o] of [['x', 'y'], ['y', 'x']] as const) for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) {
+    const [p, q] = [out[i].position, out[j].position];
+    const d = Math.abs(p[k] - q[k]);
+    if (d < 1e-6 || d > 1.2 || Math.abs(p[o] - q[o]) < 3) continue;
+    const at = [p[k], q[k]].find((v) => [p, q].every((t) => { const c = { ...t, [k]: v }; return [-0.9, 0.9].every((a) => [-0.9, 0.9].every((b) => isPointInPolygon(c.x + a, c.y + b, room))); }));
+    if (at !== undefined) p[k] = q[k] = at;
+  }
+  return out;
+}
+
 export function executeAirDistributionDesign(input: AirDistributionDesignInput): AirDistributionDesignResult {
   const {
     roomName,
@@ -50,6 +69,8 @@ export function executeAirDistributionDesign(input: AirDistributionDesignInput):
     sensibleLoadBtu,
     totalLoadBtu,
     requiredCfm,
+    requiredOaCfm,
+    spaceCategory,
     occupancyCount = 50,
     systemType = 'concealed',
     standardsProfileType = 'ashrae',
@@ -79,8 +100,9 @@ export function executeAirDistributionDesign(input: AirDistributionDesignInput):
     if (matched) chosenCandidate = matched;
   }
 
-  // Outdoor air calculation: default 592 CFM for conference or calculated per occupancy
-  const totalOaCfm = Math.max(340, Math.round(occupancyCount * 5 + roomAreaSqFt * 0.06 / 0.8));
+  // Outdoor air (ASHRAE 62.1 ventilation rate procedure); a unit cannot take in more than it supplies
+  const oaDemand = requiredOaCfm ?? calculateRoomOutdoorAir({ roomName, occupancyCount, areaSqFt: roomAreaSqFt, spaceCategory, ventilationEffectivenessEz: 1.0, profile }).requiredOaCfm;
+  const totalOaCfm = Math.min(Math.round(oaDemand), chosenCandidate.totalDeliveredCfm);
 
   // Service Zone Partitioning
   const serviceZones = partitionRoomIntoServiceZones({
@@ -107,9 +129,13 @@ export function executeAirDistributionDesign(input: AirDistributionDesignInput):
   const allSupplyDucts: SteppedDuctSection[] = [];
   const allReturnDucts: SteppedDuctSection[] = [];
 
+  // A service zone is a rectangle and can reach past an L-shaped room: terminals go back into the room.
+  const inRoom = (t: CoordinatedAirTerminal): CoordinatedAirTerminal =>
+    isPointInPolygon(t.position.x, t.position.y, roomPolygon) ? t : { ...t, position: clampPointInsidePolygon(t.position.x, t.position.y, roomPolygon, 1.5) };
+
   for (const zone of serviceZones) {
-    const supplyInZone = placeSupplyDiffusersForZone(zone, { targetCfmPerDiffuser: 350 });
-    const returnInZone = placeReturnGrillesForZone(zone, supplyInZone);
+    const supplyInZone = alignPairs(placeSupplyDiffusersForZone(zone, { targetCfmPerDiffuser: 350 }).map(inRoom), roomPolygon);
+    const returnInZone = clearReturns(placeReturnGrillesForZone(zone, supplyInZone).map(inRoom), supplyInZone, zone.equipmentPosition, roomPolygon);
 
     allSupplyTerminals.push(...supplyInZone);
     allReturnTerminals.push(...returnInZone);
@@ -159,6 +185,7 @@ export function executeAirDistributionDesign(input: AirDistributionDesignInput):
 
   return {
     roomName,
+    requiredCfm,
     standardsProfile: profile,
     selectedOption: chosenCandidate,
     allOptimizationCandidates: optimization.candidates,

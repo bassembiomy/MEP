@@ -213,3 +213,8 @@ export function layerOfService(s: PipeSegment2D['service']): string {
       return 'FP-FUEL';
   }
 }
+
+/** Tank of GRP or steel panels: its pipes leave through flanged nozzles bolted to a panel, not through a cast-in puddle flange. */
+export const isPanelTank = (r: FireDesignResult): boolean => r.tank.material !== 'reinforced-concrete';
+/** Words for the pipe through the tank wall, by tank material. */
+export const tankPipeWords = (r: FireDesignResult, od: number): string => (isPanelTank(r) ? `FLANGED NOZZLE OD ${od}, BOLTED TO PANEL` : `OD ${od} x 10 THK, CAST IN (NO SLEEVE)`);

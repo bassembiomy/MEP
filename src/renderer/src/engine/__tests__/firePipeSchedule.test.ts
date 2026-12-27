@@ -1,5 +1,5 @@
 /**
- * Acceptance tests — sub-project 3: NFPA 13-2019 §28.5 pipe schedule starting sizes.
+ * Acceptance tests — sub-project 3: NFPA 13-2019 §27.5 pipe schedule starting sizes.
  * Run: npx tsx <file>
  */
 import { scheduleSizeIn } from '../fireProtection/floor/pipeSchedule';

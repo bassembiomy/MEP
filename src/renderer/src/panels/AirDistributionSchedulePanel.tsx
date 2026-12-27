@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
-import { useProjectStore } from '../store/projectStore';
-import { calculateZoneLoad } from '../engine/loadCalc';
-import { executeAirDistributionDesign, convertDesignResultToZonePayload } from '../engine/airDistributionEngine';
+import { useCalmProject } from '../store/calmStore';
+import { coverRoom } from '../engine/coverageLayout';
+import { designAirDistributionForZone } from '../engine/zoneAirDistribution';
 import { generateMasterSchedules } from '../engine/export/exportSchedules';
 import { exportFullEngineeringDesignReport } from '../engine/export/exportDesignReport';
 import { FileSpreadsheet, Download, Layers, Check } from 'lucide-react';
 
 export const AirDistributionSchedulePanel: React.FC = () => {
-  const { project, zones, selectedZoneId, updateZone } = useProjectStore();
+  const { project, zones, selectedZoneId, updateZone } = useCalmProject();
   const [activeSubTab, setActiveSubTab] = useState<'air-distribution' | 'ducts' | 'diffusers' | 'equipment' | 'outdoor-air' | 'validation' | 'decision-log'>('air-distribution');
   const [appliedToCad, setAppliedToCad] = useState<boolean>(false);
 
@@ -23,32 +23,12 @@ export const AirDistributionSchedulePanel: React.FC = () => {
     );
   }
 
-  // Calculate zone thermal load & airflow
-  const loadResult = calculateZoneLoad(currentZone, project);
-
-  // Execute full air distribution engine on the selected zone
-  const roomPolygon = currentZone.points && currentZone.points.length >= 6
-    ? currentZone.points
-    : [0, 0, 50, 0, 50, 30, 0, 30];
-
-  const design = executeAirDistributionDesign({
-    roomName: currentZone.name || 'Conditioned Space',
-    roomPolygon,
-    roomAreaSqFt: loadResult.area || 1500,
-    sensibleLoadBtu: loadResult.sensibleLoad || 120000,
-    totalLoadBtu: loadResult.totalLoad || 141000,
-    requiredCfm: loadResult.supplyCfm || 4000,
-    occupancyCount: currentZone.occupants || 50,
-    systemType: currentZone.systemType || 'concealed',
-    mountingWallSide: 'east',
-    maxAvailableCeilingDepthIn: 14
-  });
+  const { design, payload } = designAirDistributionForZone(currentZone, project);
 
   const schedules = generateMasterSchedules(design);
 
   const handleApplyToCad = () => {
-    const payload = convertDesignResultToZonePayload(design);
-    updateZone(currentZone.id, payload);
+    updateZone(currentZone.id, coverRoom({ ...currentZone, manualLayout: undefined, ...payload }, project));
     setAppliedToCad(true);
     setTimeout(() => setAppliedToCad(false), 3000);
   };
@@ -65,7 +45,7 @@ export const AirDistributionSchedulePanel: React.FC = () => {
   };
 
   return (
-    <div className="bg-neutral-900/80 border border-neutral-850 rounded-2xl p-6 flex flex-col gap-5 shadow-2xl backdrop-blur-xl">
+    <div className="bg-neutral-900/80 border border-neutral-850 rounded-2xl p-6 flex flex-col gap-5">
       {/* Header with Title & Action Controls */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-800 pb-4">
         <div className="flex items-center gap-3">
@@ -74,10 +54,10 @@ export const AirDistributionSchedulePanel: React.FC = () => {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold text-neutral-100 uppercase tracking-wide">
+              <h2 className="text-sm font-semibold text-neutral-100">
                 Air Distribution Schedules & 9-Point Validation
               </h2>
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                 design.validationReport.overallStatus === 'PASS'
                   ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                   : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
@@ -94,10 +74,10 @@ export const AirDistributionSchedulePanel: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             onClick={handleApplyToCad}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow-lg transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
               appliedToCad
-                ? 'bg-emerald-600 text-white shadow-emerald-500/20'
-                : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-500/20'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-blue-600 hover:bg-blue-500 text-white'
             }`}
             title="Deploy calculated diffusers, grilles, ducts, and equipment footprints directly onto the CAD workspace"
           >
@@ -106,7 +86,7 @@ export const AirDistributionSchedulePanel: React.FC = () => {
           </button>
           <button
             onClick={handleExportTextReport}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-blue-500/20 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold cursor-pointer"
           >
             <Download size={14} />
             Export Engineering Report
@@ -128,7 +108,7 @@ export const AirDistributionSchedulePanel: React.FC = () => {
           <button
             key={tab.id}
             onClick={() => setActiveSubTab(tab.id as any)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
               activeSubTab === tab.id
                 ? 'bg-neutral-800 text-blue-400 border border-blue-500/30'
                 : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-850'
@@ -161,12 +141,12 @@ export const AirDistributionSchedulePanel: React.FC = () => {
                   <td className="py-2.5 px-3 font-semibold text-neutral-200">{row.roomName}</td>
                   <td className="py-2.5 px-3 text-neutral-300">{row.designLoadBtu.toLocaleString()} Btu/h</td>
                   <td className="py-2.5 px-3 text-neutral-300">{row.requiredCfm} CFM</td>
-                  <td className="py-2.5 px-3 text-blue-400 font-bold">{row.deliveredCfm} CFM</td>
+                  <td className="py-2.5 px-3 text-blue-400 font-semibold">{row.deliveredCfm} CFM</td>
                   <td className="py-2.5 px-3 text-neutral-300">{row.diffuserCount}</td>
                   <td className="py-2.5 px-3 text-emerald-400 font-semibold">{row.cfmPerDiffuser} CFM</td>
                   <td className="py-2.5 px-3 text-purple-400 font-semibold">{row.returnCfm} CFM</td>
                   <td className="py-2.5 px-3">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                       {row.status}
                     </span>
                   </td>
@@ -196,23 +176,23 @@ export const AirDistributionSchedulePanel: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-neutral-850">
               {schedules.ductSchedule.map((d, idx) => (
-                <tr key={idx} className="hover:bg-neutral-850/40 font-mono text-[11px]">
+                <tr key={idx} className="hover:bg-neutral-850/40 text-[11px]">
                   <td className="py-2 px-3 font-semibold text-neutral-200">{d.ductId}</td>
                   <td className="py-2 px-3">
-                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                    <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
                       d.systemType === 'SUPPLY' ? 'bg-cyan-500/10 text-cyan-400' : 'bg-purple-500/10 text-purple-400'
                     }`}>
                       {d.systemType}
                     </span>
                   </td>
                   <td className="py-2 px-3 text-neutral-400 capitalize">{d.role}</td>
-                  <td className="py-2 px-3 text-blue-400 font-bold">{d.airflowCfm} CFM</td>
-                  <td className="py-2 px-3 text-neutral-200 font-bold">{d.sizeDimension}</td>
+                  <td className="py-2 px-3 text-blue-400 font-semibold">{d.airflowCfm} CFM</td>
+                  <td className="py-2 px-3 text-neutral-200 font-semibold">{d.sizeDimension}</td>
                   <td className="py-2 px-3 text-neutral-300">{d.velocityFpm} FPM</td>
                   <td className="py-2 px-3 text-neutral-300">{d.pressureLossInWg.toFixed(3)} in. wg</td>
                   <td className="py-2 px-3 text-neutral-300">NC {d.ncRating}</td>
                   <td className="py-2 px-3">
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/10 text-emerald-400">
+                    <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/10 text-emerald-400">
                       {d.status}
                     </span>
                   </td>
@@ -243,22 +223,22 @@ export const AirDistributionSchedulePanel: React.FC = () => {
             <tbody className="divide-y divide-neutral-850">
               {schedules.diffuserSchedule.map((t, idx) => (
                 <tr key={idx} className="hover:bg-neutral-850/40 text-[11px]">
-                  <td className="py-2 px-3 font-semibold text-neutral-200 font-mono">{t.terminalId}</td>
+                  <td className="py-2 px-3 font-semibold text-neutral-200">{t.terminalId}</td>
                   <td className="py-2 px-3">
-                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                    <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
                       t.type === 'SUPPLY' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-purple-500/10 text-purple-400'
                     }`}>
                       {t.type}
                     </span>
                   </td>
                   <td className="py-2 px-3 text-neutral-300">{t.model}</td>
-                  <td className="py-2 px-3 text-neutral-400 font-mono">{t.neckSize}</td>
-                  <td className="py-2 px-3 text-neutral-400 font-mono">{t.faceSize}</td>
-                  <td className="py-2 px-3 text-blue-400 font-bold font-mono">{t.cfm} CFM</td>
-                  <td className="py-2 px-3 text-neutral-300 font-mono">{t.throwT50Ft > 0 ? `${t.throwT50Ft} ft` : 'N/A'}</td>
-                  <td className="py-2 px-3 text-neutral-300 font-mono">NC {t.ncRating}</td>
+                  <td className="py-2 px-3 text-neutral-400">{t.neckSize}</td>
+                  <td className="py-2 px-3 text-neutral-400">{t.faceSize}</td>
+                  <td className="py-2 px-3 text-blue-400 font-semibold">{t.cfm} CFM</td>
+                  <td className="py-2 px-3 text-neutral-300">{t.throwT50Ft > 0 ? `${t.throwT50Ft} ft` : 'N/A'}</td>
+                  <td className="py-2 px-3 text-neutral-300">NC {t.ncRating}</td>
                   <td className="py-2 px-3">
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/10 text-emerald-400">
+                    <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/10 text-emerald-400">
                       {t.status}
                     </span>
                   </td>
@@ -289,20 +269,20 @@ export const AirDistributionSchedulePanel: React.FC = () => {
             <tbody className="divide-y divide-neutral-850">
               {schedules.equipmentSchedule.map((eq, idx) => (
                 <tr key={idx} className="hover:bg-neutral-850/40 text-[11px]">
-                  <td className="py-2.5 px-3 font-semibold text-neutral-100 font-mono">{eq.unitTag}</td>
+                  <td className="py-2.5 px-3 font-semibold text-neutral-100">{eq.unitTag}</td>
                   <td className="py-2.5 px-3 text-neutral-200 font-semibold">{eq.model}</td>
                   <td className="py-2.5 px-3 text-neutral-400">{eq.systemType}</td>
-                  <td className="py-2.5 px-3 text-blue-400 font-bold">{eq.capacityBtu.toLocaleString()} Btu/h</td>
-                  <td className="py-2.5 px-3 text-emerald-400 font-bold">{eq.supplyCfm} CFM</td>
-                  <td className="py-2.5 px-3 text-purple-400 font-bold">{eq.returnCfm} CFM</td>
-                  <td className="py-2.5 px-3 text-neutral-300 font-mono">{eq.espInWg.toFixed(2)} in. wg</td>
+                  <td className="py-2.5 px-3 text-blue-400 font-semibold">{eq.capacityBtu.toLocaleString()} Btu/h</td>
+                  <td className="py-2.5 px-3 text-emerald-400 font-semibold">{eq.supplyCfm} CFM</td>
+                  <td className="py-2.5 px-3 text-purple-400 font-semibold">{eq.returnCfm} CFM</td>
+                  <td className="py-2.5 px-3 text-neutral-300">{eq.espInWg.toFixed(2)} in. wg</td>
                   <td className="py-2.5 px-3">
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                    <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">
                       {eq.controlMode.toUpperCase()}
                     </span>
                   </td>
                   <td className="py-2.5 px-3">
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/10 text-emerald-400">
+                    <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/10 text-emerald-400">
                       {eq.status}
                     </span>
                   </td>
@@ -332,15 +312,15 @@ export const AirDistributionSchedulePanel: React.FC = () => {
             <tbody className="divide-y divide-neutral-850">
               {schedules.outdoorAirSchedule.map((oa, idx) => (
                 <tr key={idx} className="hover:bg-neutral-850/40 text-[11px]">
-                  <td className="py-2.5 px-3 font-semibold text-neutral-100 font-mono">{oa.oaSystemId}</td>
-                  <td className="py-2.5 px-3 text-neutral-200 font-mono">{oa.unitTag}</td>
+                  <td className="py-2.5 px-3 font-semibold text-neutral-100">{oa.oaSystemId}</td>
+                  <td className="py-2.5 px-3 text-neutral-200">{oa.unitTag}</td>
                   <td className="py-2.5 px-3 text-neutral-300">{oa.requiredOaCfm} CFM</td>
-                  <td className="py-2.5 px-3 text-amber-400 font-bold">{oa.deliveredOaCfm} CFM</td>
+                  <td className="py-2.5 px-3 text-amber-400 font-semibold">{oa.deliveredOaCfm} CFM</td>
                   <td className="py-2.5 px-3 text-neutral-200">{oa.louverModel}</td>
-                  <td className="py-2.5 px-3 text-neutral-300 font-mono">{oa.freeAreaSqFt} sq.ft</td>
-                  <td className="py-2.5 px-3 text-neutral-300 font-mono">{oa.faceVelocityFpm} FPM</td>
+                  <td className="py-2.5 px-3 text-neutral-300">{oa.freeAreaSqFt} sq.ft</td>
+                  <td className="py-2.5 px-3 text-neutral-300">{oa.faceVelocityFpm} FPM</td>
                   <td className="py-2.5 px-3">
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/10 text-emerald-400">
+                    <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/10 text-emerald-400">
                       {oa.status}
                     </span>
                   </td>
@@ -365,19 +345,19 @@ export const AirDistributionSchedulePanel: React.FC = () => {
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold text-neutral-400 uppercase">Point {p.pointIndex}</span>
-                  <span className="text-xs font-bold text-neutral-200">{p.pointName}</span>
+                  <span className="text-[11px] font-semibold text-neutral-400">Point {p.pointIndex}</span>
+                  <span className="text-xs font-semibold text-neutral-200">{p.pointName}</span>
                 </div>
-                <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                   p.status === 'PASS' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
                 }`}>
                   {p.status}
                 </span>
               </div>
-              <div className="text-[11px] text-neutral-400 font-mono mt-1">
+              <div className="text-[11px] text-neutral-400 mt-1">
                 {p.metric}
               </div>
-              <div className="text-[10px] text-neutral-500">
+              <div className="text-[11px] text-neutral-500">
                 Criteria: {p.criteria}
               </div>
               <div className="text-[11px] text-neutral-300 mt-1 font-medium">
@@ -390,7 +370,7 @@ export const AirDistributionSchedulePanel: React.FC = () => {
 
       {/* 7. Design Decision Log */}
       {activeSubTab === 'decision-log' && (
-        <div className="bg-neutral-950 p-4 rounded-xl border border-neutral-800 font-mono text-[11px] text-neutral-300 whitespace-pre-wrap leading-relaxed max-h-96 overflow-y-auto">
+        <div className="bg-neutral-950 p-4 rounded-xl border border-neutral-800 text-[11px] text-neutral-300 whitespace-pre-wrap leading-relaxed max-h-96 overflow-y-auto">
           {design.designDecisionLog}
         </div>
       )}

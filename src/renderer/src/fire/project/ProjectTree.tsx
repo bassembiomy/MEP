@@ -144,7 +144,7 @@ const NodeRow: React.FC<{
     }}
     style={{ paddingLeft: 8 + depth * 14 }}
     className={`group flex items-center gap-1.5 pr-1.5 py-1 rounded-lg cursor-pointer text-xs ${
-      selected ? 'bg-red-600/20 text-neutral-100' : 'text-neutral-300 hover:bg-neutral-850'
+      selected ? 'bg-blue-600/20 text-neutral-100' : 'text-neutral-300 hover:bg-neutral-850'
     }`}
   >
     {children}
@@ -190,7 +190,7 @@ const AddLevelDialog: React.FC<{ project: FireProject; onClose: () => void }> = 
     if (id) onClose()
   }
   const field = (label: string, node: React.ReactNode): React.ReactNode => (
-    <label className="flex flex-col gap-1 text-[10px] font-bold text-neutral-500 uppercase">
+    <label className="flex flex-col gap-1 text-[11px] font-semibold text-neutral-500">
       {label}
       {node}
     </label>
@@ -443,7 +443,7 @@ export const ProjectTree: React.FC = () => {
 
   const addSystemItems = (target: Id | 'pumpRoom'): React.ReactNode => (
     <>
-      <div className="px-3 pt-1.5 pb-0.5 text-[9px] font-bold text-neutral-500 uppercase">
+      <div className="px-3 pt-1.5 pb-0.5 text-[11px] font-semibold text-neutral-500">
         Add system
       </div>
       {ADD_SYSTEM_ITEMS.map((it) => (
@@ -518,7 +518,7 @@ export const ProjectTree: React.FC = () => {
         <div
           data-testid="tree-menu"
           style={{ left: menu.x, top: menu.y }}
-          className="fixed z-50 w-52 bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl py-1 flex flex-col"
+          className="fixed z-50 w-52 bg-neutral-900 border border-neutral-800 rounded-xl py-1 flex flex-col"
         >
           {items}
         </div>
@@ -579,7 +579,7 @@ export const ProjectTree: React.FC = () => {
       data-testid="project-tree"
     >
       <div className="flex items-center justify-between px-1">
-        <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+        <span className="text-xs font-semibold text-neutral-300 flex items-center gap-1.5">
           <Layers size={13} className="text-red-500" /> Project tree
         </span>
         <div className="flex items-center gap-1">
@@ -593,7 +593,7 @@ export const ProjectTree: React.FC = () => {
                 : 'Select a level or the pump room first'
             }
             onClick={(e) => selectedTarget && openAddMenu(e, selectedTarget)}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[10px] font-bold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[11px] font-semibold text-neutral-300 hover:text-red-400 cursor-pointer disabled:opacity-40 disabled:cursor-default"
           >
             <Flame size={11} /> System
           </button>
@@ -602,7 +602,7 @@ export const ProjectTree: React.FC = () => {
             data-testid="add-level"
             title="Add level"
             onClick={() => setDialog({ type: 'addLevel' })}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[10px] font-bold text-neutral-300 hover:text-red-400 cursor-pointer"
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-[11px] font-semibold text-neutral-300 hover:text-red-400 cursor-pointer"
           >
             <Plus size={11} /> Level
           </button>
@@ -618,7 +618,7 @@ export const ProjectTree: React.FC = () => {
         >
           <StatusGlyph status={project.status} />
           <Building2 size={12} className="text-neutral-400 shrink-0" />
-          <span className="truncate font-bold">{project.info.name || 'Project'}</span>
+          <span className="truncate font-semibold">{project.info.name || 'Project'}</span>
         </NodeRow>
 
         <NodeRow
@@ -634,14 +634,14 @@ export const ProjectTree: React.FC = () => {
           <Cylinder size={12} className="text-neutral-400 shrink-0" />
           <span>Pump Room</span>
           <span
-            className="text-[10px] text-neutral-500 font-mono truncate"
+            className="text-[11px] text-neutral-500 truncate"
             data-testid="tree-pumproom-dims"
           >
             {rectLabel(project.pumpRoom.levelId, project.pumpRoom.rect)}
           </span>
           {prStatus.designed && (
             <span
-              className={`text-[10px] font-mono truncate ${prStatus.violations === 0 ? 'text-emerald-500' : 'text-red-400'}`}
+              className={`text-[11px] truncate ${prStatus.violations === 0 ? 'text-emerald-500' : 'text-red-400'}`}
               data-testid="tree-pumproom-status"
             >
               {modeText(prStatus)} · {nfpaText(prStatus)}
@@ -658,7 +658,7 @@ export const ProjectTree: React.FC = () => {
           >
             <Container size={12} className="text-sky-400 shrink-0" />
             <span className="truncate">Fire water tank</span>
-            <span className="text-[10px] text-neutral-500 font-mono truncate">
+            <span className="text-[11px] text-neutral-500 truncate">
               {rectLabel(project.tank.levelId, project.tank.rect)}
               {tankMaterial ? ` · ${tankMaterial}` : ''}
             </span>
@@ -708,18 +708,18 @@ export const ProjectTree: React.FC = () => {
               >
                 <StatusGlyph status={status} />
                 <span className="font-semibold truncate">{l.name}</span>
-                <span className="text-[10px] text-neutral-500 font-mono shrink-0">
+                <span className="text-[11px] text-neutral-500 shrink-0">
                   {l.elevationM >= 0 ? '+' : ''}
                   {l.elevationM} m{l.isRoof ? ' roof' : ''}
                 </span>
                 {rooms > 0 && (
-                  <span className="text-[10px] text-neutral-500 shrink-0">{rooms} rm</span>
+                  <span className="text-[11px] text-neutral-500 shrink-0">{rooms} rm</span>
                 )}
               </NodeRow>
               {ownerName && (
                 <div
                   style={{ paddingLeft: 8 + 2 * 14 }}
-                  className="text-[10px] text-neutral-500 italic pr-2"
+                  className="text-[11px] text-neutral-500 italic pr-2"
                   data-testid={`tree-typical-${l.name}`}
                 >
                   Typical of {ownerName}

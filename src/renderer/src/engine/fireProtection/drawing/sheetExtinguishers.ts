@@ -32,7 +32,6 @@ import {
   measureTable,
   notesHeight,
   sheetTitle,
-  tableMinX,
   textWidth,
   wrapText
 } from './sheetKit';
@@ -320,20 +319,6 @@ const edgeBoxes = (x: number, y: number, w: number, h: number, t: number): Box[]
   { x0: x + w - t, y0: y - t, x1: x + w + t, y1: y + h + t }
 ];
 
-/** 45° hatch of a gap rectangle on FP-EXT-GAP (spacing in model mm along the y-intercept). */
-function hatchGap(b: DrawingBuilder, x: number, y: number, w: number, h: number, spacing: number): void {
-  const step = spacing * Math.SQRT2;
-  if (!(step > 0) || !(w > 0) || !(h > 0)) return;
-  const k0 = Math.ceil((y - (x + w)) / step);
-  const k1 = Math.floor((y + h - x) / step);
-  for (let k = k0; k <= k1; k++) {
-    const c = k * step;
-    const xa = Math.max(x, y - c);
-    const xb = Math.min(x + w, y + h - c);
-    if (xb - xa > 1e-6) b.line('FP-EXT-GAP', xa, xa + c, xb, xb + c);
-  }
-}
-
 function drawPanel(c: Ctx, p: Panel, S: number): void {
   const { b } = c;
   const s = S;
@@ -371,7 +356,7 @@ function drawPanel(c: Ctx, p: Panel, S: number): void {
       // walking-travel gaps: red hatched rectangles
       for (const gp of z.gaps ?? []) {
         b.rect('FP-EXT-GAP', zx + gp.x, zy + gp.y, gp.w, gp.h);
-        hatchGap(b, zx + gp.x, zy + gp.y, gp.w, gp.h, 1.6 * s);
+        b.hatchRect(zx + gp.x, zy + gp.y, gp.w, gp.h, (1.6 * s) / b.scale, 'FP-EXT-GAP');
       }
     } else {
       b.rect('FP-WALL', zx, zy, z.w, z.h);
@@ -498,7 +483,7 @@ function drawLegendAndNotes(c: Ctx, lay: ExtinguisherLayout, pageIdx: number): v
           label: 'FLOOR BEYOND THE WALKING TRAVEL LIMIT (GAP)',
           draw: (x, y) => {
             b.rect('FP-EXT-GAP', x - 6 * s, y - 2 * s, 12 * s, 4 * s);
-            hatchGap(b, x - 6 * s, y - 2 * s, 12 * s, 4 * s, 1.6 * s);
+            b.hatchRect(x - 6 * s, y - 2 * s, 12 * s, 4 * s, (1.6 * s) / b.scale, 'FP-EXT-GAP');
           }
         }
       : {
@@ -856,7 +841,7 @@ function tableBlock(c: Ctx, cols: number[], rows: string[][], o: { title: string
   return {
     w: m.w,
     h: m.h,
-    minX: tableMinX(cols, rows, o.th),
+    minX: FRAME.x0 + 4,
     draw: (x, y) => void drawTable(c, x, y, cols, rows, { title: o.title, th: o.th, alignRight: o.alignRight })
   };
 }

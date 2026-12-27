@@ -12,11 +12,13 @@ import {
 import {
   solveDirectedNetworkStaticPressure,
   evaluateFanOperatingPoint,
-  calculateBranchBalancingSchedule
+  calculateBranchBalancingSchedule,
+  calculateFittingLoss
 } from './staticPressureCalc';
 import { selectBestDiffuserFromCatalog } from './diffuserPlacer';
 import { DuctSegment } from '../store/projectStore';
 import { DiffuserPos } from './diffuserPlacer';
+import { BTUH_PER_W, CFM_PER_LPS, FT2_PER_M2 } from './units';
 import { verifyDuctSectionAcoustics } from './acousticDuctEngine';
 import {
   generateSystemArchitecture,
@@ -63,6 +65,9 @@ export interface LegacySystemRecommendation {
   sourceFile?: string;
 }
 
+/** Installed capacity / design load above which a unit is flagged and loses score. */
+const MAX_OVERSIZING = 1.25;
+
 function clamp(val: number, min: number = 0, max: number = 100): number {
   return Math.min(max, Math.max(min, val));
 }
@@ -72,10 +77,10 @@ function clamp(val: number, min: number = 0, max: number = 100): number {
  */
 export function generateSystemCandidates(
   totalLoadBtuPerHour: number,
-  _sensibleLoadBtuPerHour: number,
-  supplyCfm: number,
+  sensibleLoadInput: number,
+  supplyFlow: number,
   spaceTypeId: string,
-  areaSqFt: number,
+  area: number,
   isImperial: boolean = true,
   userWeights: Partial<OptimizationWeights> = {},
   selectedSystemTypes?: string[],
@@ -84,7 +89,8 @@ export function generateSystemCandidates(
     ducted: any[] | null;
   } | null,
   ductSegments: DuctSegment[] = [],
-  diffusers: DiffuserPos[] = []
+  diffusers: DiffuserPos[] = [],
+  pxPerFt: number = 10
 ): RecommendationSummary {
   const weights: OptimizationWeights = { ...DEFAULT_OPTIMIZATION_WEIGHTS, ...userWeights };
   const weightSum = weights.wComfort + weights.wEnergy + weights.wCost + weights.wNoise + weights.wPressure + weights.wSpace + weights.wPreference || 1.0;
@@ -98,8 +104,11 @@ export function generateSystemCandidates(
     wPreference: weights.wPreference / weightSum
   };
 
-  const loadBtu = isImperial ? totalLoadBtuPerHour : totalLoadBtuPerHour * 3.412;
-  const cfm = supplyCfm > 0 ? supplyCfm : (loadBtu / 12000) * 400;
+  // inputs are in project units (Btu/h, CFM, ft² or W, L/s, m²); the catalogs are in IP units
+  const loadBtu = isImperial ? totalLoadBtuPerHour : totalLoadBtuPerHour * BTUH_PER_W;
+  const _sensibleLoadBtuPerHour = isImperial ? sensibleLoadInput : sensibleLoadInput * BTUH_PER_W;
+  const areaSqFt = isImperial ? area : area * FT2_PER_M2;
+  const cfm = supplyFlow > 0 ? Math.round(isImperial ? supplyFlow : supplyFlow * CFM_PER_LPS) : (loadBtu / 12000) * 400;
 
   let spaceNcLimit = 35;
   if (spaceTypeId === 'conference' || spaceTypeId === 'classroom') spaceNcLimit = 28;
@@ -132,6 +141,16 @@ export function generateSystemCandidates(
           componentId: equip.id,
           message: `Installed capacity (${installedCap.toLocaleString()} Btu/h) is less than design load (${Math.round(loadBtu).toLocaleString()} Btu/h).`,
           remediation: `Increase unit quantity to ${qty + 1} or select a larger tonnage unit.`
+        });
+      }
+
+      if (oversizingRatio > MAX_OVERSIZING) {
+        diagnostics.push({
+          code: 'WARN_OVERSIZED',
+          severity: 'warning',
+          componentId: equip.id,
+          message: `Installed capacity is ${Math.round(oversizingRatio * 100)} % of the design load; short cycling and poor humidity control are likely.`,
+          remediation: 'Select a smaller unit, or a variable-capacity unit.'
         });
       }
 
@@ -183,24 +202,28 @@ export function generateSystemCandidates(
             ductSegments,
             diffusers,
             STANDARD_DIFFUSER_CATALOG,
-            defaultDuctType
+            defaultDuctType,
+            pxPerFt
           );
           balancingDampers = calculateBranchBalancingSchedule(criticalPath, diffusers);
         } else {
-          const synthDuctLoss = 0.08 + (areaSqFt / 1000) * 0.04;
+          // before any duct is drawn: each unit's run is estimated from its own service area (length + width of a square
+          // area, 50 % added for fittings) at the 0.10 in. w.g./100 ft design friction, plus the filter, as in the solver
+          const synthFilterLoss = calculateFittingLoss('filter-merv8', 800).deltaPInWg;
+          const synthDuctLoss = ((2 * Math.sqrt(areaSqFt / qty)) * 1.5 * defaultDuctType.maxFrictionRateInWgPer100Ft) / 100;
           const synthDiffuserLoss = diffuserSelection.deltaPInWg || 0.035;
           const synthReturnLoss = 0.04;
-          const synthRawLoss = synthDuctLoss + synthDiffuserLoss + synthReturnLoss;
+          const synthRawLoss = synthFilterLoss + synthDuctLoss + synthDiffuserLoss + synthReturnLoss;
           const synthMargin = synthRawLoss * 0.15;
           criticalPath = {
             pathId: `synth-${equip.id}`,
             terminalId: `term-1`,
             supplySegments: [],
             returnSegments: [],
-            totalSupplyDeltaPInWg: Math.round(synthDuctLoss * 1000) / 1000,
+            totalSupplyDeltaPInWg: Math.round((synthFilterLoss + synthDuctLoss + synthDiffuserLoss) * 1000) / 1000,
             totalReturnDeltaPInWg: Math.round(synthReturnLoss * 1000) / 1000,
             diffuserDeltaPInWg: Math.round(synthDiffuserLoss * 1000) / 1000,
-            accessoriesDeltaPInWg: 0.15,
+            accessoriesDeltaPInWg: synthFilterLoss,
             totalLossInWg: Math.round(synthRawLoss * 1000) / 1000,
             marginInWg: Math.round(synthMargin * 1000) / 1000,
             espRequiredInWg: Math.round((synthRawLoss + synthMargin) * 1000) / 1000
@@ -260,7 +283,8 @@ export function generateSystemCandidates(
         nw.wSpace * sSpace +
         nw.wPreference * sPreference;
 
-      const totalScore = isValid ? Math.round(clamp(rawTotal)) : Math.min(25, Math.round(rawTotal * 0.3));
+      const oversizingPenalty = clamp((oversizingRatio - MAX_OVERSIZING) * 60, 0, 70);
+      const totalScore = isValid ? Math.round(clamp(rawTotal - oversizingPenalty)) : Math.min(25, Math.round(rawTotal * 0.3));
 
       let tradeOffSummary = `Solid ${equip.systemType.toUpperCase()} solution with ${qty} × ${equip.model} unit(s).`;
       if (sEnergy >= 85) tradeOffSummary += ' High energy efficiency reduces seasonal operating costs.';
@@ -275,7 +299,7 @@ export function generateSystemCandidates(
         cfm,
         areaSqFt,
         loadBtu,
-        isImperial,
+        true,
         {
           quantity: terminalCount,
           diffuserRecord: diffuserSelection.diffuser,
@@ -293,7 +317,7 @@ export function generateSystemCandidates(
         spaceNcLimit,
         criticalPath,
         fanResult,
-        isImperial
+        true
       );
 
       candidates.push({

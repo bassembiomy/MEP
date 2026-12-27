@@ -96,7 +96,7 @@ export function executeMasterHvacValidation(input: MasterValidationInput): Maste
   });
 
   // Point 9: Spatial Coordination & Clash Check
-  points.push(validateSpatialCoordination(zones, ducts, roomPolygon));
+  points.push(validateSpatialCoordination(zones, ducts, roomPolygon, profile));
 
   // Determine overall status
   const hasFail = points.some((p) => p.status === 'FAIL');

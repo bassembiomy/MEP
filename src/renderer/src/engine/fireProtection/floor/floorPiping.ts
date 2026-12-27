@@ -1,6 +1,6 @@
 /**
  * Floor-finished generation (sub-project 3): riser → one network per sprinkler system → remote area → auto-sized calc.
- * NFPA 13-2019 §28.2 (hydraulic calculation), §19.3.3 (density / area), §28.5 (pipe schedule).
+ * NFPA 13-2019 §27.2 (hydraulic calculation), §19.3.3 (density / area), §27.5 (pipe schedule).
  */
 import type { DesignCheck } from '../fpTypes';
 import { FireProjectError, resolveLevel } from '../project/fireProjectModel';
@@ -71,7 +71,7 @@ function routingChecks(net: FloorNetwork): DesignCheck[] {
     out.push({
       id: 'floor-route',
       title: 'Floor piping routed to every sprinkler head',
-      reference: 'NFPA 13-2019 §28.5 (tree system: branch lines on cross mains fed from the floor valve)',
+      reference: 'NFPA 13-2019 §27.5 (tree system: branch lines on cross mains fed from the floor valve)',
       status: 'pass',
       detail: `All ${connected} heads are connected: ${r.routeLengthM.toFixed(0)} m of pipe, ${r.mainLengthM.toFixed(0)} m of feed and cross main with ${(100 * r.corridorShare).toFixed(0)} % inside corridors.`
     });
@@ -79,7 +79,7 @@ function routingChecks(net: FloorNetwork): DesignCheck[] {
     out.push({
       id: 'floor-route',
       title: 'Floor piping routed to every sprinkler head',
-      reference: 'NFPA 13-2019 §28.5 (tree system: branch lines on cross mains fed from the floor valve)',
+      reference: 'NFPA 13-2019 §27.5 (tree system: branch lines on cross mains fed from the floor valve)',
       status: 'fail',
       detail: `${lost} of ${connected + lost} heads cannot be reached: ${r.unreached.map((u) => `${u.roomName} (${u.heads} heads)`).join(', ')}. Open a path or remove the no-go area.`
     });
@@ -152,7 +152,7 @@ export function generateFloorPiping(p: FireProject, levelId: Id): FloorPiping {
     }
 
     // The zone control valve assembly (gate valve, check valve, path pipe) sits between the riser and the floor piping: its
-    // friction loss is part of the pressure the floor needs at the riser connection (NFPA 13-2019 §28.2).
+    // friction loss is part of the pressure the floor needs at the riser connection (NFPA 13-2019 §27.2).
     const stairPoly = stair?.polygon ?? null;
     const assemblyFor = (s: { network: FloorNetwork; calc: FloorCalcResult }): { built: ReturnType<typeof buildFloorAssembly>; lossPsi: number } => {
       const built = buildFloorAssembly(s.network, owner.name, stairPoly, null);
@@ -190,7 +190,7 @@ export function generateFloorPiping(p: FireProject, levelId: Id): FloorPiping {
       checks.push({
         id: 'floor-hydraulics',
         title: 'Floor sprinkler demand at the floor valve',
-        reference: 'NFPA 13-2019 §28.2 (hydraulic calculation) / §19.3.3 (density/area)',
+        reference: 'NFPA 13-2019 §27.2 (hydraulic calculation) / §19.3.3 (density/area)',
         status: calc.passes ? 'pass' : 'fail',
         detail: calc.passes
           ? `${fvDetail} ≤ target ${targetPsi} psi; ${upN} segments upsized`
@@ -200,7 +200,7 @@ export function generateFloorPiping(p: FireProject, levelId: Id): FloorPiping {
       checks.push({
         id: 'floor-hydraulics',
         title: 'Floor sprinkler demand at the floor valve',
-        reference: 'NFPA 13-2019 §28.2 (hydraulic calculation) / §19.3.3 (density/area)',
+        reference: 'NFPA 13-2019 §27.2 (hydraulic calculation) / §19.3.3 (density/area)',
         status: 'fail',
         detail: 'No sprinkler head is connected to the floor valve, so the floor cannot be calculated.'
       });
@@ -211,7 +211,7 @@ export function generateFloorPiping(p: FireProject, levelId: Id): FloorPiping {
       checks.push({
         id: 'branch-over-8',
         title: 'Branch lines with more than 8 heads',
-        reference: 'NFPA 13-2019 §28.5 (pipe schedule limit; hydraulic calculation governs)',
+        reference: 'NFPA 13-2019 §27.5 (pipe schedule limit; hydraulic calculation governs)',
         status: 'warn',
         detail: `${over.length} branch line(s) have more than 8 heads; the hydraulic calculation governs their sizes.`
       });

@@ -15,9 +15,11 @@ const frameOf = (s: SheetInfo): { x0: number; y0: number; x1: number; y1: number
 function shift(e: DrawEntity, dx: number, dy: number): DrawEntity {
   switch (e.kind) {
     case 'line':
+    case 'dimension':
       return { ...e, x1: e.x1 + dx, y1: e.y1 + dy, x2: e.x2 + dx, y2: e.y2 + dy };
     case 'polyline':
     case 'solid':
+    case 'hatch':
       return { ...e, points: e.points.map(([x, y]) => [x + dx, y + dy] as [number, number]) };
     case 'circle':
     case 'arc':

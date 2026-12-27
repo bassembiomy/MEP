@@ -1,3 +1,5 @@
+import { routeOrthogonalSupply } from './ducts/orthogonalRoute';
+import { floorOf } from './coverage';
 import { isPointInPolygon, getPolygonCentroid } from './geometry';
 import { sizeDuct } from './ductSizer';
 import { selectBestDiffuserFromCatalog } from './diffuserPlacer';
@@ -411,8 +413,13 @@ export function planCassetteDistribution(
         gy = (gy + centroid.y) / 2;
       }
 
-      const snapX = Math.round(gx / 10) * 10;
-      const snapY = Math.round(gy / 10) * 10;
+      let snapX = Math.round(gx / 10) * 10;
+      let snapY = Math.round(gy / 10) * 10;
+      // the middle of an L- or U-shaped room can lie outside it: the nearest place inside
+      if (!isPointInPolygon(snapX, snapY, points)) {
+        const inside = floorOf(points, 10).spots.map((s) => ({ ...s, d: Math.hypot(s.x - snapX, s.y - snapY) })).sort((a, b) => a.d - b.d)[0];
+        if (inside) [snapX, snapY] = [Math.round(inside.x), Math.round(inside.y)];
+      }
       const componentId = `comp-cassette-${zoneId}-${count}`;
 
       if (!isPointInPolygon(snapX, snapY, points)) {
@@ -584,8 +591,8 @@ export function planDuctedAirDistribution(
   }
 
   // Add Return Air Grille(s)
-  const numReturns = Math.max(1, Math.ceil(totalCfm / 800));
-  const returnCfmPerGrille = Math.round((totalCfm * 0.9) / numReturns);
+  const numReturns = Math.max(1, Math.ceil((numDiffusers * flowPerDiffuser) / 800));
+  const returnCfmPerGrille = Math.round((numDiffusers * flowPerDiffuser * 0.9) / numReturns);
   for (let rIdx = 0; rIdx < numReturns; rIdx++) {
     const rx = numReturns === 1
       ? Math.round(bbox.minX + bbox.width * 0.15)
@@ -614,114 +621,56 @@ export function planDuctedAirDistribution(
   const supplyDiffusers = diffusers.filter((d) => d.type === 'supply' || !d.type);
 
   // Route ducts from unit outlet port to supply diffusers
+  // The trunk runs parallel to a sheet axis, on both sides of the unit where needed; branches leave it at 90 degrees.
   const unitPos = indoorUnitComp.position;
-  let furthestDif = supplyDiffusers[0] || diffusers[0];
-  let maxDist = -1;
-  for (const dif of supplyDiffusers) {
-    const dist = Math.pow(dif.x - unitPos.x, 2) + Math.pow(dif.y - unitPos.y, 2);
-    if (dist > maxDist) {
-      maxDist = dist;
-      furthestDif = dif;
-    }
-  }
-
-  const A = { x: unitPos.x, y: unitPos.y };
-  const B = { x: furthestDif.x, y: furthestDif.y };
-  const vx = B.x - A.x;
-  const vy = B.y - A.y;
-  const lenSq = vx * vx + vy * vy || 1;
-
-  const projectedDiffusers = supplyDiffusers.map((dif) => {
-    const ux = dif.x - A.x;
-    const uy = dif.y - A.y;
-    let t = (ux * vx + uy * vy) / lenSq;
-    t = Math.max(0.05, Math.min(1.0, t));
-    return {
-      diffuser: dif,
-      projX: Math.round(A.x + t * vx),
-      projY: Math.round(A.y + t * vy),
-      t
-    };
-  });
-
-  projectedDiffusers.sort((a, b) => a.t - b.t);
-
-  const ducts: DuctSegment[] = [];
   const fixedHeight = units === 'imperial' ? 10 : 8;
-  let currentStart = { x: unitPos.x, y: unitPos.y };
-
-  // Trunk segments
-  for (let i = 0; i < projectedDiffusers.length; i++) {
-    const segmentEnd = {
-      x: projectedDiffusers[i].projX,
-      y: projectedDiffusers[i].projY
-    };
-
-    let downstreamFlow = 0;
-    for (let j = i; j < projectedDiffusers.length; j++) {
-      downstreamFlow += projectedDiffusers[j].diffuser.cfm;
-    }
-
-    const size = sizeDuct(downstreamFlow, 0.10, fixedHeight);
-    const velocityFpm = Math.round(downstreamFlow / Math.max(0.1, (size.widthIn * size.heightIn) / 144));
-    const sizeLabel = `${size.widthIn}"x${size.heightIn}"`;
-
-    ducts.push({
-      id: `duct-trunk-${zoneId}-${i}`,
-      type: 'trunk',
-      points: [currentStart.x, currentStart.y, segmentEnd.x, segmentEnd.y],
+  const sections = routeOrthogonalSupply(unitPos, supplyDiffusers);
+  const axis: 'x' | 'y' = sections.length && sections[0].points[0] === sections[0].points[2] ? 'y' : 'x';
+  const ducts: DuctSegment[] = sections.map((section, i) => {
+    const size = sizeDuct(section.cfm, 0.10, fixedHeight);
+    return {
+      id: `duct-${section.type}-${zoneId}-${i}`,
+      type: section.type,
+      points: section.points,
       widthIn: size.widthIn,
       heightIn: size.heightIn,
-      cfm: downstreamFlow,
-      velocityFpm,
-      sizeLabel
-    });
-
-    currentStart = segmentEnd;
-  }
-
-  // Branch segments
-  projectedDiffusers.forEach((pd, idx) => {
-    const dif = pd.diffuser;
-    const branchStart = { x: pd.projX, y: pd.projY };
-    const branchEnd = { x: dif.x, y: dif.y };
-
-    const branchDist = Math.hypot(branchEnd.x - branchStart.x, branchEnd.y - branchStart.y);
-    if (branchDist > 4) {
-      const size = sizeDuct(dif.cfm, 0.10, fixedHeight);
-      const velocityFpm = Math.round(dif.cfm / Math.max(0.1, (size.widthIn * size.heightIn) / 144));
-
-      ducts.push({
-        id: `duct-branch-${zoneId}-${idx}`,
-        type: 'branch',
-        points: [branchStart.x, branchStart.y, branchEnd.x, branchEnd.y],
-        widthIn: size.widthIn,
-        heightIn: size.heightIn,
-        cfm: dif.cfm,
-        velocityFpm,
-        sizeLabel: `${size.widthIn}"x${size.heightIn}"`
-      });
-    }
+      cfm: section.cfm,
+      velocityFpm: Math.round(section.cfm / Math.max(0.1, (size.widthIn * size.heightIn) / 144)),
+      sizeLabel: `${size.widthIn}"x${size.heightIn}"`
+    };
   });
 
   // Return duct for Packaged RTU or AHU
   if (systemType === 'packaged' || systemType === 'ahu') {
-    const totalFlow = diffusers.reduce((sum, d) => sum + d.cfm, 0);
-    const returnSize = sizeDuct(totalFlow * 0.9, 0.08, fixedHeight);
-    const centroid = getPolygonCentroid(points);
-    const retEndX = Math.round(unitPos.x + (centroid.x - unitPos.x) * 0.35);
-    const retEndY = Math.round(unitPos.y + (centroid.y - unitPos.y) * 0.35);
-
-    ducts.push({
-      id: `duct-return-${zoneId}`,
-      type: 'return',
-      points: [unitPos.x, unitPos.y + 15, retEndX, retEndY],
-      widthIn: returnSize.widthIn,
-      heightIn: returnSize.heightIn,
-      cfm: Math.round(totalFlow * 0.9),
-      velocityFpm: Math.round((totalFlow * 0.9) / Math.max(0.1, (returnSize.widthIn * returnSize.heightIn) / 144)),
-      sizeLabel: `${returnSize.widthIn}"x${returnSize.heightIn}" (R)`
-    });
+    // Square route to every return grille, first leg at 90 degrees to the supply trunk where possible.
+    const returns = diffusers.filter((d) => d.type === 'return');
+    const ux = Math.round(unitPos.x);
+    const uy = Math.round(unitPos.y);
+    const add = (points: number[], flow: number): void => {
+      if (Math.hypot(points[2] - points[0], points[3] - points[1]) < 1) return;
+      const size = sizeDuct(flow, 0.08, fixedHeight);
+      ducts.push({
+        id: `duct-return-${zoneId}-${ducts.length}`,
+        type: 'return',
+        points,
+        widthIn: size.widthIn,
+        heightIn: size.heightIn,
+        cfm: flow,
+        velocityFpm: Math.round(flow / Math.max(0.1, (size.widthIn * size.heightIn) / 144)),
+        sizeLabel: `${size.widthIn}"x${size.heightIn}" (R)`
+      });
+    };
+    const headerY = axis === 'x' && returns.length > 0 ? returns[0].y : uy;
+    add([ux, uy, ux, headerY], returns.reduce((sum, r) => sum + r.cfm, 0));
+    for (const side of [1, -1]) {
+      const run = returns.filter((r) => (r.x - ux) * side >= (side === 1 ? 0 : 1)).sort((a, b) => Math.abs(a.x - ux) - Math.abs(b.x - ux));
+      let x = ux;
+      run.forEach((r, k) => {
+        add([x, headerY, r.x, headerY], run.slice(k).reduce((sum, q) => sum + q.cfm, 0));
+        add([r.x, headerY, r.x, r.y], r.cfm);
+        x = r.x;
+      });
+    }
   }
 
   return { diffusers, ducts, diagnostics };

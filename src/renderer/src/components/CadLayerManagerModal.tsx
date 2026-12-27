@@ -59,7 +59,7 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
   ];
 
   return (
-    <div className="absolute top-14 right-4 z-40 w-84 max-h-[75vh] bg-neutral-900/95 border border-neutral-750 rounded-2xl shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden text-xs">
+    <div className="absolute top-14 right-4 z-40 w-84 max-h-[75vh] bg-neutral-900/95 border border-neutral-750 rounded-2xl flex flex-col overflow-hidden text-xs">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-800 bg-neutral-950/80">
         <div className="flex items-center gap-2">
@@ -67,8 +67,8 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
             <Layers size={14} />
           </div>
           <div>
-            <h3 className="font-bold text-neutral-100 text-xs">CAD Layers & Annotations</h3>
-            <p className="text-[10px] text-neutral-400">Manage drawing visibility & annotations</p>
+            <h3 className="font-semibold text-neutral-100 text-xs">CAD Layers & Annotations</h3>
+            <p className="text-[11px] text-neutral-400">Manage drawing visibility & annotations</p>
           </div>
         </div>
         <button
@@ -83,9 +83,9 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
       <div className="flex border-b border-neutral-800 bg-neutral-900/60 p-1">
         <button
           onClick={() => setActiveTab('layers')}
-          className={`flex-1 py-1.5 rounded-lg font-semibold text-[11px] transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+          className={`flex-1 py-1.5 rounded-lg font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer ${
             activeTab === 'layers'
-              ? 'bg-blue-600 text-white shadow'
+              ? 'bg-blue-600 text-white '
               : 'text-neutral-400 hover:text-neutral-200'
           }`}
         >
@@ -94,9 +94,9 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
         </button>
         <button
           onClick={() => setActiveTab('annotations')}
-          className={`flex-1 py-1.5 rounded-lg font-semibold text-[11px] transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+          className={`flex-1 py-1.5 rounded-lg font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer ${
             activeTab === 'annotations'
-              ? 'bg-blue-600 text-white shadow'
+              ? 'bg-blue-600 text-white '
               : 'text-neutral-400 hover:text-neutral-200'
           }`}
         >
@@ -111,7 +111,7 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
           <>
             {/* Quick Actions */}
             {layerList.length > 0 && (
-              <div className="flex items-center justify-between pb-2 border-b border-neutral-800 text-[10px] text-neutral-400">
+              <div className="flex items-center justify-between pb-2 border-b border-neutral-800 text-[11px] text-neutral-400">
                 <span>{visibleLayersCount} of {layerList.length} visible ({totalEntities} entities)</span>
                 <div className="flex gap-2">
                   <button
@@ -135,7 +135,7 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
               <div className="py-6 text-center text-neutral-500 text-[11px] flex flex-col items-center gap-2">
                 <Layers size={24} className="text-neutral-700" />
                 <p>No DXF CAD layers loaded.</p>
-                <p className="text-[10px] text-neutral-600">Import a DXF file from the top menu to view layers.</p>
+                <p className="text-[11px] text-neutral-600">Import a DXF file from the top menu to view layers.</p>
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">
@@ -143,7 +143,7 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
                   <div
                     key={layer.name}
                     onClick={() => setDxfLayerVisibility(layer.name, !layer.visible)}
-                    className={`flex items-center justify-between p-2 rounded-xl border transition-all cursor-pointer select-none ${
+                    className={`flex items-center justify-between p-2 rounded-xl border cursor-pointer select-none ${
                       layer.visible
                         ? 'bg-neutral-850/60 border-neutral-800 hover:border-neutral-700 text-neutral-200'
                         : 'bg-neutral-950/40 border-neutral-900 text-neutral-600 opacity-60 hover:opacity-100'
@@ -158,12 +158,12 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
                         {layer.visible ? <Eye size={13} /> : <EyeOff size={13} />}
                       </button>
                       <div
-                        className="w-2.5 h-2.5 rounded-full shadow-sm"
+                        className="w-2.5 h-2.5 rounded-full"
                         style={{ backgroundColor: layer.color || '#94a3b8' }}
                       />
                       <span className="font-medium text-[11px]">{layer.name}</span>
                     </div>
-                    <span className="text-[10px] font-mono text-neutral-500 bg-neutral-900 px-1.5 py-0.5 rounded border border-neutral-800">
+                    <span className="text-[11px] text-neutral-500 bg-neutral-900 px-1.5 py-0.5 rounded border border-neutral-800">
                       {layer.count}
                     </span>
                   </div>
@@ -174,7 +174,7 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
         ) : (
           <>
             {/* Quick Actions */}
-            <div className="flex items-center justify-between pb-2 border-b border-neutral-800 text-[10px] text-neutral-400">
+            <div className="flex items-center justify-between pb-2 border-b border-neutral-800 text-[11px] text-neutral-400">
               <span>Toggle MEP drawing annotations</span>
               <div className="flex gap-2">
                 <button
@@ -200,7 +200,7 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
                   <div
                     key={item.key}
                     onClick={() => setAnnotationVisibility(item.key, !isVisible)}
-                    className={`flex items-start justify-between p-2 rounded-xl border transition-all cursor-pointer select-none ${
+                    className={`flex items-start justify-between p-2 rounded-xl border cursor-pointer select-none ${
                       isVisible
                         ? 'bg-neutral-850/60 border-neutral-800 hover:border-neutral-700 text-neutral-200'
                         : 'bg-neutral-950/40 border-neutral-900 text-neutral-600 opacity-60 hover:opacity-100'
@@ -210,7 +210,7 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
                       <div className="mt-0.5">{item.icon}</div>
                       <div>
                         <div className="font-medium text-[11px]">{item.label}</div>
-                        <div className="text-[9px] text-neutral-500">{item.description}</div>
+                        <div className="text-[11px] text-neutral-500">{item.description}</div>
                       </div>
                     </div>
                     <div className={`mt-0.5 ${isVisible ? 'text-blue-400' : 'text-neutral-600'}`}>
@@ -225,7 +225,7 @@ export const CadLayerManagerModal: React.FC<CadLayerManagerProps> = ({ isOpen, o
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-2 border-t border-neutral-800 bg-neutral-950/90 flex items-center justify-between text-[10px] text-neutral-500">
+      <div className="px-4 py-2 border-t border-neutral-800 bg-neutral-950/90 flex items-center justify-between text-[11px] text-neutral-500">
         <span>Press <kbd className="px-1 py-0.5 bg-neutral-850 rounded text-neutral-300">Space+Drag</kbd> to Pan</span>
         <button
           onClick={onClose}
